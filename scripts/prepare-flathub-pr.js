@@ -8,7 +8,7 @@ const crypto = require('crypto');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const FLATPAK_DIR = path.join(ROOT_DIR, 'flatpak');
-const APP_ID = 'io.github.revenge977.StremioEnhanced';
+const APP_ID = 'io.github.revenge977.stremio-enhanced';
 const DEFAULT_REPO = 'REVENGE977/stremio-enhanced';
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'release-builds', 'flathub-pr');
 
@@ -152,11 +152,11 @@ function updateManifest(manifestText, { repo, x64Url, x64Sha256, arm64Url, arm64
 	}
 	out = out.replace(
 		/(only-arches:\s*\[x86_64\][\s\S]*?url:\s*)([^\n]+)([\s\S]*?sha256:\s*)([^\n]+)/,
-		`$1${x64Url}$3${x64Sha256}`
+		`$1${x64Url}$3'${x64Sha256}'`
 	);
 	out = out.replace(
 		/(only-arches:\s*\[aarch64\][\s\S]*?url:\s*)([^\n]+)([\s\S]*?sha256:\s*)([^\n]+)/,
-		`$1${arm64Url}$3${arm64Sha256}`
+		`$1${arm64Url}$3'${arm64Sha256}'`
 	);
 	return out;
 }

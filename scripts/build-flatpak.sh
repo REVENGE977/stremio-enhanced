@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_ID="io.github.revenge977.StremioEnhanced"
-RUNTIME_VERSION="25.08"
+APP_ID="io.github.revenge977.stremio-enhanced"
+RUNTIME_VERSION="26.08"
 
 ARCH=""
 SKIP_ELECTRON_BUILD=false
@@ -133,9 +133,9 @@ trap 'rm -f "${TMP_MANIFEST}"' EXIT
 
 sed -e "s|../release-builds/linux-unpacked|${UNPACKED_REL}|g" \
     -e "s|path: stremio-enhanced.sh|path: flatpak/stremio-enhanced.sh|g" \
-    -e "s|path: io.github.revenge977.StremioEnhanced.desktop|path: flatpak/io.github.revenge977.StremioEnhanced.desktop|g" \
-    -e "s|path: io.github.revenge977.StremioEnhanced.metainfo.xml|path: flatpak/io.github.revenge977.StremioEnhanced.metainfo.xml|g" \
-    "${ROOT_DIR}/flatpak/io.github.revenge977.StremioEnhanced.local.yml" > "${TMP_MANIFEST}"
+    -e "s|path: io.github.revenge977.stremio-enhanced.desktop|path: flatpak/io.github.revenge977.stremio-enhanced.desktop|g" \
+    -e "s|path: io.github.revenge977.stremio-enhanced.metainfo.xml|path: flatpak/io.github.revenge977.stremio-enhanced.metainfo.xml|g" \
+    "${ROOT_DIR}/flatpak/io.github.revenge977.stremio-enhanced.local.yml" > "${TMP_MANIFEST}"
 
 echo "[build-flatpak] Building Flatpak (${FLATPAK_ARCH})..."
 rm -rf "${ROOT_DIR}/flatpak-repo"

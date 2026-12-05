@@ -1,6 +1,6 @@
 # Building Flatpak & Submitting to Flathub
 
-App ID: `io.github.revenge977.StremioEnhanced`
+App ID: `io.github.revenge977.stremio-enhanced`
 
 ---
 
@@ -27,7 +27,7 @@ Useful flags:
 
 Run the installed Flatpak:
 ```bash
-flatpak run io.github.revenge977.StremioEnhanced
+flatpak run io.github.revenge977.stremio-enhanced
 ```
 
 ---
@@ -45,13 +45,13 @@ npm run flathub:prepare
 ```
 
 This fetches the latest release `.tar.gz` assets from GitHub, computes their SHA-256 checksums, updates the manifest, and writes the exact 5 plain-text files needed by Flathub into `release-builds/flathub-pr/`:
-- `io.github.revenge977.StremioEnhanced.yml`
-- `io.github.revenge977.StremioEnhanced.desktop`
-- `io.github.revenge977.StremioEnhanced.metainfo.xml`
+- `io.github.revenge977.stremio-enhanced.yml`
+- `io.github.revenge977.stremio-enhanced.desktop`
+- `io.github.revenge977.stremio-enhanced.metainfo.xml`
 - `stremio-enhanced.sh`
 - `flathub.json`
 
-*(Pass `--write-in-place` if you also want `flatpak/io.github.revenge977.StremioEnhanced.yml` updated in this repo.)*
+*(Pass `--write-in-place` if you also want `flatpak/io.github.revenge977.stremio-enhanced.yml` updated in this repo.)*
 
 ### 3. Open the Pull Request on `flathub/flathub`
 1. Fork **https://github.com/flathub/flathub** on GitHub.
@@ -59,14 +59,14 @@ This fetches the latest release `.tar.gz` assets from GitHub, computes their SHA
    ```bash
    git clone https://github.com/<your-username>/flathub.git
    cd flathub
-   git checkout -b io.github.revenge977.StremioEnhanced origin/new-pr
+   git checkout -b io.github.revenge977.stremio-enhanced origin/new-pr
    ```
 3. Copy all 5 files from `release-builds/flathub-pr/` into the root of your `flathub` fork, commit, and push:
    ```bash
    cp /path/to/stremio-enhanced/release-builds/flathub-pr/* .
    git add .
-   git commit -m "Add io.github.revenge977.StremioEnhanced"
-   git push -u origin io.github.revenge977.StremioEnhanced
+   git commit -m "Add io.github.revenge977.stremio-enhanced"
+   git push -u origin io.github.revenge977.stremio-enhanced
    ```
 4. Open a Pull Request against **`flathub/flathub` branch `new-pr`**.
 
@@ -74,8 +74,8 @@ This fetches the latest release `.tar.gz` assets from GitHub, computes their SHA
 
 ## Notes
 - **No binary files in PR**: The 512×512 icon is copied from the release `.tar.gz` (`/app/stremio-enhanced/resources/icon.png`), so no `.png` binary is committed to the Flathub PR.
-- **Automatic future updates**: `x-checker-data` + `flathub.json` (`automerge-flathubbot-prs: true`) let Flathub Bot automatically open and merge PRs whenever you publish a new GitHub Release.
+- **Automatic future updates**: `x-checker-data` lets Flathub Bot automatically open update PRs whenever you publish a new GitHub Release.
 - **Discord Rich Presence**: Works out of the box with Flathub Discord (`com.discordapp.Discord`). If you use a native/non-Flatpak Discord install on the host, users can run:
   ```bash
-  flatpak override --user --filesystem=xdg-run/discord-ipc-0 io.github.revenge977.StremioEnhanced
+  flatpak override --user --filesystem=xdg-run/discord-ipc-0 io.github.revenge977.stremio-enhanced
   ```

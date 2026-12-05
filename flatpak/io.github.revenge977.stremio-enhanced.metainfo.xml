@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.revenge977.StremioEnhanced</id>
+  <id>io.github.revenge977.stremio-enhanced</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
@@ -25,7 +25,7 @@
     </ul>
   </description>
 
-  <launchable type="desktop-id">io.github.revenge977.StremioEnhanced.desktop</launchable>
+  <launchable type="desktop-id">io.github.revenge977.stremio-enhanced.desktop</launchable>
 
   <url type="homepage">https://github.com/REVENGE977/stremio-enhanced</url>
   <url type="bugtracker">https://github.com/REVENGE977/stremio-enhanced/issues</url>

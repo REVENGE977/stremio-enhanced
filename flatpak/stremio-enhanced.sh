@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-export CHROME_DESKTOP="io.github.revenge977.StremioEnhanced.desktop"
+export CHROME_DESKTOP="io.github.revenge977.stremio-enhanced.desktop"
 export APP_PATH="${XDG_DATA_HOME:-$HOME/.local/share}/stremio-server"
 
 if [ -f "/app/stremio-enhanced/resources/libmpv/libmpv.so.2" ]; then

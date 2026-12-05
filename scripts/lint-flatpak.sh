@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_ID="io.github.revenge977.StremioEnhanced"
+APP_ID="io.github.revenge977.stremio-enhanced"
 
 if ! command -v flatpak >/dev/null 2>&1; then
     echo "flatpak is required to run flatpak-builder-lint." >&2

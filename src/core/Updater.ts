@@ -22,7 +22,7 @@ class Updater {
                 await Helpers.showAlert(
                     "info",
                     "Managed by Flatpak",
-                    `You're running Stremio Enhanced v${currentVersion} as a Flatpak.\n\nUpdates are delivered through Flathub / your software center (or via: flatpak update io.github.revenge977.StremioEnhanced).`,
+                    `You're running Stremio Enhanced v${currentVersion} as a Flatpak.\n\nUpdates are delivered through Flathub / your software center (or via: flatpak update io.github.revenge977.stremio-enhanced).`,
                     ["OK"]
                 );
             }
