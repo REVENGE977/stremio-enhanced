@@ -361,7 +361,12 @@ async function useServerJS() {
     }
 }
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+    if (!trayController.isAppQuitting() && trayController.isCloseToTrayEnabled() && mainWindow && !mainWindow.isDestroyed()) {
+        event.preventDefault();
+        mainWindow.hide();
+        return;
+    }
     trayController.markQuitting();
     trayController.destroy();
     mpvPlayerController.destroy();

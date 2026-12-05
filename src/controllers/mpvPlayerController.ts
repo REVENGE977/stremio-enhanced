@@ -7,6 +7,7 @@ import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
 import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
 import { ShaderManager } from '../utils/ShaderManager';
+import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
 
@@ -936,7 +937,12 @@ class MpvPlayerController {
                 break;
             }
             case 'quit': {
-                app.quit();
+                // When close-to-tray is enabled, mainWindow.on('close') already hides the window.
+                // Ignoring Stremio Web's 'quit' IPC prevents it from re-hiding/quitting when restoring from tray.
+                if (!trayController.isCloseToTrayEnabled()) {
+                    trayController.markQuitting();
+                    app.quit();
+                }
                 break;
             }
             case 'win-set-visibility': {
