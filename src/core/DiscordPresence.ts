@@ -1,4 +1,4 @@
-import { Client as DiscordClient } from '@xhayper/discord-rpc';
+import { Client as DiscordClient, StatusDisplayType } from '@xhayper/discord-rpc';
 import { getLogger } from '../utils/logger';
 import { ActivityType } from 'discord-api-types/v10';
 import type { SetActivity } from '@xhayper/discord-rpc/dist/structures/ClientUser';
@@ -84,7 +84,9 @@ class DiscordPresence {
             smallImageKey: "play",
             smallImageText: "Playing..",
             instance: false,
-            type: ActivityType.Watching
+            type: ActivityType.Watching,
+            // Show the title (details) in the member list instead of the app name.
+            statusDisplayType: StatusDisplayType.DETAILS
         });
     }
 
@@ -97,7 +99,9 @@ class DiscordPresence {
             smallImageKey: "pause",
             smallImageText: "Paused",
             instance: false,
-            type: ActivityType.Watching
+            type: ActivityType.Watching,
+            // Show the title (details) in the member list instead of the app name.
+            statusDisplayType: StatusDisplayType.DETAILS
         });
     }
 
