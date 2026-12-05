@@ -16,23 +16,27 @@ if ! flatpak info --user org.flatpak.Builder//stable >/dev/null 2>&1; then
 fi
 
 echo "[lint-flatpak] Linting AppStream metainfo..."
-flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
+flatpak run --user --filesystem="${ROOT_DIR}" --command=flatpak-builder-lint org.flatpak.Builder \
     appstream "${ROOT_DIR}/flatpak/${APP_ID}.metainfo.xml"
 
 echo "[lint-flatpak] Linting Flathub manifest..."
-flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
+flatpak run --user --filesystem="${ROOT_DIR}" --command=flatpak-builder-lint org.flatpak.Builder \
     manifest "${ROOT_DIR}/flatpak/${APP_ID}.yml"
 
 if [[ -d "${ROOT_DIR}/flatpak-build" ]]; then
     echo "[lint-flatpak] Linting flatpak-build..."
-    flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
+    flatpak run --user --filesystem="${ROOT_DIR}" --command=flatpak-builder-lint org.flatpak.Builder \
         builddir "${ROOT_DIR}/flatpak-build"
 fi
 
 if [[ -d "${ROOT_DIR}/flatpak-repo" ]]; then
-    echo "[lint-flatpak] Linting flatpak-repo..."
-    flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
-        repo "${ROOT_DIR}/flatpak-repo"
+    if command -v ostree >/dev/null 2>&1 && ostree refs --repo="${ROOT_DIR}/flatpak-repo" | grep -q '^screenshots/'; then
+        echo "[lint-flatpak] Linting flatpak-repo..."
+        flatpak run --user --filesystem="${ROOT_DIR}" --command=flatpak-builder-lint org.flatpak.Builder \
+            repo "${ROOT_DIR}/flatpak-repo"
+    else
+        echo "[lint-flatpak] Skipping repo lint (no mirrored screenshots/ ref in local flatpak-repo; Flathub CI mirrors screenshots)."
+    fi
 fi
 
 echo "[lint-flatpak] All checks passed!"

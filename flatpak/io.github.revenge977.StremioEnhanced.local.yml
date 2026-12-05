@@ -15,8 +15,6 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --talk-name=org.kde.StatusNotifierWatcher
-  - --talk-name=org.freedesktop.ScreenSaver
-  - --talk-name=org.gnome.SessionManager
   - --filesystem=xdg-run/app/com.discordapp.Discord:create
   - --filesystem=xdg-download
 
@@ -25,7 +23,7 @@ modules:
     buildsystem: simple
     build-commands:
       - mkdir -p /app/stremio-enhanced
-      - cp -r unpacked/. /app/stremio-enhanced/
+      - cp -a unpacked/. /app/stremio-enhanced/
       - |
         if command -v patch-electron-desktop-filename >/dev/null 2>&1; then
           patch-electron-desktop-filename /app/stremio-enhanced/resources/app.asar

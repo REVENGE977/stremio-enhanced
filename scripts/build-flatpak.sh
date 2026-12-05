@@ -72,11 +72,11 @@ fi
 
 if [[ "${ARCH}" == "x64" ]]; then
     FLATPAK_ARCH="x86_64"
-    UNPACKED_REL="../release-builds/linux-unpacked"
+    UNPACKED_REL="release-builds/linux-unpacked"
     UNPACKED_DIR="${ROOT_DIR}/release-builds/linux-unpacked"
 elif [[ "${ARCH}" == "arm64" ]]; then
     FLATPAK_ARCH="aarch64"
-    UNPACKED_REL="../release-builds/linux-arm64-unpacked"
+    UNPACKED_REL="release-builds/linux-arm64-unpacked"
     UNPACKED_DIR="${ROOT_DIR}/release-builds/linux-arm64-unpacked"
 else
     echo "Unsupported --arch value: ${ARCH} (expected x64 or arm64)" >&2
@@ -128,23 +128,49 @@ fi
 VERSION="$(tr -d '[:space:]' < "${ROOT_DIR}/version" 2>/dev/null || echo "1.3.0")"
 mkdir -p "${ROOT_DIR}/release-builds"
 
-TMP_MANIFEST="${ROOT_DIR}/flatpak/.tmp.${APP_ID}.local.yml"
+TMP_MANIFEST="${ROOT_DIR}/.tmp.${APP_ID}.local.yml"
 trap 'rm -f "${TMP_MANIFEST}"' EXIT
 
-sed "s|../release-builds/linux-unpacked|${UNPACKED_REL}|g" \
+sed -e "s|../release-builds/linux-unpacked|${UNPACKED_REL}|g" \
+    -e "s|path: stremio-enhanced.sh|path: flatpak/stremio-enhanced.sh|g" \
+    -e "s|path: io.github.revenge977.StremioEnhanced.desktop|path: flatpak/io.github.revenge977.StremioEnhanced.desktop|g" \
+    -e "s|path: io.github.revenge977.StremioEnhanced.metainfo.xml|path: flatpak/io.github.revenge977.StremioEnhanced.metainfo.xml|g" \
     "${ROOT_DIR}/flatpak/io.github.revenge977.StremioEnhanced.local.yml" > "${TMP_MANIFEST}"
 
 echo "[build-flatpak] Building Flatpak (${FLATPAK_ARCH})..."
+rm -rf "${ROOT_DIR}/flatpak-repo"
+
+BUILDER_ARGS=(
+    --force-clean
+    --sandbox
+    --user
+    --install-deps-from=flathub
+    --disable-rofiles-fuse
+    --arch="${FLATPAK_ARCH}"
+    --repo="${ROOT_DIR}/flatpak-repo"
+)
+
+BUILDER_HELP="$("${BUILDER_CMD[@]}" --help 2>&1 || true)"
+if grep -q -- '--mirror-screenshots-url' <<< "${BUILDER_HELP}"; then
+    BUILDER_ARGS+=(--mirror-screenshots-url=https://dl.flathub.org/media)
+fi
+if grep -q -- '--compose-url-policy' <<< "${BUILDER_HELP}"; then
+    BUILDER_ARGS+=(--compose-url-policy=full)
+fi
+
 "${BUILDER_CMD[@]}" \
-    --force-clean \
-    --sandbox \
-    --user \
-    --install-deps-from=flathub \
-    --disable-rofiles-fuse \
-    --arch="${FLATPAK_ARCH}" \
-    --repo="${ROOT_DIR}/flatpak-repo" \
+    "${BUILDER_ARGS[@]}" \
     "${ROOT_DIR}/flatpak-build" \
     "${TMP_MANIFEST}"
+
+if command -v ostree >/dev/null 2>&1 && [[ -d "${ROOT_DIR}/flatpak-build/files/share/app-info/media" ]]; then
+    echo "[build-flatpak] Committing mirrored screenshots ref (screenshots/${FLATPAK_ARCH})..."
+    ostree commit \
+        --repo="${ROOT_DIR}/flatpak-repo" \
+        --canonical-permissions \
+        --branch="screenshots/${FLATPAK_ARCH}" \
+        "${ROOT_DIR}/flatpak-build/files/share/app-info/media"
+fi
 
 BUNDLE_PATH="${ROOT_DIR}/release-builds/stremio-enhanced-${VERSION}-${FLATPAK_ARCH}.flatpak"
 echo "[build-flatpak] Creating bundle: ${BUNDLE_PATH}"

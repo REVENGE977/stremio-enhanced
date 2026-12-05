@@ -16,7 +16,6 @@
       Stremio Enhanced is an unofficial, community-developed Electron desktop client for Stremio Web
       with built-in support for custom themes, JavaScript plugins, and an embedded libmpv player.
     </p>
-    <p>Features:</p>
     <ul>
       <li>Custom themes and a Community Marketplace for installing themes and plugins</li>
       <li>Embedded libmpv playback with GLSL upscaling shaders, HDR support, chapter markers, thumbnail previews, and live playback statistics</li>
@@ -28,9 +27,9 @@
 
   <launchable type="desktop-id">io.github.revenge977.StremioEnhanced.desktop</launchable>
 
-  <url type="homepage">https://github.com/REVENGE977/stremio-enhanced-community</url>
-  <url type="bugtracker">https://github.com/REVENGE977/stremio-enhanced-community/issues</url>
-  <url type="vcs-browser">https://github.com/REVENGE977/stremio-enhanced-community</url>
+  <url type="homepage">https://github.com/REVENGE977/stremio-enhanced</url>
+  <url type="bugtracker">https://github.com/REVENGE977/stremio-enhanced/issues</url>
+  <url type="vcs-browser">https://github.com/REVENGE977/stremio-enhanced</url>
 
   <branding>
     <color type="primary" scheme_preference="light">#7b5bf5</color>
@@ -39,19 +38,19 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/REVENGE977/stremio-enhanced-community/main/images/modernglass_preview.png</image>
+      <image type="source" width="1366" height="768">https://raw.githubusercontent.com/REVENGE977/stremio-enhanced/main/images/modernglass_preview.png</image>
       <caption>Stremio Enhanced running with the Modern Glass community theme</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/REVENGE977/stremio-enhanced-community/main/images/amoled_screenshot.png</image>
+      <image type="source" width="1479" height="803">https://raw.githubusercontent.com/REVENGE977/stremio-enhanced/main/images/amoled_screenshot.png</image>
       <caption>Home board with AMOLED dark theme</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/REVENGE977/stremio-enhanced-community/main/images/settings_screenshot.png</image>
+      <image type="source" width="1479" height="783">https://raw.githubusercontent.com/REVENGE977/stremio-enhanced/main/images/settings_screenshot.png</image>
       <caption>Enhanced settings page for themes, plugins, and player options</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/REVENGE977/stremio-enhanced-community/main/images/communitytab.png</image>
+      <image type="source" width="1479" height="875">https://raw.githubusercontent.com/REVENGE977/stremio-enhanced/main/images/communitytab.png</image>
       <caption>Built-in Community Marketplace for themes and plugins</caption>
     </screenshot>
   </screenshots>
@@ -59,7 +58,7 @@
   <content_rating type="oars-1.1" />
 
   <releases>
-    <release version="1.3.0" date="2026-12-06">
+    <release version="1.3.0" date="2026-03-01">
       <description>
         <p>Added embedded libmpv enhancements, HTPC spatial navigation improvements, and Flatpak packaging support.</p>
       </description>

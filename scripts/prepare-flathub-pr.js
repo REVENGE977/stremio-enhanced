@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const FLATPAK_DIR = path.join(ROOT_DIR, 'flatpak');
 const APP_ID = 'io.github.revenge977.StremioEnhanced';
-const DEFAULT_REPO = 'REVENGE977/stremio-enhanced-community';
+const DEFAULT_REPO = 'REVENGE977/stremio-enhanced';
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'release-builds', 'flathub-pr');
 
 function printHelp() {

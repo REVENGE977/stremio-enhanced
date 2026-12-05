@@ -50,7 +50,7 @@ jobs:
       - name: Install Linux build dependencies and Flatpak
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf flatpak flatpak-builder
+          sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf flatpak flatpak-builder ostree
 
       - name: Install Node dependencies and rebuild native modules
         run: |
@@ -61,7 +61,10 @@ jobs:
           PYTHON: python3
 
       - name: Build unpacked Electron app
-        run: npm run build:linux:${{ matrix.arch }}
+        run: |
+          npm run dist
+          node ./scripts/bundle-libmpv.js --platform linux --arch ${{ matrix.arch }}
+          npx electron-builder --linux dir --${{ matrix.arch }}
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
