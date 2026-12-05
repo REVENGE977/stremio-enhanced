@@ -55,7 +55,7 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl-dev libgles2-dev libgbm-dev libmpv2 patchelf
+          sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf
 
       - name: Install macOS libmpv via Homebrew
         if: matrix.target == 'mac'
