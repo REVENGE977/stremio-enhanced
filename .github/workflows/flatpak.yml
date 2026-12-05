@@ -62,6 +62,9 @@ jobs:
 
       - name: Build unpacked Electron app
         run: npm run build:linux:${{ matrix.arch }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and lint Flatpak bundle
         run: bash ./scripts/build-flatpak.sh --arch ${{ matrix.arch }} --skip-electron-build --lint
