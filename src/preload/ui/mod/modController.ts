@@ -25,6 +25,48 @@ export const modController = {
 
         const scopedScript = `
         (function() {
+            const _playerUnsubs = new Map();
+            const _scopedPlayer = {
+                on: (event, cb) => {
+                    const unsub = window.StremioEnhancedAPI.player.on(event, cb);
+                    let map = _playerUnsubs.get(event);
+                    if (!map) {
+                        map = new Map();
+                        _playerUnsubs.set(event, map);
+                    }
+                    map.set(cb, unsub);
+                    return () => {
+                        map.delete(cb);
+                        unsub();
+                    };
+                },
+                once: (event, cb) => {
+                    const unsub = window.StremioEnhancedAPI.player.once(event, (payload) => {
+                        _playerUnsubs.get(event)?.delete(cb);
+                        cb(payload);
+                    });
+                    let map = _playerUnsubs.get(event);
+                    if (!map) {
+                        map = new Map();
+                        _playerUnsubs.set(event, map);
+                    }
+                    map.set(cb, unsub);
+                    return () => {
+                        map.delete(cb);
+                        unsub();
+                    };
+                },
+                off: (event, cb) => {
+                    const map = _playerUnsubs.get(event);
+                    const unsub = map && map.get(cb);
+                    if (unsub) {
+                        map.delete(cb);
+                        unsub();
+                    }
+                },
+                getState: () => window.StremioEnhancedAPI.player.getState()
+            };
+
             const StremioEnhancedAPI = {
                 logger: {
                     info: (message) => window.StremioEnhancedAPI.info('${pluginBaseName}', message),
@@ -52,6 +94,9 @@ export const modController = {
                 deleteDownloaded: window.StremioEnhancedAPI.deleteDownloaded,
                 getLibraryServerUrl: window.StremioEnhancedAPI.getLibraryServerUrl,
                 onDownloadProgress: window.StremioEnhancedAPI.onDownloadProgress,
+                mpv: window.StremioEnhancedAPI.mpv,
+                shell: window.StremioEnhancedAPI.shell,
+                player: _scopedPlayer,
                 showPrompt: (title, message, defaultValue) => window.StremioEnhancedAPI.showPrompt('${pluginBaseName}', title, message, defaultValue)
             };
 

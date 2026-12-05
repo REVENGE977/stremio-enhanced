@@ -249,9 +249,9 @@ export function setupVideoBridge(): HTMLVideoElement {
         // Ignore redefinition errors
     }
 
-    addShellMessageListener((raw) => {
+    addShellMessageListener((raw, parsed) => {
         try {
-            const msg = JSON.parse(raw);
+            const msg = parsed ?? JSON.parse(raw);
             if (!msg || !Array.isArray(msg.args)) return;
             const [action, payload] = msg.args;
 

@@ -140,6 +140,7 @@ async function createWindow() {
 
 // Use Stremio Service for streaming
 async function useStremioService() {
+    StreamingServer.optimizeServerSettings();
     if (await StremioService.isServiceInstalled()) {
         logger.info("Found installation of Stremio Service.");
         await StremioService.start();
@@ -351,8 +352,9 @@ app.on("window-all-closed", () => {
 app.on('browser-window-created', (_, window) => {
     window.webContents.on('before-input-event', (event: any, input: any) => {
         switch (true) {
-            // Opens Devtools on Ctrl + Shift + I
-            case input.control && input.shift && input.key === 'I':
+            // Opens Devtools on Ctrl + Shift + I or F12
+            case (input.control && input.shift && input.key.toLowerCase() === 'i' && input.type === 'keyDown') ||
+                (input.key === 'F12' && !input.control && !input.shift && !input.alt && input.type === 'keyDown'):
                 window.webContents.toggleDevTools();
                 event.preventDefault();
                 break;
@@ -380,8 +382,12 @@ app.on('browser-window-created', (_, window) => {
                 event.preventDefault();
                 break;
 
-            // Implements reload on Ctrl + R
-            case input.control && input.key === 'r' && input.type === 'keyDown':
+            // Implements reload on Ctrl + R and cache-bypass reload on Ctrl + Shift + R
+            case input.control && input.shift && input.key.toLowerCase() === 'r' && input.type === 'keyDown':
+                mainWindow?.webContents.reloadIgnoringCache();
+                event.preventDefault();
+                break;
+            case input.control && !input.shift && input.key.toLowerCase() === 'r' && input.type === 'keyDown':
                 mainWindow?.reload();
                 event.preventDefault();
                 break;

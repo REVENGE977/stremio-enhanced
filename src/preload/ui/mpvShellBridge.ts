@@ -29,10 +29,12 @@ interface WebGpuState {
 }
 
 let mpvEnabled = false;
-let shellListeners: Array<(message: string) => void> = [];
+let shellListeners: Array<(message: string, parsed?: any) => void> = [];
 let mainWorldCallback: ((message: string) => void) | null = null;
 let canvasEl: HTMLCanvasElement | null = null;
 let ctx2d: CanvasRenderingContext2D | null = null;
+let cachedSwImageData: ImageData | null = null;
+let cachedSwUint32: Uint32Array | null = null;
 let gpuState: WebGpuState | null = null;
 let gpuInitAttempted = false;
 let gpuInitPromise: Promise<WebGpuState | null> | null = null;
@@ -328,6 +330,8 @@ function recreateCanvas(): HTMLCanvasElement | null {
         try { gpuState.device?.destroy?.(); } catch { /* ignore */ }
     }
     ctx2d = null;
+    cachedSwImageData = null;
+    cachedSwUint32 = null;
     gpuState = null;
     gpuInitAttempted = false;
     gpuInitPromise = null;
@@ -391,8 +395,7 @@ async function renderSharedVideoFrame(frame: VideoFrame, meta?: SharedTextureMet
             const pass = encoder.beginRenderPass({
                 colorAttachments: [{
                     view: wg.context.getCurrentTexture().createView(),
-                    loadOp: 'clear',
-                    clearValue: { r: 0, g: 0, b: 0, a: 1 },
+                    loadOp: 'dont-care',
                     storeOp: 'store',
                 }],
             });
@@ -441,7 +444,11 @@ function renderSoftwareFrame(payload: SoftwareFramePayload): void {
     }
 
     const expectedRowBytes = width * 4;
-    const pixels = new Uint8ClampedArray(expectedRowBytes * height);
+    if (!cachedSwImageData || cachedSwImageData.width !== width || cachedSwImageData.height !== height) {
+        cachedSwImageData = ctx2d.createImageData(width, height);
+        cachedSwUint32 = new Uint32Array(cachedSwImageData.data.buffer);
+    }
+    const pixels = cachedSwImageData.data;
     if (stride === expectedRowBytes) {
         pixels.set(buffer.subarray(0, expectedRowBytes * height));
     } else {
@@ -450,20 +457,21 @@ function renderSoftwareFrame(payload: SoftwareFramePayload): void {
             pixels.set(buffer.subarray(srcStart, srcStart + expectedRowBytes), y * expectedRowBytes);
         }
     }
-    // rgb0 leaves the 4th byte undefined; force opaque alpha for Canvas2D ImageData.
-    for (let i = 3; i < pixels.length; i += 4) {
-        pixels[i] = 255;
+    // rgb0 leaves the 4th byte undefined; force opaque alpha via 32-bit view (zero per-frame allocations).
+    if (cachedSwUint32) {
+        for (let i = 0; i < cachedSwUint32.length; i++) {
+            cachedSwUint32[i] |= 0xff000000;
+        }
     }
 
-    const imgData = new ImageData(pixels, width, height);
-    ctx2d.putImageData(imgData, 0, 0);
+    ctx2d.putImageData(cachedSwImageData, 0, 0);
 }
 
 export function isEmbeddedMpvEnabled(): boolean {
     return mpvEnabled;
 }
 
-export function addShellMessageListener(listener: (message: string) => void): void {
+export function addShellMessageListener(listener: (message: string, parsed?: any) => void): void {
     shellListeners.push(listener);
 }
 
@@ -483,8 +491,9 @@ export function setupMpvShellBridge(): boolean {
 
     // Receive shell IPC responses from main process and fan out to main world + preload listeners (videoBridge).
     ipcRenderer.on(ENHANCED_API.MPV.SHELL_IPC_TO_RENDERER, (_event, message: string) => {
+        let parsed: any = null;
         try {
-            const parsed = JSON.parse(message);
+            parsed = JSON.parse(message);
             if (parsed?.args?.[0] === 'mpv-prop-change' && parsed.args[1]?.name === 'path') {
                 activeStream = Boolean(parsed.args[1].data);
                 updateCanvasVisibility();
@@ -506,7 +515,7 @@ export function setupMpvShellBridge(): boolean {
 
         for (const listener of shellListeners) {
             try {
-                listener(message);
+                listener(message, parsed);
             } catch {
                 // Ignore preload listener errors
             }
@@ -634,7 +643,23 @@ export function setupMpvShellBridge(): boolean {
                     // Sync token is optional on some GPU paths
                 }
                 try {
-                    await renderSharedVideoFrame(videoFrame, payload.meta);
+                    if (isPlayerRoute()) {
+                        const wantWebGpu = Boolean(payload.meta?.hdr) && (process.platform === 'win32' || process.platform === 'darwin');
+                        if (!wantWebGpu && !gpuState && !gpuInitPromise) {
+                            // Fast synchronous SDR path: avoids async Promise/microtask hop on every 60fps frame.
+                            const canvas = ensureCanvas();
+                            if (canvas) {
+                                activeStream = true;
+                                canvasVisible = true;
+                                if (canvas.style.display === 'none') {
+                                    canvas.style.display = 'block';
+                                }
+                                drawVideoFrame2D(canvas, videoFrame);
+                            }
+                        } else {
+                            await renderSharedVideoFrame(videoFrame, payload.meta);
+                        }
+                    }
                 } finally {
                     videoFrame.close();
                 }
@@ -662,7 +687,11 @@ export function setupMpvShellBridge(): boolean {
 
     // Software fallback receiver if GPU sharedTexture import fails on an exotic driver.
     ipcRenderer.on(ENHANCED_API.MPV.SOFTWARE_FRAME, (_event, payload: SoftwareFramePayload) => {
-        renderSoftwareFrame(payload);
+        try {
+            renderSoftwareFrame(payload);
+        } finally {
+            ipcRenderer.send(ENHANCED_API.MPV.SOFTWARE_FRAME_ACK);
+        }
     });
 
     const mountAndSync = () => {

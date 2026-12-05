@@ -8,8 +8,223 @@ import { settingsAPI } from "../../api/settings";
 import { modController } from "../mod/modController";
 import { renderMarketplaceInline } from "../mod/modBrowser";
 import { SETTINGS_STYLES, SETTINGS_STYLE_ID } from "./settingsStyles";
+import { TWO_COLUMNS_ICON, ONE_COLUMN_ICON, WIDE_LIST_ICON, NARROW_LIST_ICON } from "../../../utils/icons";
+import { mpvPlayerAPI } from "../../api/mpvPlayer";
+import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
+import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
+import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../player/chapterMarkers";
+import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
 
 const logger = getLogger("SettingsBuilder");
+
+const LIST_LAYOUT_CATEGORIES = new Set(["themes", "plugins", "marketplace"]);
+
+let listColumns: "1" | "2" = (() => {
+    try {
+        return localStorage.getItem(STORAGE_KEYS.LIST_COLUMNS) === "1" ? "1" : "2";
+    } catch {
+        return "2";
+    }
+})();
+
+let listWidth: "narrow" | "wide" = (() => {
+    try {
+        return localStorage.getItem(STORAGE_KEYS.LIST_WIDTH) === "wide" ? "wide" : "narrow";
+    } catch {
+        return "narrow";
+    }
+})();
+
+function syncListLayoutUI(activeCategory?: string): void {
+    const page = document.getElementById("enhanced");
+    if (page) {
+        page.setAttribute("data-list-columns", listColumns);
+    }
+
+    const current = activeCategory ?? page?.getAttribute("data-show") ?? "";
+    const container = document.querySelector(".enhanced-page-container");
+    if (container) {
+        container.classList.toggle(
+            "enhanced-wide-layout",
+            listWidth === "wide" && LIST_LAYOUT_CATEGORIES.has(current)
+        );
+    }
+
+    for (const btn of Array.from(document.querySelectorAll<HTMLElement>(".enhanced-columns-toggle-btn"))) {
+        btn.innerHTML = listColumns === "2" ? TWO_COLUMNS_ICON : ONE_COLUMN_ICON;
+        const label = listColumns === "2" ? "Switch to 1 column" : "Switch to 2 columns";
+        btn.setAttribute("title", label);
+        btn.setAttribute("aria-label", label);
+        btn.setAttribute("aria-pressed", listColumns === "1" ? "true" : "false");
+        btn.classList.toggle("active", listColumns === "1");
+    }
+
+    for (const btn of Array.from(document.querySelectorAll<HTMLElement>(".enhanced-width-toggle-btn"))) {
+        btn.innerHTML = listWidth === "wide" ? NARROW_LIST_ICON : WIDE_LIST_ICON;
+        const label = listWidth === "wide" ? "Switch to narrow list" : "Switch to wide list";
+        btn.setAttribute("title", label);
+        btn.setAttribute("aria-label", label);
+        btn.setAttribute("aria-pressed", listWidth === "wide" ? "true" : "false");
+        btn.classList.toggle("active", listWidth === "wide");
+    }
+}
+
+function createLayoutControls(sectionKey: string): HTMLElement {
+    const controls = document.createElement("div");
+    controls.className = "enhanced-layout-controls";
+
+    const columnsBtn = document.createElement("div");
+    columnsBtn.id = `enhanced-${sectionKey}-columns-btn`;
+    columnsBtn.setAttribute("tabindex", "0");
+    columnsBtn.setAttribute("role", "button");
+    columnsBtn.classList.add(CLASSES.BUTTON, CLASSES.BUTTON_CONTAINER, "button", "enhanced-columns-toggle-btn", "enhanced-icon-button");
+    const toggleColumns = () => {
+        listColumns = listColumns === "2" ? "1" : "2";
+        try { localStorage.setItem(STORAGE_KEYS.LIST_COLUMNS, listColumns); } catch { /* ignore */ }
+        syncListLayoutUI();
+    };
+    columnsBtn.addEventListener("click", toggleColumns);
+    columnsBtn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggleColumns();
+        }
+    });
+
+    const widthBtn = document.createElement("div");
+    widthBtn.id = `enhanced-${sectionKey}-width-btn`;
+    widthBtn.setAttribute("tabindex", "0");
+    widthBtn.setAttribute("role", "button");
+    widthBtn.classList.add(CLASSES.BUTTON, CLASSES.BUTTON_CONTAINER, "button", "enhanced-width-toggle-btn", "enhanced-icon-button");
+    const toggleWidth = () => {
+        listWidth = listWidth === "wide" ? "narrow" : "wide";
+        try { localStorage.setItem(STORAGE_KEYS.LIST_WIDTH, listWidth); } catch { /* ignore */ }
+        syncListLayoutUI();
+    };
+    widthBtn.addEventListener("click", toggleWidth);
+    widthBtn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggleWidth();
+        }
+    });
+
+    controls.appendChild(columnsBtn);
+    controls.appendChild(widthBtn);
+    return controls;
+}
+
+function buildPlayerCategoryContent(category: HTMLElement): void {
+    const createSub = (title: string): HTMLElement => {
+        const sub = document.createElement("div");
+        sub.className = "enhanced-subsection-title";
+        sub.textContent = title;
+        return sub;
+    };
+
+    if (!isEmbeddedMpvEnabled()) {
+        const note = document.createElement("div");
+        note.className = "enhanced-option";
+        note.innerHTML = `
+            <div class="enhanced-option-heading">
+                <div class="enhanced-option-label">Embedded MPV Unavailable</div>
+                <div class="enhanced-option-description">Thumbnail preview, chapter markers, Stats for Nerds, and GLSL shaders require the embedded libmpv player.</div>
+            </div>
+        `;
+        category.appendChild(note);
+        return;
+    }
+
+    category.appendChild(createSub("Playback & Overlay"));
+
+    // Thumbnail Preview (ThumbFast) toggle
+    const thumbOption = document.createElement("div");
+    thumbOption.className = "enhanced-option";
+    thumbOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Thumbnail Preview (ThumbFast)</div>
+            <div class="enhanced-option-description">Show frame preview thumbnails when hovering or scrubbing the seek bar.</div>
+        </div>
+        <div class="enhanced-option-content">
+            <div id="thumbnailpreviewToggle" tabindex="0" role="switch" title="Thumbnail Preview (ThumbFast)"
+                class="toggle-container-lZfHP button-container-zVLH6${isThumbnailPreviewEnabled() ? " checked" : ""}"
+                aria-checked="${isThumbnailPreviewEnabled() ? "true" : "false"}"
+                style="outline: none; cursor: pointer;">
+                <div class="toggle-toOWM"></div>
+            </div>
+        </div>
+    `;
+    const thumbToggle = thumbOption.querySelector<HTMLElement>("#thumbnailpreviewToggle");
+    const onToggleThumb = () => {
+        const next = !isThumbnailPreviewEnabled();
+        setThumbnailPreviewEnabledState(next);
+        mpvPlayerAPI.setThumbnailPreview(next).catch(() => {});
+    };
+    thumbToggle?.addEventListener("click", onToggleThumb);
+    thumbToggle?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggleThumb();
+        }
+    });
+    category.appendChild(thumbOption);
+
+    // Chapter Markers toggle
+    const chapterOption = document.createElement("div");
+    chapterOption.className = "enhanced-option";
+    chapterOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Chapter Markers on Seek Bar</div>
+            <div class="enhanced-option-description">Show chapter ticks on the seek bar, chapter titles in tooltips, and skip chapters with Alt+Left / Alt+Right.</div>
+        </div>
+        <div class="enhanced-option-content">
+            <div id="chaptermarkersToggle" tabindex="0" role="switch" title="Chapter Markers on Seek Bar"
+                class="toggle-container-lZfHP button-container-zVLH6${isChapterMarkersEnabled() ? " checked" : ""}"
+                aria-checked="${isChapterMarkersEnabled() ? "true" : "false"}"
+                style="outline: none; cursor: pointer;">
+                <div class="toggle-toOWM"></div>
+            </div>
+        </div>
+    `;
+    const chapterToggle = chapterOption.querySelector<HTMLElement>("#chaptermarkersToggle");
+    const onToggleChapter = () => {
+        const next = !isChapterMarkersEnabled();
+        setChapterMarkersEnabledState(next);
+        mpvPlayerAPI.setChapterMarkers(next).catch(() => {});
+    };
+    chapterToggle?.addEventListener("click", onToggleChapter);
+    chapterToggle?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggleChapter();
+        }
+    });
+    category.appendChild(chapterOption);
+
+    // Stats for Nerds & Quick Shader shortcut reference
+    const statsOption = document.createElement("div");
+    statsOption.className = "enhanced-option";
+    statsOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Stats for Nerds &amp; Quick Shader Menu</div>
+            <div class="enhanced-option-description">During playback, press <b>I</b> to toggle live codec/HDR/hwdec/cache telemetry, or press <b>Ctrl+Shift+U</b> to switch GLSL shaders live.</div>
+        </div>
+    `;
+    category.appendChild(statsOption);
+
+    // Upscaling & GLSL Shaders subsection
+    category.appendChild(createSub("Upscaling & GLSL Shaders"));
+    const shadersGrid = document.createElement("div");
+    shadersGrid.id = "enhanced-shaders-grid";
+    category.appendChild(shadersGrid);
+
+    syncShaderSettingsUI();
+    mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
+        setThumbnailPreviewEnabledState(prefs.thumbnailPreview);
+        setChapterMarkersEnabledState(prefs.chapterMarkers);
+        setShaderControlsState(prefs.shaderPreset, prefs.shaderPresets);
+    }).catch(() => {});
+}
 
 export interface NavItem {
     id: string;
@@ -139,6 +354,7 @@ export const settingsBuilder = {
             content.classList.toggle("enhanced-open", !!match);
             const page = document.getElementById("enhanced");
             if (page) page.setAttribute("data-show", current);
+            syncListLayoutUI(current);
 
             for (const link of Array.from(document.querySelectorAll("[data-enhanced-item]"))) {
                 link.classList.toggle(selected, link.getAttribute("data-enhanced-item") === current);
@@ -189,13 +405,36 @@ export const settingsBuilder = {
 
             category.appendChild(heading);
 
-            if (key === "marketplace") {
+            if (key === "themes") {
+                const themesList = document.createElement("div");
+                themesList.id = "enhanced-themes-list";
+                category.appendChild(themesList);
+            } else if (key === "plugins") {
+                const pluginsList = document.createElement("div");
+                pluginsList.id = "enhanced-plugins-list";
+                category.appendChild(pluginsList);
+            } else if (key === "marketplace") {
+                const marketplaceRow = document.createElement("div");
+                marketplaceRow.className = "enhanced-option enhanced-toolbar-row";
+                const marketplaceLayoutLabel = document.createElement("div");
+                marketplaceLayoutLabel.className = "enhanced-option-heading";
+                const marketplaceLayoutTitle = document.createElement("div");
+                marketplaceLayoutTitle.className = "enhanced-option-label";
+                marketplaceLayoutTitle.textContent = "View Layout";
+                marketplaceLayoutLabel.appendChild(marketplaceLayoutTitle);
+                marketplaceRow.appendChild(marketplaceLayoutLabel);
+                marketplaceRow.appendChild(createLayoutControls("marketplace"));
+                category.appendChild(marketplaceRow);
+
                 const marketplaceContent = document.createElement("div");
                 marketplaceContent.id = "enhanced-marketplace-content";
                 category.appendChild(marketplaceContent);
+            } else if (key === "player") {
+                buildPlayerCategoryContent(category);
             }
 
             section.appendChild(category);
+            syncListLayoutUI();
             if (key === "marketplace") {
                 settingsBuilder.updateRoute();
             }
@@ -205,13 +444,16 @@ export const settingsBuilder = {
     /**
      * Add one or more buttons side-by-side in a single settings option row
      */
-    addButtons: (buttons: Array<{ title: string; id: string }>, query: string): void => {
+    addButtons: (buttons: Array<{ title: string; id: string }>, query: string, layoutSectionKey?: string): void => {
         Helpers.waitForElm(query).then(() => {
             const element = document.querySelector(query);
             if (!element) return;
 
             const optionDiv = document.createElement("div");
             optionDiv.classList.add(CLASSES.OPTION);
+            if (layoutSectionKey) {
+                optionDiv.classList.add("enhanced-toolbar-row");
+            }
 
             const contentDiv = document.createElement("div");
             contentDiv.classList.add(CLASSES.CONTENT);
@@ -227,15 +469,24 @@ export const settingsBuilder = {
             }
 
             optionDiv.appendChild(contentDiv);
-            element.appendChild(optionDiv);
+            if (layoutSectionKey) {
+                optionDiv.appendChild(createLayoutControls(layoutSectionKey));
+            }
+            const listEl = element.querySelector("#enhanced-themes-list, #enhanced-plugins-list");
+            if (listEl) {
+                element.insertBefore(optionDiv, listEl);
+            } else {
+                element.appendChild(optionDiv);
+            }
+            syncListLayoutUI();
         }).catch(err => logger.error(`Failed to add button(s): ${err}`));
     },
 
     /**
      * Add a button to the settings
      */
-    addButton: (title: string, id: string, query: string): void => {
-        settingsBuilder.addButtons([{ title, id }], query);
+    addButton: (title: string, id: string, query: string, layoutSectionKey?: string): void => {
+        settingsBuilder.addButtons([{ title, id }], query, layoutSectionKey);
     },
 
     /**
@@ -272,7 +523,8 @@ export const settingsBuilder = {
         pluginContainer.innerHTML = getPluginItemTemplate(fileName, metaData, enabledPlugins.includes(fileName));
         pluginContainer.setAttribute("name", `${fileName}-box`);
 
-        document.querySelector(SELECTORS.PLUGINS_CATEGORY)?.appendChild(pluginContainer);
+        const pluginsList = document.getElementById("enhanced-plugins-list") || document.querySelector(SELECTORS.PLUGINS_CATEGORY);
+        pluginsList?.appendChild(pluginContainer);
 
         if(await settingsAPI.getRegisteredSettings(fileName.split(FILE_EXTENSIONS.PLUGIN)[0]) != null) {
             let optionBtn = document.getElementById(`${fileName}-settings`);
@@ -289,7 +541,8 @@ export const settingsBuilder = {
         themeContainer.innerHTML = getThemeItemTemplate(fileName, metaData, currentTheme === fileName);
         themeContainer.setAttribute("name", `${fileName}-box`);
 
-        document.querySelector(SELECTORS.THEMES_CATEGORY)?.appendChild(themeContainer);
+        const themesList = document.getElementById("enhanced-themes-list") || document.querySelector(SELECTORS.THEMES_CATEGORY);
+        themesList?.appendChild(themeContainer);
         
         modController.checkForItemUpdatesUI(fileName);
     }

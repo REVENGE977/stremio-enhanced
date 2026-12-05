@@ -20,12 +20,17 @@ import { applyThemeAPI } from "./api/applyTheme";
 import { gpuRendererAPI } from "./api/gpuRenderer";
 import { externalPlayerAPI } from "./api/externalPlayer";
 import { mpvPlayerAPI } from "./api/mpvPlayer";
+import { pluginPlayerAPI, setupPluginPlayerApi } from "./api/pluginPlayerApi";
 import { downloadsAPI } from "./api/downloads";
 import { pluginLogger } from "./api/pluginLogger";
 import Helpers from "../utils/Helpers";
 import { setupMpvShellBridge, isEmbeddedMpvEnabled } from "./ui/mpvShellBridge";
 import { setupTransparencyBridge } from "./ui/transparencyBridge";
 import { setupVideoBridge, ensureBridgeVideo } from "./ui/videoBridge";
+import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/chapterMarkers";
+import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
+import { setupStatsOverlay } from "./ui/player/statsOverlay";
+import { setupThumbnailPreview, setThumbnailPreviewEnabledState } from "./ui/player/thumbnailPreview";
 
 // Install Stremio Native Shell IPC + Zero-Copy SharedTexture Canvas receiver BEFORE Stremio Web boots.
 const embeddedMpvActive = setupMpvShellBridge();
@@ -45,6 +50,7 @@ export const stremioEnhancedAPI = {
     ...gpuRendererAPI,
     ...externalPlayerAPI,
     ...mpvPlayerAPI,
+    ...pluginPlayerAPI,
     ...downloadsAPI,
 };
 
@@ -99,12 +105,23 @@ window.addEventListener("load", () => {
     ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
     reloadServer();
     applyUserTheme();
-    loadEnabledPlugins();
 
     if (embeddedMpvActive) {
         setupTransparencyBridge();
         setupVideoBridge();
+        setupPluginPlayerApi();
+        setupChapterMarkers();
+        setupShaderControls();
+        setupStatsOverlay();
+        setupThumbnailPreview();
+        mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
+            setThumbnailPreviewEnabledState(prefs.thumbnailPreview);
+            setChapterMarkersEnabledState(prefs.chapterMarkers);
+            setShaderControlsState(prefs.shaderPreset, prefs.shaderPresets);
+        }).catch(() => {});
     }
+
+    loadEnabledPlugins();
 
     let isTransparencyEnabled = false;
 

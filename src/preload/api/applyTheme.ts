@@ -1,18 +1,36 @@
+import { existsSync } from "fs";
+import { join } from "path";
+import { pathToFileURL } from "url";
 import Properties from "../../core/Properties";
 import { getLogger } from "../../utils/logger";
 import { STORAGE_KEYS } from "../../constants";
 import { alertAPI } from "./alert";
 import ExtractMetaData from "../../utils/ExtractMetaData";
-import { join } from "path";
 
 const logger = getLogger("applyThemeAPI");
+
+function setThemeButtonLabel(el: HTMLElement, label: string): void {
+    const labelEl = el.querySelector<HTMLElement>(".label-OnWh2");
+    if (labelEl) {
+        labelEl.textContent = label;
+    } else {
+        el.innerText = label;
+    }
+    el.style.color = "white";
+    el.style.fontWeight = "bold";
+}
 
 export const applyThemeAPI = {
     applyTheme: async (theme: string) => {
         logger.info("Attempting to apply " + theme);
 
+        let themePath = "";
         if (theme !== "Default") {
-            const themePath = join(Properties.themesPath, theme);
+            themePath = join(Properties.themesPath, theme);
+            if (!existsSync(themePath)) {
+                logger.error(`Theme file not found: ${themePath}`);
+                return;
+            }
             const themeMetaData = ExtractMetaData.extractMetadataFromFile(themePath);
 
             if (themeMetaData && themeMetaData.requirements && themeMetaData.requirements.length > 0) {
@@ -44,13 +62,13 @@ export const applyThemeAPI = {
             const themeElement = document.createElement("link");
             themeElement.id = "activeTheme";
             themeElement.rel = "stylesheet";
-            themeElement.href = `${Properties.themesPath}/${theme}`;
+            themeElement.href = pathToFileURL(themePath).toString();
 
             document.head.appendChild(themeElement);
         }
 
-        const currentTheme = localStorage.getItem("currentTheme");
-        if (currentTheme) {
+        const currentTheme = localStorage.getItem(STORAGE_KEYS.CURRENT_THEME);
+        if (currentTheme && currentTheme !== theme) {
             logger.info("Disabling " + currentTheme + " as an active theme");
 
             const currentThemeElement = document.getElementById(currentTheme);
@@ -64,14 +82,12 @@ export const applyThemeAPI = {
                     currentThemeElement.style.backgroundColor = "var(--action-color, var(--secondary-accent-color))";
                 }
 
-                currentThemeElement.innerText = "Apply";
-                currentThemeElement.style.color = "white";
-                currentThemeElement.style.fontWeight = "bold";
+                setThemeButtonLabel(currentThemeElement, "Apply");
             }
         }
 
-        localStorage.setItem("currentTheme", theme);
-        logger.info("Disabling " + theme + " as an active theme");
+        localStorage.setItem(STORAGE_KEYS.CURRENT_THEME, theme);
+        logger.info("Activating " + theme + " as the active theme");
 
         const newThemeElement = document.getElementById(theme);
         if (newThemeElement) {
@@ -84,9 +100,7 @@ export const applyThemeAPI = {
                 newThemeElement.style.backgroundColor = "var(--surface-background-color, var(--overlay-color))";
             }
 
-            newThemeElement.innerText = "Applied";
-            newThemeElement.style.color = "white";
-            newThemeElement.style.fontWeight = "bold";
+            setThemeButtonLabel(newThemeElement, "Applied");
         }
 
         logger.info(`${theme} applied!`);

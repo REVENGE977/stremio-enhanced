@@ -18,6 +18,17 @@ class EmbeddedSubtitles {
         
         video.addEventListener("loadedmetadata", async () => {
             if (this.extractedAlready) return;
+
+            // If the video is being played by HLS.js (blob: url), HLS.js handles subtitle tracks natively.
+            // Spawning a separate HLS converter on the server will destroy or starve the active playback converter.
+            if (video.src && video.src.startsWith("blob:")) {
+                logger.info("Video is using HLS.js stream. Subtitle tracks handled natively.");
+                return;
+            }
+
+            // Brief wait for native player tracks to register before falling back to JIT extraction.
+            await new Promise(r => setTimeout(r, 1500));
+            if (this.extractedAlready) return;
             this.extractedAlready = true;
             
             if (video.textTracks.length === 0) {
@@ -55,7 +66,7 @@ class EmbeddedSubtitles {
         const queryParams = new URLSearchParams();
         queryParams.append("mediaURL", streamURL);
         queryParams.append("maxAudioChannels", "2");
-        ['h264', 'h265', 'hevc', 'vp9'].forEach(c => queryParams.append('videoCodecs', c));
+        ['h264', 'h265', 'hevc', 'vp9', 'av1'].forEach(c => queryParams.append('videoCodecs', c));
         ['aac', 'mp3', 'opus'].forEach(c => queryParams.append('audioCodecs', c));
         ['vtt', 'srt', 'ass', 'ssa'].forEach(c => queryParams.append('subtitleCodecs', c));
 

@@ -225,8 +225,9 @@ class DownloadLibrary {
             res.end();
             return;
         }
-        const stream = createReadStream(path, { start, end });
+        const stream = createReadStream(path, { start, end, highWaterMark: 256 * 1024 });
         stream.on("error", () => res.destroy());
+        res.on("close", () => stream.destroy());
         stream.pipe(res);
     }
 }

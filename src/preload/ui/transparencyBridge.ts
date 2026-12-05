@@ -6,6 +6,12 @@ let scheduledRaf: number | null = null;
 let bridgeInstalled = false;
 const modifiedElements = new Set<HTMLElement>();
 let observer: MutationObserver | null = null;
+let cachedPlayerContainer: HTMLElement | null = null;
+let cachedVideoContainer: HTMLElement | null = null;
+
+function isElementTransparent(el: HTMLElement | null): boolean {
+    return Boolean(el && el.isConnected && el.style.getPropertyValue('background-color') === 'transparent');
+}
 
 export function enforcePlayerTransparency(force?: boolean): void {
     if (isEnforcing) return;
@@ -15,18 +21,39 @@ export function enforcePlayerTransparency(force?: boolean): void {
         return;
     }
 
+    // Fast path: when already transparent and cached player containers are still connected and transparent,
+    // skip full-document querySelector scans on seekbar/subtitle/control DOM mutations.
+    if (
+        shouldBeTransparent &&
+        isTransparent &&
+        isElementTransparent(document.documentElement) &&
+        isElementTransparent(document.body) &&
+        isElementTransparent(cachedPlayerContainer) &&
+        (!cachedVideoContainer || isElementTransparent(cachedVideoContainer))
+    ) {
+        return;
+    }
+
     isEnforcing = true;
 
     try {
         const html = document.documentElement;
         const body = document.body;
         const app = document.getElementById('app');
-        const playerContainer = shouldBeTransparent
-            ? document.querySelector<HTMLElement>('[class*="player-container"]')
-            : null;
-        const videoContainer = shouldBeTransparent && playerContainer
-            ? playerContainer.querySelector<HTMLElement>('[class*="video-container"]')
-            : null;
+        if (shouldBeTransparent) {
+            if (!cachedPlayerContainer || !cachedPlayerContainer.isConnected) {
+                cachedPlayerContainer = document.querySelector<HTMLElement>('[class*="player-container"]');
+                cachedVideoContainer = null;
+            }
+            if (cachedPlayerContainer && (!cachedVideoContainer || !cachedVideoContainer.isConnected)) {
+                cachedVideoContainer = cachedPlayerContainer.querySelector<HTMLElement>('[class*="video-container"]');
+            }
+        } else {
+            cachedPlayerContainer = null;
+            cachedVideoContainer = null;
+        }
+        const playerContainer = cachedPlayerContainer;
+        const videoContainer = cachedVideoContainer;
 
         if (shouldBeTransparent) {
             if (!html || !body) return;
@@ -44,8 +71,10 @@ export function enforcePlayerTransparency(force?: boolean): void {
             makeTransparent(body);
             if (app) {
                 makeTransparent(app);
-                app.style.position = 'relative';
-                app.style.zIndex = '1';
+                // Keep #app at Stremio Web's native z-index: 0 (do NOT raise to z-index: 1).
+                // #stremio-mpv-canvas is inserted before #app at z-index: 0 so #app stays above it,
+                // while document.body portals (right-click context menu, seek tooltip) mounted after #app
+                // at z-index: auto stay above #app and remain clickable.
             }
 
             if (playerContainer) {
@@ -78,8 +107,6 @@ export function enforcePlayerTransparency(force?: boolean): void {
             if (app) {
                 app.style.removeProperty('background');
                 app.style.removeProperty('background-color');
-                app.style.removeProperty('position');
-                app.style.removeProperty('z-index');
             }
         }
 

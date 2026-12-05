@@ -5,6 +5,7 @@ import { join } from "path";
 import { getLogger } from "./logger";
 import Properties from "../core/Properties";
 import https from "https";
+import { homedir } from "os";
 import { shell } from "electron";
 import { FFMPEG_URLS, MACOS_FFPROBE_URLS } from "../constants";
 import Helpers from "./Helpers";
@@ -392,16 +393,100 @@ class StreamingServer {
         }
     }
 
+    public static optimizeServerSettings(): void {
+        const targetDirs: string[] = [this.streamingServerDir];
+
+        // Add standard platform-specific Stremio server settings paths
+        if (process.platform === "win32") {
+            const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
+            const localAppData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+            targetDirs.push(join(appData, "stremio", "stremio-server"));
+            targetDirs.push(join(localAppData, "stremio-server"));
+        } else if (process.platform === "darwin") {
+            targetDirs.push(join(homedir(), "Library", "Application Support", "stremio-server"));
+        } else if (process.platform === "linux") {
+            targetDirs.push(join(homedir(), ".stremio-server"));
+            targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Service", "data", "stremio-server"));
+            targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Stremio", "data", "stremio-server"));
+        }
+
+        for (const dir of targetDirs) {
+            try {
+                if (!existsSync(dir)) {
+                    if (dir === this.streamingServerDir) {
+                        mkdirSync(dir, { recursive: true });
+                    } else if (existsSync(join(dir, ".."))) {
+                        mkdirSync(dir, { recursive: true });
+                    } else {
+                        continue;
+                    }
+                }
+
+                const settingsPath = join(dir, "server-settings.json");
+                let settings: Record<string, any> = {};
+
+                if (existsSync(settingsPath)) {
+                    try {
+                        settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+                    } catch {
+                        settings = {};
+                    }
+                }
+
+                // Push limits for fast 4K torrent loading and eliminate buffer bottlenecks
+                const currentCache = typeof settings.cacheSize === "number" ? settings.cacheSize : undefined;
+                let targetCache = 10737418240; // 10 GB default for fast 4K streaming
+                if (currentCache !== undefined) {
+                    if (currentCache === 0) {
+                        // 0 means Unlimited in Stremio; respect unlimited
+                        targetCache = 0;
+                    } else {
+                        // Never shrink cache if user allocated more than 10GB
+                        targetCache = Math.max(currentCache, 10737418240);
+                    }
+                }
+
+                const updatedSettings = {
+                    ...settings,
+                    // Boost connections to discover high-speed seeders faster (default is 35-55)
+                    btMaxConnections: Math.max(Number(settings.btMaxConnections) || 0, 200),
+                    // Remove default 2.5 MB/s and 3.5 MB/s swarm throttling (100 MB/s soft, 200 MB/s hard)
+                    btDownloadSpeedSoftLimit: Math.max(Number(settings.btDownloadSpeedSoftLimit) || 0, 104857600),
+                    btDownloadSpeedHardLimit: Math.max(Number(settings.btDownloadSpeedHardLimit) || 0, 209715200),
+                    btHandshakeTimeout: settings.btHandshakeTimeout || 20000,
+                    btRequestTimeout: settings.btRequestTimeout || 4000,
+                    btMinPeersForStable: settings.btMinPeersForStable || 5,
+                    // Enable full hardware-accelerated transcoding & 4K support
+                    transcodeHardwareAccel: true,
+                    transcodeHorsepower: 1.0,
+                    transcodeConcurrency: Math.max(Number(settings.transcodeConcurrency) || 0, 2),
+                    transcodeTrackConcurrency: Math.max(Number(settings.transcodeTrackConcurrency) || 0, 2),
+                    transcodeMaxWidth: Math.max(Number(settings.transcodeMaxWidth) || 0, 3840),
+                    transcodeMaxBitRate: settings.transcodeMaxBitRate || 0,
+                    cacheSize: targetCache
+                };
+
+                writeFileSync(settingsPath, JSON.stringify(updatedSettings, null, 4), "utf8");
+                this.logger.info(`Optimized streaming server settings in: ${settingsPath}`);
+            } catch (err) {
+                this.logger.warn(`Could not optimize server settings in ${dir}: ${err}`);
+            }
+        }
+    }
+
     public static start() {
         if (!existsSync(this.streamingServerDir)) {
             this.logger.warn(`Streaming server directory not found, creating: ${this.streamingServerDir}.`);
-            mkdirSync(this.streamingServerDir);
+            mkdirSync(this.streamingServerDir, { recursive: true });
         }
 
         if (!existsSync(this.serverScriptPath)) {
             this.logger.error("Server script not found: " + this.serverScriptPath);
             process.exit(1);
         }
+
+        // Apply high-performance settings before launching server.js
+        this.optimizeServerSettings();
 
         const ffmpegPath = this.getFFmpegPath();
         const ffprobePath = this.getFFprobePath();
@@ -426,6 +511,7 @@ class StreamingServer {
                     ...process.env,
                     FFMPEG_BIN: ffmpegPath,
                     FFPROBE_BIN: ffprobePath,
+                    SETTINGS_PATH: this.streamingServerDir,
                 },
             });
 
