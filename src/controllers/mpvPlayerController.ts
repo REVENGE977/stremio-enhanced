@@ -5,6 +5,7 @@ import MPV from 'electron-libmpv';
 import { ENHANCED_API } from '../constants';
 import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
+import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
 import { ShaderManager } from '../utils/ShaderManager';
 import { thumbnailController } from './thumbnailController';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
@@ -254,7 +255,9 @@ class MpvPlayerController {
             const mpvConfPath = join(userDataPath, 'mpv.conf');
             const configPath = existsSync(mpvConfPath) ? mpvConfPath : '';
 
+            const libmpvPath = resolveBundledLibmpvPath();
             this.mpv = new MPV({
+                libmpvPath,
                 configPath,
                 width: this.viewportWidth,
                 height: this.viewportHeight,

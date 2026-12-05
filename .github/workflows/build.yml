@@ -13,10 +13,10 @@ jobs:
           - os: ubuntu-latest
             target: linux
             arch: x64
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: linux
             arch: arm64
-          - os: macos-latest
+          - os: macos-15-intel
             target: mac
             arch: x64
           - os: macos-latest
@@ -47,9 +47,19 @@ jobs:
           path: |
             ~/.npm
             node_modules
-          key: ${{ runner.os }}-node-modules-${{ hashFiles('**/package-lock.json') }}
+          key: ${{ runner.os }}-${{ matrix.arch }}-node-modules-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-node-modules-
+            ${{ runner.os }}-${{ matrix.arch }}-node-modules-
+
+      - name: Install Linux native build and libmpv dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgles2-dev libgbm-dev libmpv2 patchelf
+
+      - name: Install macOS libmpv via Homebrew
+        if: matrix.target == 'mac'
+        run: brew install mpv
 
       - name: Install dependencies
         run: |
@@ -57,7 +67,7 @@ jobs:
           npm install -g @electron/rebuild
 
       - name: Manually install dmg-license (macOS only)
-        if: matrix.os == 'macos-latest'
+        if: matrix.target == 'mac'
         run: npm install dmg-license
 
       - name: Rebuild native dependencies
@@ -73,6 +83,7 @@ jobs:
         run: npm run build:${{ matrix.target }}:${{ matrix.arch }}
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: "Debug: List release-builds directory"
         run: |

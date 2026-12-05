@@ -1,5 +1,6 @@
 import MPV from 'electron-libmpv';
 import { getLogger } from '../utils/logger';
+import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
 import { ThumbnailPayload } from '../interfaces/PlayerEnhancements';
 
 const logger = getLogger('ThumbnailController');
@@ -216,7 +217,9 @@ class ThumbnailController {
     private ensureEngine(): boolean {
         if (this.mpv) return true;
         try {
+            const libmpvPath = resolveBundledLibmpvPath();
             this.mpv = new MPV({
+                libmpvPath,
                 width: this.currentRenderW,
                 height: this.currentRenderH,
                 onEvent: (event) => this.handleEvent(event),
