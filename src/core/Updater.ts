@@ -16,6 +16,18 @@ class Updater {
      * @param showNoUpdatePrompt - Whether to show a message if no update is available
      */
     public static async checkForUpdates(showNoUpdatePrompt: boolean): Promise<boolean> {
+        if (process.env.FLATPAK_ID) {
+            if (showNoUpdatePrompt) {
+                const currentVersion = this.getCurrentVersion();
+                await Helpers.showAlert(
+                    "info",
+                    "Managed by Flatpak",
+                    `You're running Stremio Enhanced v${currentVersion} as a Flatpak.\n\nUpdates are delivered through Flathub / your software center (or via: flatpak update io.github.revenge977.StremioEnhanced).`,
+                    ["OK"]
+                );
+            }
+            return false;
+        }
         try {
             const latestVersion = await this.getLatestVersion();
             const currentVersion = this.getCurrentVersion();

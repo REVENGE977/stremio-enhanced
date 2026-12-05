@@ -31,6 +31,7 @@ import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/
 import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
 import { setupStatsOverlay } from "./ui/player/statsOverlay";
 import { setupThumbnailPreview, setThumbnailPreviewEnabledState } from "./ui/player/thumbnailPreview";
+import { setupKeyboardNavigationFix } from "./ui/keyboardNavFix";
 
 // Install Stremio Native Shell IPC + Zero-Copy SharedTexture Canvas receiver BEFORE Stremio Web boots.
 const embeddedMpvActive = setupMpvShellBridge();
@@ -65,6 +66,8 @@ webFrame.executeJavaScript(`
         };
     });
 `);
+
+setupKeyboardNavigationFix();
 
 // For some reason with the new Stremio Web version they made it so window.core functions aren't available when the user watches a stream. This caches the functions permanently so we can still use them in our injected code.
 const PermanentCore = {

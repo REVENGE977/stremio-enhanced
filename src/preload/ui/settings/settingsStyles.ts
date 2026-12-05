@@ -262,4 +262,21 @@ export const SETTINGS_STYLES = `
     flex: 1 1 100% !important;
     box-sizing: border-box;
 }
+#enhanced .enhanced-button:focus-visible,
+#enhanced .enhanced-link:focus-visible,
+#enhanced .enhanced-icon-button:focus-visible,
+#enhanced .enhanced-shader-card:focus-visible,
+#enhanced .modActionBtn:focus-visible,
+#enhanced .marketplace-repo-btn:focus-visible,
+#enhanced .toggle-container-lZfHP:focus-visible,
+#enhanced .button-container-zVLH6:focus-visible,
+#enhanced select:focus-visible,
+#enhanced input:focus-visible {
+    outline: 2px solid var(--accent-color, var(--primary-accent-color, #7b5bf5)) !important;
+    outline-offset: 2px !important;
+}
+#enhanced .marketplace-item-card:focus-within,
+#enhanced .enhanced-option:focus-within {
+    border-color: var(--accent-color, var(--primary-accent-color, #7b5bf5)) !important;
+}
 `;

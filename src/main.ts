@@ -248,7 +248,7 @@ app.on("ready", async () => {
         handleStremioURL(url);
     });
 
-    if (!app.isDefaultProtocolClient('stremio')) {
+    if (!process.env.FLATPAK_ID && !app.isDefaultProtocolClient('stremio')) {
         app.setAsDefaultProtocolClient('stremio');
     }
 

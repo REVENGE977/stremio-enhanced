@@ -405,9 +405,14 @@ class StreamingServer {
         } else if (process.platform === "darwin") {
             targetDirs.push(join(homedir(), "Library", "Application Support", "stremio-server"));
         } else if (process.platform === "linux") {
-            targetDirs.push(join(homedir(), ".stremio-server"));
-            targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Service", "data", "stremio-server"));
-            targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Stremio", "data", "stremio-server"));
+            if (process.env.FLATPAK_ID) {
+                const flatpakServerDir = process.env.APP_PATH || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "stremio-server");
+                targetDirs.push(flatpakServerDir);
+            } else {
+                targetDirs.push(join(homedir(), ".stremio-server"));
+                targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Service", "data", "stremio-server"));
+                targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Stremio", "data", "stremio-server"));
+            }
         }
 
         for (const dir of targetDirs) {
@@ -505,14 +510,18 @@ class StreamingServer {
         const logStream = createWriteStream(this.logFilePath, { flags: "a" });
 
         setTimeout(() => {
+            const serverEnv: NodeJS.ProcessEnv = {
+                ...process.env,
+                FFMPEG_BIN: ffmpegPath,
+                FFPROBE_BIN: ffprobePath,
+                SETTINGS_PATH: this.streamingServerDir,
+            };
+            if (process.env.FLATPAK_ID) {
+                serverEnv.APP_PATH = process.env.APP_PATH || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "stremio-server");
+            }
             const child = fork(this.serverScriptPath, [], {
                 stdio: ["ignore", "pipe", "pipe", "ipc"],
-                env: {
-                    ...process.env,
-                    FFMPEG_BIN: ffmpegPath,
-                    FFPROBE_BIN: ffprobePath,
-                    SETTINGS_PATH: this.streamingServerDir,
-                },
+                env: serverEnv,
             });
 
             if (child.stdout) child.stdout.pipe(logStream);

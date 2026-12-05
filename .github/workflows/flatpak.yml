@@ -1,0 +1,73 @@
+name: Flatpak Build & Lint
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'flatpak/**'
+      - 'scripts/build-flatpak.sh'
+      - 'scripts/lint-flatpak.sh'
+      - '.github/workflows/flatpak.yml'
+
+jobs:
+  flatpak:
+    name: Build Flatpak (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x64
+            flatpak_arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            flatpak_arch: aarch64
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '23.x'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Cache Node.js modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            node_modules
+          key: ${{ runner.os }}-flatpak-${{ matrix.arch }}-node-modules-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-flatpak-${{ matrix.arch }}-node-modules-
+
+      - name: Install Linux build dependencies and Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf flatpak
+
+      - name: Install Node dependencies and rebuild native modules
+        run: |
+          npm install --no-optional
+          npm install -g @electron/rebuild
+          npx @electron/rebuild -f --arch=${{ matrix.arch }}
+        env:
+          PYTHON: python3
+
+      - name: Build unpacked Electron app
+        run: npm run build:linux:${{ matrix.arch }}
+
+      - name: Build and lint Flatpak bundle
+        run: bash ./scripts/build-flatpak.sh --arch ${{ matrix.arch }} --skip-electron-build --lint
+
+      - name: Upload Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: stremio-enhanced-flatpak-${{ matrix.flatpak_arch }}
+          path: release-builds/*.flatpak

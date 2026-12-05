@@ -9,3 +9,7 @@ wiki.md
 CLAUDE.md
 libmpv-2.dll
 resources/libmpv
+.flatpak-builder
+flatpak-build
+flatpak-repo
+*.flatpak

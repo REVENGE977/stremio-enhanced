@@ -16,7 +16,10 @@
 		"build:mac:arm64": "npm run dist && node ./scripts/bundle-libmpv.js --platform mac --arch arm64 && electron-builder --mac --arm64",
 		"build:win:x64": "npm run dist && node ./scripts/bundle-libmpv.js --platform win --arch x64 && electron-builder --win --x64",
 		"build:win:arm64": "npm run dist && node ./scripts/bundle-libmpv.js --platform win --arch arm64 && electron-builder --win --arm64",
-		"build:win": "npm run dist && node ./scripts/bundle-libmpv.js --platform win && electron-builder --win"
+		"build:win": "npm run dist && node ./scripts/bundle-libmpv.js --platform win && electron-builder --win",
+		"build:flatpak": "bash ./scripts/build-flatpak.sh",
+		"lint:flatpak": "bash ./scripts/lint-flatpak.sh",
+		"flathub:prepare": "node ./scripts/prepare-flathub-pr.js"
 	},
 	"repository": "https://github.com/REVENGE977/stremio-enhanced.git",
 	"publish": {
@@ -104,7 +107,10 @@
 			]
 		},
 		"linux": {
-			"target": "AppImage",
+			"target": [
+				"AppImage",
+				"tar.gz"
+			],
 			"icon": "images/icon.png",
 			"category": "AudioVideo",
 			"desktop": {
@@ -120,6 +126,10 @@
 				{
 					"from": "resources/libmpv/linux-${arch}",
 					"to": "libmpv"
+				},
+				{
+					"from": "images/icon.png",
+					"to": "icon.png"
 				}
 			]
 		}

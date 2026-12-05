@@ -101,6 +101,9 @@ jobs:
             if compgen -G "release-builds/*.AppImage" > /dev/null; then
               mv release-builds/*.AppImage prepared-artifacts/
             fi
+            if compgen -G "release-builds/*.tar.gz" > /dev/null; then
+              mv release-builds/*.tar.gz prepared-artifacts/
+            fi
             if compgen -G "release-builds/*.snap" > /dev/null; then
               mv release-builds/*.snap prepared-artifacts/
             fi
@@ -166,6 +169,7 @@ jobs:
             release-artifacts/*.exe
             release-artifacts/*.dmg
             release-artifacts/*.AppImage
+            release-artifacts/*.tar.gz
             release-artifacts/*.snap
 
       - name: Upload unpacked folders (zipped)
@@ -204,6 +208,7 @@ jobs:
             release-artifacts/**/*.exe
             release-artifacts/**/*.dmg
             release-artifacts/**/*.AppImage
+            release-artifacts/**/*.tar.gz
             release-artifacts/**/*.snap
             release-artifacts/**/*.zip
         env:

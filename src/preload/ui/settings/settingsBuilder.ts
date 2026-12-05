@@ -149,7 +149,7 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
             <div id="thumbnailpreviewToggle" tabindex="0" role="switch" title="Thumbnail Preview (ThumbFast)"
                 class="toggle-container-lZfHP button-container-zVLH6${isThumbnailPreviewEnabled() ? " checked" : ""}"
                 aria-checked="${isThumbnailPreviewEnabled() ? "true" : "false"}"
-                style="outline: none; cursor: pointer;">
+                style="cursor: pointer;">
                 <div class="toggle-toOWM"></div>
             </div>
         </div>
@@ -181,7 +181,7 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
             <div id="chaptermarkersToggle" tabindex="0" role="switch" title="Chapter Markers on Seek Bar"
                 class="toggle-container-lZfHP button-container-zVLH6${isChapterMarkersEnabled() ? " checked" : ""}"
                 aria-checked="${isChapterMarkersEnabled() ? "true" : "false"}"
-                style="outline: none; cursor: pointer;">
+                style="cursor: pointer;">
                 <div class="toggle-toOWM"></div>
             </div>
         </div>
@@ -214,7 +214,7 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
             <div id="frameinterpolationToggle" tabindex="0" role="switch" title="Frame Interpolation"
                 class="toggle-container-lZfHP button-container-zVLH6"
                 aria-checked="false"
-                style="outline: none; cursor: pointer;">
+                style="cursor: pointer;">
                 <div class="toggle-toOWM"></div>
             </div>
         </div>
