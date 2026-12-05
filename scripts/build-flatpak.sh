@@ -99,24 +99,31 @@ elif [[ ! -d "${UNPACKED_DIR}" ]]; then
     exit 1
 fi
 
-if ! flatpak remotes --columns=name | grep -qx "flathub"; then
-    echo "[build-flatpak] Adding Flathub user remote..."
-    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-fi
+echo "[build-flatpak] Ensuring Flathub user remote..."
+flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 REQUIRED_REFS=(
     "org.freedesktop.Platform//${RUNTIME_VERSION}"
     "org.freedesktop.Sdk//${RUNTIME_VERSION}"
     "org.electronjs.Electron2.BaseApp//${RUNTIME_VERSION}"
-    "org.flatpak.Builder//stable"
 )
 
 for ref in "${REQUIRED_REFS[@]}"; do
-    if ! flatpak info "${ref}" >/dev/null 2>&1; then
-        echo "[build-flatpak] Installing missing Flatpak ref: ${ref}..."
-        flatpak install --user -y flathub "${ref}"
+    if ! flatpak info --user --arch="${FLATPAK_ARCH}" "${ref}" >/dev/null 2>&1; then
+        echo "[build-flatpak] Installing missing Flatpak ref: ${ref} (${FLATPAK_ARCH})..."
+        flatpak install --user --noninteractive --arch="${FLATPAK_ARCH}" -y flathub "${ref}"
     fi
 done
+
+if command -v flatpak-builder >/dev/null 2>&1; then
+    BUILDER_CMD=(flatpak-builder)
+else
+    if ! flatpak info --user org.flatpak.Builder//stable >/dev/null 2>&1; then
+        echo "[build-flatpak] Installing org.flatpak.Builder..."
+        flatpak install --user --noninteractive -y flathub org.flatpak.Builder//stable
+    fi
+    BUILDER_CMD=(flatpak run --user org.flatpak.Builder)
+fi
 
 VERSION="$(tr -d '[:space:]' < "${ROOT_DIR}/version" 2>/dev/null || echo "1.3.0")"
 mkdir -p "${ROOT_DIR}/release-builds"
@@ -128,10 +135,12 @@ sed "s|../release-builds/linux-unpacked|${UNPACKED_REL}|g" \
     "${ROOT_DIR}/flatpak/io.github.revenge977.StremioEnhanced.local.yml" > "${TMP_MANIFEST}"
 
 echo "[build-flatpak] Building Flatpak (${FLATPAK_ARCH})..."
-flatpak run org.flatpak.Builder \
+"${BUILDER_CMD[@]}" \
     --force-clean \
     --sandbox \
     --user \
+    --install-deps-from=flathub \
+    --disable-rofiles-fuse \
     --arch="${FLATPAK_ARCH}" \
     --repo="${ROOT_DIR}/flatpak-repo" \
     "${ROOT_DIR}/flatpak-build" \

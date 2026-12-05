@@ -9,29 +9,29 @@ if ! command -v flatpak >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! flatpak info org.flatpak.Builder >/dev/null 2>&1; then
+if ! flatpak info --user org.flatpak.Builder//stable >/dev/null 2>&1; then
     echo "Installing org.flatpak.Builder..."
     flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    flatpak install --user -y flathub org.flatpak.Builder
+    flatpak install --user --noninteractive -y flathub org.flatpak.Builder//stable
 fi
 
 echo "[lint-flatpak] Linting AppStream metainfo..."
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
     appstream "${ROOT_DIR}/flatpak/${APP_ID}.metainfo.xml"
 
 echo "[lint-flatpak] Linting Flathub manifest..."
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
     manifest "${ROOT_DIR}/flatpak/${APP_ID}.yml"
 
 if [[ -d "${ROOT_DIR}/flatpak-build" ]]; then
     echo "[lint-flatpak] Linting flatpak-build..."
-    flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+    flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
         builddir "${ROOT_DIR}/flatpak-build"
 fi
 
 if [[ -d "${ROOT_DIR}/flatpak-repo" ]]; then
     echo "[lint-flatpak] Linting flatpak-repo..."
-    flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+    flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder \
         repo "${ROOT_DIR}/flatpak-repo"
 fi
 
