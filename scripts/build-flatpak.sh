@@ -115,14 +115,14 @@ for ref in "${REQUIRED_REFS[@]}"; do
     fi
 done
 
-if command -v flatpak-builder >/dev/null 2>&1; then
+if command -v flatpak-builder >/dev/null 2>&1 && flatpak-builder --help 2>&1 | grep -q -- '--compose-url-policy'; then
     BUILDER_CMD=(flatpak-builder)
 else
     if ! flatpak info --user org.flatpak.Builder//stable >/dev/null 2>&1; then
         echo "[build-flatpak] Installing org.flatpak.Builder..."
         flatpak install --user --noninteractive -y flathub org.flatpak.Builder//stable
     fi
-    BUILDER_CMD=(flatpak run --user org.flatpak.Builder)
+    BUILDER_CMD=(flatpak run --user --filesystem="${ROOT_DIR}" org.flatpak.Builder)
 fi
 
 VERSION="$(tr -d '[:space:]' < "${ROOT_DIR}/version" 2>/dev/null || echo "1.3.0")"
