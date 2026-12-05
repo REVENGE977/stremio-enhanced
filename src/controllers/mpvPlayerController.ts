@@ -222,6 +222,8 @@ class MpvPlayerController {
     private thumbnailPreviewEnabled = true;
     private chapterMarkersEnabled = true;
     private shaderPreset = 'off';
+    private frameInterpolationEnabled = false;
+    private aspectRatio = 'default';
 
     public isAvailable(): boolean {
         return this.available && this.mpv !== null;
@@ -300,6 +302,8 @@ class MpvPlayerController {
                     this.setGlslShaders(shaderPaths);
                 }
             }
+            this.applyFrameInterpolation();
+            this.applyAspectRatio();
             logger.info(
                 `Embedded libmpv initialized (backend=${res.backend}, sharedTexture=${res.sharedTexture}, hdrSupported=${res.hdrSupported}, lib=${res.libmpvPath})`
             );
@@ -413,6 +417,12 @@ class MpvPlayerController {
             if (typeof parsed.shaderPreset === 'string' && ShaderManager.findPreset(parsed.shaderPreset)) {
                 this.shaderPreset = parsed.shaderPreset;
             }
+            if (typeof parsed.frameInterpolation === 'boolean') {
+                this.frameInterpolationEnabled = parsed.frameInterpolation;
+            }
+            if (typeof parsed.aspectRatio === 'string') {
+                this.aspectRatio = parsed.aspectRatio;
+            }
         } catch (err) {
             logger.warn(`Failed to read player-settings.json: ${err}`);
         }
@@ -427,6 +437,8 @@ class MpvPlayerController {
                         thumbnailPreview: this.thumbnailPreviewEnabled,
                         chapterMarkers: this.chapterMarkersEnabled,
                         shaderPreset: this.shaderPreset,
+                        frameInterpolation: this.frameInterpolationEnabled,
+                        aspectRatio: this.aspectRatio,
                     },
                     null,
                     2
@@ -445,7 +457,43 @@ class MpvPlayerController {
             chapterMarkers: this.chapterMarkersEnabled,
             shaderPreset: this.shaderPreset,
             shaderPresets: ShaderManager.getUiPresets(baseDir),
+            frameInterpolation: this.frameInterpolationEnabled,
+            aspectRatio: this.aspectRatio,
         };
+    }
+
+    private applyFrameInterpolation(): void {
+        if (!this.mpv || !this.available) return;
+        try {
+            if (this.frameInterpolationEnabled) {
+                this.mpv.property('video-sync', 'display-resample');
+                this.mpv.property('interpolation', 'yes');
+                this.mpv.property('tscale', 'oversample');
+            } else {
+                this.mpv.property('interpolation', 'no');
+                this.mpv.property('video-sync', 'audio');
+            }
+        } catch (err) {
+            logger.warn(`Failed to apply frame interpolation=${this.frameInterpolationEnabled}: ${err}`);
+        }
+    }
+
+    private applyAspectRatio(): void {
+        if (!this.mpv || !this.available) return;
+        try {
+            if (this.aspectRatio === 'fill') {
+                this.mpv.property('video-aspect-override', '-1');
+                this.mpv.property('panscan', 1);
+            } else if (this.aspectRatio && this.aspectRatio !== 'default') {
+                this.mpv.property('panscan', 0);
+                this.mpv.property('video-aspect-override', this.aspectRatio);
+            } else {
+                this.mpv.property('panscan', 0);
+                this.mpv.property('video-aspect-override', '-1');
+            }
+        } catch (err) {
+            logger.warn(`Failed to apply aspect ratio=${this.aspectRatio}: ${err}`);
+        }
     }
 
     public setGlslShaders(paths: string[]): void {
@@ -742,6 +790,21 @@ class MpvPlayerController {
             return this.chapterMarkersEnabled;
         });
 
+        ipcMain.handle(ENHANCED_API.MPV.SET_FRAME_INTERPOLATION, (_event, enabled: boolean) => {
+            this.frameInterpolationEnabled = Boolean(enabled);
+            this.savePlayerPrefs();
+            this.applyFrameInterpolation();
+            return this.frameInterpolationEnabled;
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.SET_ASPECT_RATIO, (_event, ratio: string) => {
+            const validRatios = new Set(['default', '16:9', '16:10', '21:9', '4:3', 'fill']);
+            this.aspectRatio = validRatios.has(ratio) ? ratio : 'default';
+            this.savePlayerPrefs();
+            this.applyAspectRatio();
+            return this.aspectRatio;
+        });
+
         ipcMain.on(ENHANCED_API.MPV.REQUEST_THUMBNAIL, (_event, time: number, maxWidth?: number) => {
             thumbnailController.requestThumbnail(time, maxWidth);
         });
@@ -858,6 +921,14 @@ class MpvPlayerController {
 
         switch (method) {
             case 'app-ready': {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    const visible = mainWindow.isVisible();
+                    this.sendShellEvent('win-visibility-changed', {
+                        visible,
+                        visibility: visible ? 1 : 0,
+                        isFullscreen: mainWindow.isFullScreen(),
+                    });
+                }
                 if (this.pendingDeeplink) {
                     this.sendShellEvent('open-media', this.pendingDeeplink);
                     this.pendingDeeplink = null;

@@ -44,6 +44,12 @@ export const mpvPlayerAPI = {
     setChapterMarkers: (enabled: boolean): Promise<boolean> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_CHAPTER_MARKERS, enabled);
     },
+    setFrameInterpolation: (enabled: boolean): Promise<boolean> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_FRAME_INTERPOLATION, enabled);
+    },
+    setAspectRatio: (ratio: string): Promise<string> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_ASPECT_RATIO, ratio);
+    },
     requestThumbnail: (time: number, maxWidth?: number): void => {
         ipcRenderer.send(ENHANCED_API.MPV.REQUEST_THUMBNAIL, time, maxWidth);
     },

@@ -201,13 +201,77 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
     });
     category.appendChild(chapterOption);
 
+    // Frame Interpolation (Smooth Motion) toggle
+    let frameInterpolationEnabled = false;
+    const interpOption = document.createElement("div");
+    interpOption.className = "enhanced-option";
+    interpOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Frame Interpolation (Smooth Motion)</div>
+            <div class="enhanced-option-description">Blend intermediate frames using MPV temporal interpolation (video-sync=display-resample, tscale=oversample) for smoother high-refresh playback.</div>
+        </div>
+        <div class="enhanced-option-content">
+            <div id="frameinterpolationToggle" tabindex="0" role="switch" title="Frame Interpolation"
+                class="toggle-container-lZfHP button-container-zVLH6"
+                aria-checked="false"
+                style="outline: none; cursor: pointer;">
+                <div class="toggle-toOWM"></div>
+            </div>
+        </div>
+    `;
+    const interpToggle = interpOption.querySelector<HTMLElement>("#frameinterpolationToggle");
+    const syncInterpUI = (enabled: boolean) => {
+        frameInterpolationEnabled = enabled;
+        interpToggle?.classList.toggle("checked", enabled);
+        interpToggle?.setAttribute("aria-checked", enabled ? "true" : "false");
+    };
+    const onToggleInterp = () => {
+        const next = !frameInterpolationEnabled;
+        syncInterpUI(next);
+        mpvPlayerAPI.setFrameInterpolation(next).catch(() => {});
+    };
+    interpToggle?.addEventListener("click", onToggleInterp);
+    interpToggle?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggleInterp();
+        }
+    });
+    category.appendChild(interpOption);
+
+    // Video Aspect Ratio selector
+    const aspectOption = document.createElement("div");
+    aspectOption.className = "enhanced-option";
+    aspectOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Video Aspect Ratio</div>
+            <div class="enhanced-option-description">Override the video aspect ratio or crop to fill ultrawide screens. During playback, press <b>Shift+A</b> to cycle presets live.</div>
+        </div>
+        <div class="enhanced-option-content">
+            <select id="aspectratioSelect" class="search-input-bAgAh text-input-hnLiz plugin-setting-select"
+                style="min-width: 170px; padding: 0 15px; cursor: pointer; background-color: rgba(255, 255, 255, 0.08); color: white; border: 1px solid transparent; border-radius: 20px; outline: none; appearance: auto; box-sizing: border-box; height: 40px;">
+                <option value="default" style="background-color: #1a1a1a; color: white;">Default (Auto)</option>
+                <option value="16:9" style="background-color: #1a1a1a; color: white;">16:9</option>
+                <option value="16:10" style="background-color: #1a1a1a; color: white;">16:10</option>
+                <option value="21:9" style="background-color: #1a1a1a; color: white;">21:9 (Ultrawide)</option>
+                <option value="4:3" style="background-color: #1a1a1a; color: white;">4:3</option>
+                <option value="fill" style="background-color: #1a1a1a; color: white;">Crop to Fill</option>
+            </select>
+        </div>
+    `;
+    const aspectSelect = aspectOption.querySelector<HTMLSelectElement>("#aspectratioSelect");
+    aspectSelect?.addEventListener("change", () => {
+        mpvPlayerAPI.setAspectRatio(aspectSelect.value).catch(() => {});
+    });
+    category.appendChild(aspectOption);
+
     // Stats for Nerds & Quick Shader shortcut reference
     const statsOption = document.createElement("div");
     statsOption.className = "enhanced-option";
     statsOption.innerHTML = `
         <div class="enhanced-option-heading">
             <div class="enhanced-option-label">Stats for Nerds &amp; Quick Shader Menu</div>
-            <div class="enhanced-option-description">During playback, press <b>I</b> to toggle live codec/HDR/hwdec/cache telemetry, or press <b>Ctrl+Shift+U</b> to switch GLSL shaders live.</div>
+            <div class="enhanced-option-description">During playback, press <b>I</b> to toggle live codec/HDR/hwdec/cache telemetry, <b>Shift+A</b> to cycle aspect ratio, or <b>Ctrl+Shift+U</b> to switch GLSL shaders live.</div>
         </div>
     `;
     category.appendChild(statsOption);
@@ -223,6 +287,10 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
         setThumbnailPreviewEnabledState(prefs.thumbnailPreview);
         setChapterMarkersEnabledState(prefs.chapterMarkers);
         setShaderControlsState(prefs.shaderPreset, prefs.shaderPresets);
+        syncInterpUI(Boolean(prefs.frameInterpolation));
+        if (aspectSelect && prefs.aspectRatio) {
+            aspectSelect.value = prefs.aspectRatio;
+        }
     }).catch(() => {});
 }
 

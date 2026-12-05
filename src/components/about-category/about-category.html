@@ -29,6 +29,18 @@
 
 <div class="enhanced-option">
     <div class="enhanced-option-heading">
+        <div class="enhanced-option-label">Close to system tray</div>
+        <div class="enhanced-option-description">When enabled, clicking the close (X) button minimizes Stremio Enhanced to the system tray instead of exiting. Disable to fully close the app.</div>
+    </div>
+    <div class="enhanced-option-content">
+        <div tabindex="-1" class="toggle-container-lZfHP button-container-zVLH6 {{ closeToTray }}" id="closeToTray" style="outline: none;">
+            <div class="toggle-toOWM"></div>
+        </div>
+    </div>
+</div>
+
+<div class="enhanced-option">
+    <div class="enhanced-option-heading">
         <div class="enhanced-option-label">Kill Stremio Service on exit</div>
     </div>
     <div class="enhanced-option-content">
@@ -64,6 +76,7 @@
             <option value="disabled" {{ selected_disabled }} style="background-color: #1a1a1a; color: white;">Disabled (Default)</option>
             <option value="vlc" {{ selected_vlc }} style="background-color: #1a1a1a; color: white;">VLC</option>
             <option value="mpv" {{ selected_mpv }} style="background-color: #1a1a1a; color: white;">MPV</option>
+            <option value="potplayer" {{ selected_potplayer }} style="background-color: #1a1a1a; color: white;">PotPlayer</option>
         </select>
     </div>
 </div>
@@ -83,6 +96,15 @@
     </div>
     <div class="enhanced-option-content">
         <input type="text" id="external-player-mpv-path" class="search-input-bAgAh text-input-hnLiz" placeholder="Auto-detect (leave empty)" value="{{ mpv_custom_path }}" style="width: 100%; padding: 0 15px; background-color: rgba(255, 255, 255, 0.08); color: white; border: 1px solid transparent; border-radius: 20px; outline: none; box-sizing: border-box; height: 42px;" />
+    </div>
+</div>
+
+<div class="enhanced-option" id="potplayer-path-option" style="display: {{ potplayer_path_display }};">
+    <div class="enhanced-option-heading">
+        <div class="enhanced-option-label">PotPlayer Path (optional)</div>
+    </div>
+    <div class="enhanced-option-content">
+        <input type="text" id="external-player-potplayer-path" class="search-input-bAgAh text-input-hnLiz" placeholder="Auto-detect (leave empty)" value="{{ potplayer_custom_path }}" style="width: 100%; padding: 0 15px; background-color: rgba(255, 255, 255, 0.08); color: white; border: 1px solid transparent; border-radius: 20px; outline: none; box-sizing: border-box; height: 42px;" />
     </div>
 </div>
 

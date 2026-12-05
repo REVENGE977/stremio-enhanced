@@ -9,7 +9,7 @@ import { IPC_CHANNELS, URLS, SERVER_JS_URL } from "./constants";
 import { app } from 'electron';
 if (process.platform === 'linux') app.commandLine.appendSwitch('gtk-version', '3');
 
-import { BrowserWindow, shell } from "electron";
+import { BrowserWindow, ipcMain, shell } from "electron";
 import StreamingServer from "./utils/StreamingServer";
 import Helpers from "./utils/Helpers";
 import StremioService from "./utils/StremioService";
@@ -24,6 +24,7 @@ import { externalPlayerController } from "./controllers/externalPlayerController
 import { mpvPlayerController } from "./controllers/mpvPlayerController";
 import { setupServiceController, terminateStremioServiceIfEnabled } from "./controllers/serviceController";
 import { downloadController } from "./controllers/downloadController";
+import { trayController, resolveAppIconPath } from "./controllers/trayController";
 
 // Logs are written to stdout/stderr. When the app was started from a terminal or tool that has
 // since gone away, those writes fail with EPIPE; that must not crash the app.
@@ -42,6 +43,7 @@ const transparencyFlagPath = join(app.getPath("userData"), "transparency");
 const useStremioServiceFlagPath = join(app.getPath("userData"), "use_stremio_service_for_streaming");
 const useServerJSFlagPath = join(app.getPath("userData"), "use_server_js_for_streaming");
 const transparencyEnabled = existsSync(transparencyFlagPath);
+let escExitFullscreenEnabled = true;
 
 app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,UseChromeOSDirectVideoDecoder');
 app.commandLine.appendSwitch('ignore-connections-limit', 'localhost,127.0.0.1');
@@ -63,6 +65,7 @@ if (!gotLock) {
 
         if (mainWindow) {
             if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.show();
             mainWindow.focus();
         }
     });
@@ -96,7 +99,7 @@ async function createWindow() {
         maximizable: true,
         fullscreenable: true,
         useContentSize: true,
-        icon: "./images/icon.ico",
+        icon: resolveAppIconPath(),
         frame: transparencyEnabled ? false : true,
         transparent: transparencyEnabled,
         hasShadow: false,
@@ -118,6 +121,12 @@ async function createWindow() {
         mainWindow.on('leave-full-screen', () => {
             mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, false);
         });
+
+        mainWindow.webContents.on('did-finish-load', () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, mainWindow.isFullScreen());
+            }
+        });
     }
 
     // Opens links in external browser instead of opening them in the Electron app.
@@ -131,6 +140,13 @@ async function createWindow() {
         logger.info("Developer tools flag detected. Opening DevTools in detached mode...");
         mainWindow.webContents.openDevTools({ mode: "detach" });
     }
+
+    mainWindow.on('close', (event) => {
+        if (!trayController.isAppQuitting() && trayController.isCloseToTrayEnabled()) {
+            event.preventDefault();
+            mainWindow?.hide();
+        }
+    });
 
     mainWindow.on('closed', () => {
         mainWindow = null;
@@ -214,6 +230,10 @@ app.on("ready", async () => {
     setupPluginSettingsAPI();
     setupPluginAlertAPI();
     setupServiceController(userDataPath);
+    trayController.setup(userDataPath, () => mainWindow, () => createWindow());
+    ipcMain.on(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, (_, enabled: boolean) => {
+        escExitFullscreenEnabled = Boolean(enabled);
+    });
     createWindow();
     if (transparencyEnabled) setupWindowControls();
     setupUpdater();
@@ -237,7 +257,12 @@ app.on("ready", async () => {
     if (launchUrl) handleStremioURL(launchUrl);
 
     app.on("activate", () => {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+        } else if (BrowserWindow.getAllWindows().length === 0) {
+            createWindow();
+        }
     });
 });
 
@@ -337,6 +362,8 @@ async function useServerJS() {
 }
 
 app.on("before-quit", () => {
+    trayController.markQuitting();
+    trayController.destroy();
     mpvPlayerController.destroy();
     terminateStremioServiceIfEnabled();
 });
@@ -366,7 +393,7 @@ app.on('browser-window-created', (_, window) => {
                 break;
 
             case input.key === "Escape" && input.type === 'keyDown':
-                if (window.isFullScreen()) {
+                if (window.isFullScreen() && escExitFullscreenEnabled) {
                     window.setFullScreen(false);
                     event.preventDefault();
                 }

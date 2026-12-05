@@ -63,6 +63,19 @@ export function setupTransparencyToggle(): void {
     }).catch(() => {});
 }
 
+export function setupCloseToTrayToggle(): void {
+    Helpers.waitForElm('#closeToTray').then(() => {
+        const toggle = document.getElementById("closeToTray");
+        toggle?.addEventListener("click", () => {
+            toggle.classList.toggle(CLASSES.CHECKED);
+            const isChecked = toggle.classList.contains(CLASSES.CHECKED);
+            logger.info(`Close to system tray toggled ${isChecked ? "ON" : "OFF"}`);
+            localStorage.setItem(STORAGE_KEYS.CLOSE_TO_TRAY, isChecked ? "true" : "false");
+            ipcRenderer.send(IPC_CHANNELS.SET_CLOSE_TO_TRAY, isChecked);
+        });
+    }).catch(() => {});
+}
+
 export function setupAutokillServiceToggle(): void {
     Helpers.waitForElm('#autokillService').then(() => {
         const toggle = document.getElementById("autokillService");
@@ -106,8 +119,10 @@ export function setupExternalPlayerDropdown() {
 
             const vlcPathOption = document.getElementById('vlc-path-option');
             const mpvPathOption = document.getElementById('mpv-path-option');
+            const potplayerPathOption = document.getElementById('potplayer-path-option');
             if (vlcPathOption) vlcPathOption.style.display = selectedValue === 'vlc' ? '' : 'none';
             if (mpvPathOption) mpvPathOption.style.display = selectedValue === 'mpv' ? '' : 'none';
+            if (potplayerPathOption) potplayerPathOption.style.display = selectedValue === 'potplayer' ? '' : 'none';
 
             if (selectedValue !== 'disabled') {
                 const customPath = localStorage.getItem(PLAYER_PATH_STORAGE_KEY[selectedValue]);
@@ -132,6 +147,7 @@ export function setupExternalPlayerDropdown() {
 export function setupExternalPlayerPathInputs() {
     setupPathInput('external-player-vlc-path', STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH, 'VLC');
     setupPathInput('external-player-mpv-path', STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH, 'MPV');
+    setupPathInput('external-player-potplayer-path', STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH, 'PotPlayer');
 }
 
 function setupPathInput(elementId: string, storageKey: string, playerName: string) {

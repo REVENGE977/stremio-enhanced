@@ -1,3 +1,4 @@
+import { ipcRenderer } from "electron";
 import { readdirSync } from "fs";
 import { join } from "path";
 import { settingsBuilder } from "./settingsBuilder";
@@ -8,7 +9,7 @@ import logger from "../../../utils/logger";
 import ExtractMetaData from "../../../utils/ExtractMetaData";
 import { getDefaultThemeTemplate } from "../../../components/default-theme/defaultTheme";
 import { getAboutCategoryTemplate } from "../../../components/about-category/aboutCategory";
-import { STORAGE_KEYS, SELECTORS, FILE_EXTENSIONS } from "../../../constants";
+import { STORAGE_KEYS, SELECTORS, FILE_EXTENSIONS, IPC_CHANNELS } from "../../../constants";
 import { getThemeIcon, getPluginIcon, getMarketplaceIcon, getPlayerIcon, getAboutIcon } from "../../../utils/icons";
 import { getTransparencyStatus } from "../titleBar";
 import {
@@ -16,6 +17,7 @@ import {
     setupCheckUpdatesOnStartupToggle,
     setupDiscordRpcToggle,
     setupTransparencyToggle,
+    setupCloseToTrayToggle,
     setupAutokillServiceToggle,
     setupHardwareAccelerationToggle,
     setupExternalPlayerDropdown,
@@ -36,11 +38,13 @@ function writeAbout(): void {
         const currentExternalPlayer = (localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER) ?? 'disabled') as ExternalPlayer;
         const vlcCustomPath = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH) ?? '';
         const mpvCustomPath = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH) ?? '';
+        const potplayerCustomPath = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH) ?? '';
+        const closeToTray = await ipcRenderer.invoke(IPC_CHANNELS.GET_CLOSE_TO_TRAY) as boolean;
 
         const aboutCategory = document.querySelector(SELECTORS.ABOUT_CATEGORY);
         if (aboutCategory) {
             aboutCategory.innerHTML += getAboutCategoryTemplate(
-                currentVersion, checkForUpdatesOnStartup, discordRpc, isTransparencyEnabled, autokillService, hardwareAcceleration, currentExternalPlayer, vlcCustomPath, mpvCustomPath
+                currentVersion, checkForUpdatesOnStartup, discordRpc, isTransparencyEnabled, autokillService, hardwareAcceleration, currentExternalPlayer, vlcCustomPath, mpvCustomPath, potplayerCustomPath, closeToTray
             );
         }
     }).catch(err => logger.error("Failed to write about section: " + err));
@@ -89,6 +93,7 @@ export function checkSettings() {
     setupCheckUpdatesButton();
     setupCheckUpdatesOnStartupToggle();
     setupDiscordRpcToggle();
+    setupCloseToTrayToggle();
     setupTransparencyToggle();
     setupAutokillServiceToggle();
 

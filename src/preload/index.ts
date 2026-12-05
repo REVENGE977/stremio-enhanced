@@ -15,7 +15,7 @@ import { settingsAPI } from './api/settings';
 import { initializeUserSettings, reloadServer, applyUserTheme, loadEnabledPlugins } from "./setup/initialization";
 import { addTitleBar, getTransparencyStatus } from "./ui/titleBar";
 import { checkSettings } from "./ui/settings/settingsInjector";
-import { checkExternalPlayer } from "./ui/externalPlayerInterceptor";
+import { checkExternalPlayer, initExternalPlayerSync } from "./ui/externalPlayerInterceptor";
 import { applyThemeAPI } from "./api/applyTheme";
 import { gpuRendererAPI } from "./api/gpuRenderer";
 import { externalPlayerAPI } from "./api/externalPlayer";
@@ -99,12 +99,50 @@ function parseRuntime(runtime: string | undefined): number | undefined {
     return match ? parseInt(match[1]) * 60 : undefined;
 }
 
+function syncEscExitFullscreenSetting(): void {
+    try {
+        const raw = localStorage.getItem('profile');
+        if (!raw) {
+            ipcRenderer.send(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, true);
+            return;
+        }
+        const parsed = JSON.parse(raw);
+        const enabled = parsed?.settings?.escExitFullscreen !== false;
+        ipcRenderer.send(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, enabled);
+    } catch {
+        ipcRenderer.send(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, true);
+    }
+}
+
+const ASPECT_RATIO_CYCLE: Array<{ id: string; label: string }> = [
+    { id: 'default', label: 'Default (Auto)' },
+    { id: '16:9', label: '16:9' },
+    { id: '16:10', label: '16:10' },
+    { id: '21:9', label: '21:9 (Ultrawide)' },
+    { id: '4:3', label: '4:3' },
+    { id: 'fill', label: 'Crop to Fill' },
+];
+let currentAspectRatioId = 'default';
+
 window.addEventListener("load", () => {
     Helpers.patchReactDom();
     initializeUserSettings();
+    initExternalPlayerSync();
+    syncEscExitFullscreenSetting();
     ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
     reloadServer();
     applyUserTheme();
+
+    window.addEventListener("storage", (e) => {
+        if (!e.key || e.key === "profile") {
+            syncEscExitFullscreenSetting();
+        }
+    });
+    document.addEventListener("click", () => {
+        if (location.href.includes("#/settings")) {
+            setTimeout(syncEscExitFullscreenSetting, 150);
+        }
+    }, true);
 
     if (embeddedMpvActive) {
         setupTransparencyBridge();
@@ -118,7 +156,28 @@ window.addEventListener("load", () => {
             setThumbnailPreviewEnabledState(prefs.thumbnailPreview);
             setChapterMarkersEnabledState(prefs.chapterMarkers);
             setShaderControlsState(prefs.shaderPreset, prefs.shaderPresets);
+            if (prefs.aspectRatio) {
+                currentAspectRatioId = prefs.aspectRatio;
+            }
         }).catch(() => {});
+
+        window.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (!location.hash.startsWith('#/player')) return;
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+                return;
+            }
+            if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'a') {
+                e.preventDefault();
+                const idx = ASPECT_RATIO_CYCLE.findIndex(r => r.id === currentAspectRatioId);
+                const next = ASPECT_RATIO_CYCLE[(idx + 1) % ASPECT_RATIO_CYCLE.length];
+                currentAspectRatioId = next.id;
+                mpvPlayerAPI.setAspectRatio(next.id).catch(() => {});
+                const selectEl = document.getElementById('aspectratioSelect') as HTMLSelectElement | null;
+                if (selectEl) selectEl.value = next.id;
+                Helpers.createToast('aspectRatioToast', 'Aspect Ratio', next.label, 'info', 2000);
+            }
+        });
     }
 
     loadEnabledPlugins();
@@ -129,6 +188,7 @@ window.addEventListener("load", () => {
         checkSettings();
 
     window.addEventListener("hashchange", () => {
+        syncEscExitFullscreenSetting();
         if (isTransparencyEnabled) addTitleBar();
         checkSettings();
         checkExternalPlayer();

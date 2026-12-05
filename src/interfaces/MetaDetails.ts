@@ -3,6 +3,7 @@ interface MetaDetails {
     name: string;
     type: string;
     poster?: string;
+    runtime?: string;
 }
 
 export default MetaDetails;

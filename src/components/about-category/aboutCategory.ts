@@ -10,7 +10,9 @@ export function getAboutCategoryTemplate(
     hardwareAcceleration: boolean = true,
     currentExternalPlayer: ExternalPlayer = 'disabled',
     vlcCustomPath: string = '',
-    mpvCustomPath: string = ''
+    mpvCustomPath: string = '',
+    potplayerCustomPath: string = '',
+    closeToTray: boolean = true
 ): string {
     let template = TemplateCache.load(__dirname, 'about-category');
 
@@ -18,6 +20,7 @@ export function getAboutCategoryTemplate(
         .replace("{{ version }}", version)
         .replace("{{ checkForUpdatesOnStartup }}", checkForUpdatesOnStartup ? "checked" : "")
         .replace("{{ discordrichpresence }}", discordRichPresence ? "checked" : "")
+        .replace("{{ closeToTray }}", closeToTray ? "checked" : "")
         .replace("{{ enableTransparentThemes }}", enableTransparentThemes ? "checked" : "")
         .replace("{{ autokillService }}", autokillService ? "checked" : "")
         .replace("{{ hardwareAcceleration }}", hardwareAcceleration ? "checked" : "");
@@ -31,8 +34,10 @@ export function getAboutCategoryTemplate(
     template = template
         .replace('{{ vlc_path_display }}', currentExternalPlayer === 'vlc' ? '' : 'none')
         .replace('{{ mpv_path_display }}', currentExternalPlayer === 'mpv' ? '' : 'none')
+        .replace('{{ potplayer_path_display }}', currentExternalPlayer === 'potplayer' ? '' : 'none')
         .replace('{{ vlc_custom_path }}', vlcCustomPath)
-        .replace('{{ mpv_custom_path }}', mpvCustomPath);
+        .replace('{{ mpv_custom_path }}', mpvCustomPath)
+        .replace('{{ potplayer_custom_path }}', potplayerCustomPath);
 
     return template;
 }

@@ -72,6 +72,8 @@ export const STORAGE_KEYS = {
     EXTERNAL_PLAYER: 'externalPlayer',
     EXTERNAL_PLAYER_VLC_PATH: 'externalPlayerVlcPath',
     EXTERNAL_PLAYER_MPV_PATH: 'externalPlayerMpvPath',
+    EXTERNAL_PLAYER_POTPLAYER_PATH: 'externalPlayerPotPlayerPath',
+    CLOSE_TO_TRAY: 'closeToTray',
     LIST_COLUMNS: 'enhanced_list_columns',
     LIST_WIDTH: 'enhanced_list_width',
 } as const;
@@ -80,6 +82,7 @@ export const STORAGE_KEYS = {
 export const PLAYER_PATH_STORAGE_KEY: Record<string, string> = {
     vlc: STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH,
     mpv: STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH,
+    potplayer: STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH,
 } as const;
 
 // IPC Channel names for main <-> renderer communication
@@ -89,8 +92,12 @@ export const IPC_CHANNELS = {
     WINDOW_MAXIMIZED: 'window-maximized',
     WINDOW_MINIMIZED: 'window-minimized',
     DRAG_WINDOW: 'drag-window',
+    DRAG_WINDOW_START: 'drag-window-start',
     IS_MAXIMIZED: 'is-window-maximized',
     CLOSE_WINDOW: 'close-window',
+    SET_CLOSE_TO_TRAY: 'set-close-to-tray',
+    GET_CLOSE_TO_TRAY: 'get-close-to-tray',
+    SET_ESC_EXIT_FULLSCREEN: 'set-esc-exit-fullscreen',
     EXTERNAL_PLAYER_LAUNCHED: 'external-player-launched',
     EXTERNAL_PLAYER_POSITION: 'external-player-position',
     EXTERNAL_PLAYER_CLOSED: 'external-player-closed',
@@ -219,6 +226,8 @@ export const ENHANCED_API = {
         SET_SHADER_PRESET: 'mpv-set-shader-preset',
         SET_THUMBNAIL_PREVIEW: 'mpv-set-thumbnail-preview',
         SET_CHAPTER_MARKERS: 'mpv-set-chapter-markers',
+        SET_FRAME_INTERPOLATION: 'mpv-set-frame-interpolation',
+        SET_ASPECT_RATIO: 'mpv-set-aspect-ratio',
         REQUEST_THUMBNAIL: 'mpv-request-thumbnail',
         THUMBNAIL_READY: 'mpv-thumbnail-ready',
     }

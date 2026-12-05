@@ -106,6 +106,16 @@
 		"linux": {
 			"target": "AppImage",
 			"icon": "images/icon.png",
+			"category": "AudioVideo",
+			"desktop": {
+				"entry": {
+					"Name": "Stremio Enhanced",
+					"Comment": "Electron-based Stremio client with plugins, themes, and embedded libmpv support",
+					"Categories": "AudioVideo;Video;Player;",
+					"MimeType": "x-scheme-handler/stremio;",
+					"StartupWMClass": "stremio-enhanced"
+				}
+			},
 			"extraResources": [
 				{
 					"from": "resources/libmpv/linux-${arch}",

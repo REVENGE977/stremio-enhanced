@@ -102,6 +102,18 @@ winget install Stremio.StremioService
     - For macOS (x86): `npm run build:mac:x64`
     - For macOS (arm64): `npm run build:mac:arm64`
 
+### 🐧 Linux Desktop Entry & Icon (Arch / System-Electron Packages)
+If you package or run Stremio Enhanced using system Electron (for example, via an Arch Linux `PKGBUILD`), install the bundled icon and Freedesktop `.desktop` file so desktop environments (GNOME, KDE Plasma, Hyprland, etc.) match the window class (`StartupWMClass=stremio-enhanced`) and display the proper icon:
+
+```bash
+sudo install -Dm644 images/icon.png /usr/share/icons/hicolor/512x512/apps/stremio-enhanced.png
+sudo install -Dm644 build/stremio-enhanced.desktop /usr/share/applications/stremio-enhanced.desktop
+sudo update-desktop-database -q
+sudo gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor
+```
+
+For a user-local install (without root), copy them to `~/.local/share/icons/hicolor/512x512/apps/stremio-enhanced.png` and `~/.local/share/applications/stremio-enhanced.desktop`.
+
 ## 🎨 Themes and Plugins
 
 ### 🖌️ Installing Themes

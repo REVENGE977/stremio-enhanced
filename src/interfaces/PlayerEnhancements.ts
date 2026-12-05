@@ -64,4 +64,6 @@ export interface PlayerEnhancementPrefs {
     chapterMarkers: boolean;
     shaderPreset: string;
     shaderPresets: ShaderPresetUiData[];
+    frameInterpolation: boolean;
+    aspectRatio: string;
 }

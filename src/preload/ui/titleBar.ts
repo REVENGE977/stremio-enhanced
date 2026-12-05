@@ -62,6 +62,9 @@ export function addTitleBar(): void {
         ipcRenderer.send(IPC_CHANNELS.CLOSE_WINDOW);
     });
 
+    let lastMoveX = Number.NaN;
+    let lastMoveY = Number.NaN;
+
     titleBar.addEventListener("mousedown", (e: MouseEvent) => {
         e.stopPropagation();
 
@@ -72,6 +75,9 @@ export function addTitleBar(): void {
         isDragging = true;
         mouseOffsetX = e.screenX - window.screenX;
         mouseOffsetY = e.screenY - window.screenY;
+        lastMoveX = window.screenX;
+        lastMoveY = window.screenY;
+        ipcRenderer.send(IPC_CHANNELS.DRAG_WINDOW_START);
     });
 
     document.addEventListener("mousemove", (e: MouseEvent) => {
@@ -79,11 +85,18 @@ export function addTitleBar(): void {
         
         const moveX = Math.round(e.screenX - mouseOffsetX);
         const moveY = Math.round(e.screenY - mouseOffsetY);
+        if (moveX === lastMoveX && moveY === lastMoveY) return;
+        lastMoveX = moveX;
+        lastMoveY = moveY;
         
         ipcRenderer.send(IPC_CHANNELS.DRAG_WINDOW, moveX, moveY);
     });
 
     document.addEventListener("mouseup", () => {
+        isDragging = false;
+    });
+
+    window.addEventListener("blur", () => {
         isDragging = false;
     });
 

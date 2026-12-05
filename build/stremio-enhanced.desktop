@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Stremio Enhanced
+Comment=Electron-based Stremio client with plugins, themes, and embedded libmpv support
+Exec=stremio-enhanced %U
+Icon=stremio-enhanced
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=x-scheme-handler/stremio;
+StartupWMClass=stremio-enhanced
