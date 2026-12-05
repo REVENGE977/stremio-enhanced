@@ -123,6 +123,9 @@ else
         flatpak install --user --noninteractive -y flathub org.flatpak.Builder//stable
     fi
     BUILDER_CMD=(flatpak run --user --filesystem="${ROOT_DIR}" org.flatpak.Builder)
+    if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
+        BUILDER_CMD=(dbus-run-session -- "${BUILDER_CMD[@]}")
+    fi
 fi
 
 VERSION="$(tr -d '[:space:]' < "${ROOT_DIR}/version" 2>/dev/null || echo "1.3.0")"
@@ -144,7 +147,6 @@ BUILDER_ARGS=(
     --force-clean
     --sandbox
     --user
-    --install-deps-from=flathub
     --disable-rofiles-fuse
     --arch="${FLATPAK_ARCH}"
     --repo="${ROOT_DIR}/flatpak-repo"
