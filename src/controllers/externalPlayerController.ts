@@ -1,11 +1,11 @@
 import * as net from 'net';
 import * as crypto from 'crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs';
-import { join } from 'path';
-import { execFile } from 'child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { basename, join } from 'path';
+import { execFile, spawn } from 'child_process';
 import { getLogger } from '../utils/logger';
 import { IPC_CHANNELS } from '../constants';
-import { app, ipcMain, BrowserWindow } from 'electron';
+import { app, ipcMain, BrowserWindow, shell } from 'electron';
 import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer } from '../interfaces/ExternalPlayerTypes';
 
 const logger = getLogger("ExternalPlayerController");
@@ -31,7 +31,7 @@ const PLAYER_PATHS: Record<string, Record<LaunchablePlayer, string[]>> = {
     },
     darwin: {
         vlc: ['/Applications/VLC.app/Contents/MacOS/VLC'],
-        mpv: ['/usr/local/bin/mpv', '/opt/homebrew/bin/mpv'],
+        mpv: ['/Applications/mpv.app/Contents/MacOS/mpv', '/usr/local/bin/mpv', '/opt/homebrew/bin/mpv'],
         potplayer: [],
     },
     linux: {
@@ -56,9 +56,64 @@ interface ActiveSession {
     lastDuration: number | null;
 }
 
+const M3U_DATA_URI_PREFIX = 'data:application/octet-stream;charset=utf-8;base64,';
+
 let pollInterval: ReturnType<typeof setInterval> | null = null;
-let activeChild: ReturnType<typeof execFile> | null = null;
+let activeChild: ReturnType<typeof spawn> | null = null;
 let activeSession: ActiveSession | null = null;
+
+function resolveExecutablePath(rawPath: string): string {
+    if (process.platform !== 'darwin') return rawPath;
+    try {
+        if (rawPath.toLowerCase().endsWith('.app') && existsSync(rawPath) && statSync(rawPath).isDirectory()) {
+            const macOsDir = join(rawPath, 'Contents', 'MacOS');
+            if (existsSync(macOsDir) && statSync(macOsDir).isDirectory()) {
+                const appBase = basename(rawPath, '.app').toLowerCase();
+                const entries = readdirSync(macOsDir).filter((name) => {
+                    try {
+                        return statSync(join(macOsDir, name)).isFile();
+                    } catch {
+                        return false;
+                    }
+                });
+                const preferred = entries.find((name) => name.toLowerCase() === appBase) ?? entries[0];
+                if (preferred) {
+                    return join(macOsDir, preferred);
+                }
+            }
+        }
+    } catch {
+        // Fall back to rawPath if inspection fails
+    }
+    return rawPath;
+}
+
+export function openExternalUrlOrPlaylist(rawUrl: string): void {
+    if (rawUrl.startsWith(M3U_DATA_URI_PREFIX)) {
+        try {
+            const encoded = rawUrl.slice(M3U_DATA_URI_PREFIX.length);
+            const playlist = Buffer.from(encoded, 'base64').toString('utf8');
+            if (!playlist.trimStart().startsWith('#EXTM3U')) {
+                logger.warn('Rejected invalid M3U data URI playlist.');
+                return;
+            }
+            const playlistPath = join(app.getPath('temp'), 'stremio-enhanced-playlist.m3u');
+            writeFileSync(playlistPath, playlist, 'utf8');
+            shell.openPath(playlistPath).then((errMsg) => {
+                if (errMsg) logger.warn(`Failed to open external playlist: ${errMsg}`);
+            }).catch((err) => {
+                logger.warn(`Failed to open external playlist: ${err}`);
+            });
+        } catch (err) {
+            logger.warn(`Failed to decode external M3U playlist: ${err}`);
+        }
+        return;
+    }
+
+    shell.openExternal(rawUrl).catch((err) => {
+        logger.warn(`Failed to open external URL '${rawUrl}': ${err}`);
+    });
+}
 
 function findPlayerPath(player: LaunchablePlayer): string | null {
     const paths = PLAYER_PATHS[process.platform]?.[player] ?? [];
@@ -291,36 +346,43 @@ async function getVlcStatus(): Promise<PlayerStatus | null> {
     }
 }
 
-function startPolling(player: LaunchablePlayer, child: ReturnType<typeof execFile>) {
+function startPolling(player: LaunchablePlayer, child: ReturnType<typeof spawn>) {
     if (pollInterval) clearInterval(pollInterval);
     if (player === 'potplayer') return; // PotPlayer does not expose an HTTP/IPC status socket
 
     pollInterval = setInterval(async () => {
-        if (activeChild !== child) {
-            clearInterval(pollInterval!);
-            pollInterval = null;
-            return;
-        }
-
-        const win = BrowserWindow.getAllWindows()[0];
-        if (!win) return;
-
-        const status = player === 'mpv'
-            ? await getMpvStatus()
-            : await getVlcStatus();
-
-        if (!status) return; // player not ready yet or temporarily unavailable, keep polling
-
-        if (activeSession) {
-            if (Number.isFinite(status.position) && status.position >= 0) {
-                activeSession.lastPosition = status.position;
+        try {
+            if (activeChild !== child) {
+                if (pollInterval) {
+                    clearInterval(pollInterval);
+                    pollInterval = null;
+                }
+                return;
             }
-            if (status.duration && Number.isFinite(status.duration) && status.duration > 0) {
-                activeSession.lastDuration = status.duration;
-            }
-        }
 
-        win.webContents.send(IPC_CHANNELS.EXTERNAL_PLAYER_POSITION, status);
+            const win = BrowserWindow.getAllWindows()[0];
+            if (!win || win.isDestroyed()) return;
+
+            const status = player === 'mpv'
+                ? await getMpvStatus()
+                : await getVlcStatus();
+
+            if (!status) return; // player not ready yet or temporarily unavailable, keep polling
+            if (win.isDestroyed()) return;
+
+            if (activeSession) {
+                if (Number.isFinite(status.position) && status.position >= 0) {
+                    activeSession.lastPosition = status.position;
+                }
+                if (status.duration && Number.isFinite(status.duration) && status.duration > 0) {
+                    activeSession.lastDuration = status.duration;
+                }
+            }
+
+            win.webContents.send(IPC_CHANNELS.EXTERNAL_PLAYER_POSITION, status);
+        } catch (err) {
+            logger.warn(`External player polling error: ${err}`);
+        }
     }, 3000);
 }
 
@@ -342,7 +404,8 @@ export const externalPlayerController = {
                 }
 
                 const launchPlayer = player as LaunchablePlayer;
-                const playerPath = customPath || findPlayerPath(launchPlayer);
+                const rawPlayerPath = customPath || findPlayerPath(launchPlayer);
+                const playerPath = rawPlayerPath ? resolveExecutablePath(rawPlayerPath) : null;
                 if (!playerPath) {
                     logger.error(`${player} not found at any known path.`);
                     return { success: false, error: `${player} not found. Please install it or set a custom path in settings.` };
@@ -350,7 +413,11 @@ export const externalPlayerController = {
 
                 // kill previous player if still running
                 if (activeChild) {
-                    activeChild.kill();
+                    try {
+                        activeChild.kill();
+                    } catch {
+                        // Ignore kill errors if process already exited
+                    }
                 }
                 if (pollInterval) {
                     clearInterval(pollInterval);
@@ -417,8 +484,9 @@ export const externalPlayerController = {
                 };
                 activeSession = session;
 
-                const child = execFile(playerPath, args, (err) => {
-                    if (err) logger.error(`Failed to launch ${launchPlayer}: ${err.message}`);
+                const child = spawn(playerPath, args, { stdio: 'ignore' });
+                child.on('error', (err) => {
+                    logger.error(`Failed to launch ${launchPlayer}: ${err.message}`);
                 });
 
                 activeChild = child;

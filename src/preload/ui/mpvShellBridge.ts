@@ -359,10 +359,10 @@ async function renderSharedVideoFrame(frame: VideoFrame, meta?: SharedTextureMet
         canvas.style.display = 'block';
     }
 
-    // Use WebGPU for true 16-bit HDR extended tone mapping on Windows/macOS.
-    // On SDR or Linux (where Electron SharedImage uses Raster/GLES2), Canvas2D drawImage(VideoFrame)
-    // performs zero-copy GPU compositing directly through Skia.
-    const wantWebGpu = Boolean(meta?.hdr) && (process.platform === 'win32' || process.platform === 'darwin');
+    // Use WebGPU for true 16-bit HDR extended tone mapping on Windows.
+    // On macOS, SDR displays, or Linux (where Electron SharedImage uses Raster/GLES2),
+    // Canvas2D drawImage(VideoFrame) performs zero-copy GPU compositing directly through Skia.
+    const wantWebGpu = Boolean(meta?.hdr) && process.platform === 'win32';
 
     // A canvas element can only hold one rendering context type; recreate it when transitioning SDR <-> HDR.
     if (wantWebGpu && ctx2d) {
@@ -644,7 +644,7 @@ export function setupMpvShellBridge(): boolean {
                 }
                 try {
                     if (isPlayerRoute()) {
-                        const wantWebGpu = Boolean(payload.meta?.hdr) && (process.platform === 'win32' || process.platform === 'darwin');
+                        const wantWebGpu = Boolean(payload.meta?.hdr) && process.platform === 'win32';
                         if (!wantWebGpu && !gpuState && !gpuInitPromise) {
                             // Fast synchronous SDR path: avoids async Promise/microtask hop on every 60fps frame.
                             const canvas = ensureCanvas();

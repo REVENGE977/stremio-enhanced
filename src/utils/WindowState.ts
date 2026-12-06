@@ -2,6 +2,7 @@ import { app, BrowserWindow, Rectangle, screen } from "electron";
 import { join } from "path";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { getLogger } from "./logger";
+import { isWindowFullscreen, onWindowFullscreenChange } from "./WindowFullscreen";
 
 const logger = getLogger("WindowState");
 
@@ -41,7 +42,12 @@ export class WindowStateManager {
 			window.maximize();
 		}
 		
-		if (this.state.isFullScreen) {
+		if (process.platform === "darwin") {
+			if (this.state.isFullScreen) {
+				this.state.isFullScreen = false;
+				this.saveState();
+			}
+		} else if (this.state.isFullScreen) {
 			window.setFullScreen(true);
 		}
 		
@@ -49,8 +55,9 @@ export class WindowStateManager {
 			if (window.isDestroyed()) return;
 			
 			const bounds: Rectangle = window.getBounds();
+			const fullScreen = isWindowFullscreen(window);
 			
-			if (!window.isMinimized() && !window.isMaximized() && !window.isFullScreen()) {
+			if (!window.isMinimized() && !window.isMaximized() && !fullScreen) {
 				this.state.x = bounds.x;
 				this.state.y = bounds.y;
 				this.state.width = bounds.width;
@@ -58,7 +65,7 @@ export class WindowStateManager {
 			}
 			
 			this.state.isMaximized = window.isMaximized();
-			this.state.isFullScreen = window.isFullScreen();
+			this.state.isFullScreen = process.platform === "darwin" ? false : fullScreen;
 		};
 		
 		const triggerSave = () => {
@@ -77,8 +84,7 @@ export class WindowStateManager {
 		window.on("move", triggerSave);
 		window.on("maximize", triggerSave);
 		window.on("unmaximize", triggerSave);
-		window.on("enter-full-screen", triggerSave);
-		window.on("leave-full-screen", triggerSave);
+		onWindowFullscreenChange(window, triggerSave);
 		window.on("close", () => {
 			updateState();
 			this.saveState();

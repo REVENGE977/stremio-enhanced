@@ -14,13 +14,14 @@ import StreamingServer from "./utils/StreamingServer";
 import Helpers from "./utils/Helpers";
 import StremioService from "./utils/StremioService";
 import { WindowStateManager } from "./utils/WindowState";
+import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from "./utils/WindowFullscreen";
 import { setupPluginSettingsAPI } from "./controllers/api/SettingsApiController";
 import { setupPluginAlertAPI } from "./controllers/api/AlertApiController";
 import { setupWindowControls } from "./controllers/windowController";
 import { setupUpdater } from "./controllers/updaterController";
 import { setupWindowTransparency } from "./controllers/transparencyController";
 import { gpuController } from "./controllers/gpuController";
-import { externalPlayerController } from "./controllers/externalPlayerController";
+import { externalPlayerController, openExternalUrlOrPlaylist } from "./controllers/externalPlayerController";
 import { mpvPlayerController } from "./controllers/mpvPlayerController";
 import { setupServiceController, terminateStremioServiceIfEnabled } from "./controllers/serviceController";
 import { downloadController } from "./controllers/downloadController";
@@ -97,15 +98,16 @@ async function createWindow() {
         height: bounds.height || 850,
         resizable: true,
         maximizable: true,
-        fullscreenable: true,
+        fullscreenable: process.platform !== "darwin",
+        simpleFullscreen: process.platform === "darwin",
         useContentSize: true,
         icon: resolveAppIconPath(),
-        frame: transparencyEnabled ? false : true,
+        frame: !transparencyEnabled,
         transparent: transparencyEnabled,
-        hasShadow: false,
+        hasShadow: !transparencyEnabled,
         accentColor: false,
-        visualEffectState: transparencyEnabled ? "active" : "followWindow",
-        backgroundColor: "#00000000",
+        ...(transparencyEnabled ? { visualEffectState: "active" as const } : {}),
+        backgroundColor: transparencyEnabled ? "#00000000" : "#0c0b11",
     });
 
     windowState.manage(mainWindow);
@@ -114,24 +116,22 @@ async function createWindow() {
     mainWindow.loadURL(URLS.STREMIO_WEB);
 
     if (transparencyEnabled) {
-        mainWindow.on('enter-full-screen', () => {
-            mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, true);
-        });
-
-        mainWindow.on('leave-full-screen', () => {
-            mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, false);
+        onWindowFullscreenChange(mainWindow, (isFullscreen) => {
+            mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, isFullscreen);
         });
 
         mainWindow.webContents.on('did-finish-load', () => {
             if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, mainWindow.isFullScreen());
+                mainWindow.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, isWindowFullscreen(mainWindow));
             }
         });
     }
 
     // Opens links in external browser instead of opening them in the Electron app.
     mainWindow.webContents.setWindowOpenHandler((edata: any) => {
-        shell.openExternal(edata.url);
+        if (typeof edata?.url === 'string' && edata.url.length > 0) {
+            openExternalUrlOrPlaylist(edata.url);
+        }
         return { action: "deny" };
     });
 
@@ -362,7 +362,7 @@ async function useServerJS() {
 }
 
 app.on("before-quit", (event) => {
-    if (!trayController.isAppQuitting() && trayController.isCloseToTrayEnabled() && mainWindow && !mainWindow.isDestroyed()) {
+    if (process.platform !== "darwin" && !trayController.isAppQuitting() && trayController.isCloseToTrayEnabled() && mainWindow && !mainWindow.isDestroyed()) {
         event.preventDefault();
         mainWindow.hide();
         return;
@@ -393,15 +393,31 @@ app.on('browser-window-created', (_, window) => {
 
             // Toggles fullscreen on F11
             case input.key === 'F11' && input.type === 'keyDown':
-                window.setFullScreen(!window.isFullScreen());
+                setWindowFullscreen(window, !isWindowFullscreen(window));
+                event.preventDefault();
+                break;
+
+            // macOS fullscreen toggle shortcuts (Cmd + Ctrl + F and Cmd + Shift + F)
+            case process.platform === 'darwin' && input.meta && !input.alt && input.type === 'keyDown' &&
+                ((input.control && !input.shift) || (!input.control && input.shift)) &&
+                input.key.toLowerCase() === 'f':
+                setWindowFullscreen(window, !isWindowFullscreen(window));
                 event.preventDefault();
                 break;
 
             case input.key === "Escape" && input.type === 'keyDown':
-                if (window.isFullScreen() && escExitFullscreenEnabled) {
-                    window.setFullScreen(false);
+                if (isWindowFullscreen(window) && escExitFullscreenEnabled) {
+                    setWindowFullscreen(window, false);
                     event.preventDefault();
                 }
+                break;
+
+            // macOS Cmd + Q quits the app cleanly even from fullscreen
+            case process.platform === 'darwin' && input.meta && !input.control && !input.alt && !input.shift &&
+                input.key.toLowerCase() === 'q' && input.type === 'keyDown':
+                trayController.markQuitting();
+                app.quit();
+                event.preventDefault();
                 break;
 
             // Implements zooming in/out using shortcuts (Ctrl + =, Ctrl + -)

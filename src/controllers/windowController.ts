@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import { IPC_CHANNELS } from "../constants";
 import { mainWindow } from '../main';
+import { onWindowFullscreenChange } from '../utils/WindowFullscreen';
 
 const isWindows = process.platform === 'win32';
 
@@ -37,18 +38,18 @@ export function setupWindowControls() {
         mainWindow?.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED, false);
     });
 
-    mainWindow?.on('enter-full-screen', () => {
-        if (isWindows) mainWindow?.setResizable(false); 
-        mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, true);
-    });
-
-    mainWindow?.on('leave-full-screen', () => {
-        if (isWindows && !mainWindow?.isMaximized()) {
-            mainWindow?.setResizable(true); 
-        }
-        
-        mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, false);
-    });
+    if (mainWindow) {
+        onWindowFullscreenChange(mainWindow, (isFullscreen) => {
+            if (isWindows) {
+                if (isFullscreen) {
+                    mainWindow?.setResizable(false);
+                } else if (!mainWindow?.isMaximized()) {
+                    mainWindow?.setResizable(true);
+                }
+            }
+            mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, isFullscreen);
+        });
+    }
 
     let dragWidth = 0;
     let dragHeight = 0;

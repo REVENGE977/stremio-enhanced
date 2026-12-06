@@ -7,8 +7,10 @@ import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
 import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
 import { ShaderManager } from '../utils/ShaderManager';
+import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from '../utils/WindowFullscreen';
 import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
+import { openExternalUrlOrPlaylist } from './externalPlayerController';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
 
 const logger = getLogger('MpvPlayerController');
@@ -350,26 +352,18 @@ class MpvPlayerController {
 
         win.on('moved', syncBounds);
         win.on('resize', scheduleResizeSync);
-        win.on('enter-full-screen', () => {
+        const unsubscribeFullscreen = onWindowFullscreenChange(win, (isFullscreen) => {
             syncBounds();
             this.sendShellEvent('win-visibility-changed', {
                 visible: true,
                 visibility: 1,
-                isFullscreen: true,
-            });
-        });
-        win.on('leave-full-screen', () => {
-            syncBounds();
-            this.sendShellEvent('win-visibility-changed', {
-                visible: true,
-                visibility: 1,
-                isFullscreen: false,
+                isFullscreen,
             });
         });
         win.on('show', () => this.sendShellEvent('win-visibility-changed', {
             visible: true,
             visibility: 1,
-            isFullscreen: win.isFullScreen(),
+            isFullscreen: isWindowFullscreen(win),
         }));
         win.on('hide', () => this.sendShellEvent('win-visibility-changed', {
             visible: false,
@@ -386,6 +380,7 @@ class MpvPlayerController {
         });
 
         win.on('closed', () => {
+            unsubscribeFullscreen();
             screen.removeListener('display-metrics-changed', onDisplayMetricsChanged);
             if (this.resizeDebounceTimer) {
                 clearTimeout(this.resizeDebounceTimer);
@@ -927,7 +922,7 @@ class MpvPlayerController {
                     this.sendShellEvent('win-visibility-changed', {
                         visible,
                         visibility: visible ? 1 : 0,
-                        isFullscreen: mainWindow.isFullScreen(),
+                        isFullscreen: isWindowFullscreen(mainWindow),
                     });
                 }
                 if (this.pendingDeeplink) {
@@ -947,16 +942,16 @@ class MpvPlayerController {
             }
             case 'win-set-visibility': {
                 if (mainWindow && !mainWindow.isDestroyed() && data && typeof data.fullscreen === 'boolean') {
-                    if (mainWindow.isFullScreen() === data.fullscreen) {
+                    if (isWindowFullscreen(mainWindow) === data.fullscreen) {
                         this.sendShellEvent('win-visibility-changed', {
                             visible: true,
                             visibility: 1,
                             isFullscreen: data.fullscreen,
                         });
                     } else {
-                        // Let enter-full-screen / leave-full-screen emit the authoritative state
-                        // once the OS transition finishes (avoids premature/duplicate events on macOS).
-                        mainWindow.setFullScreen(data.fullscreen);
+                        // Let onWindowFullscreenChange emit the authoritative state
+                        // once the OS transition finishes (or immediately for macOS simpleFullscreen).
+                        setWindowFullscreen(mainWindow, data.fullscreen);
                     }
                 }
                 break;
@@ -971,6 +966,23 @@ class MpvPlayerController {
             case 'media.metadata':
             case 'mpv-set-gpu-video-processing':
                 break;
+
+            case 'open-external': {
+                if (typeof data === 'string' && /^(https?|rtps?|ftp|ipfs):\/\//i.test(data)) {
+                    openExternalUrlOrPlaylist(data);
+                }
+                break;
+            }
+
+            case 'play-external': {
+                if (typeof data === 'string' && data.length > 0) {
+                    if (this.playbackActive) {
+                        this.stopPlayback();
+                    }
+                    openExternalUrlOrPlaylist(data);
+                }
+                break;
+            }
 
             case 'mpv-observe-prop': {
                 if (typeof data === 'string' && this.mpv) {
@@ -1207,10 +1219,11 @@ class MpvPlayerController {
         if (!this.mpv || !this.available) return;
 
         const info = this.mpv.getBackendInfo();
-        // True HDR extended-range WebGPU presentation works zero-copy on Windows and macOS.
-        // On SDR displays or Linux (where Electron SharedImage uses Raster/GLES2), mpv tone-maps HDR->SDR on GPU.
+        // True HDR extended-range WebGPU presentation works zero-copy on Windows.
+        // On macOS (where Electron 45 fails to composite rgbaf16 IOSurfaces), SDR displays, or Linux
+        // (where Electron SharedImage uses Raster/GLES2), mpv tone-maps HDR->SDR on GPU.
         const shouldUseHdrSurface =
-            (process.platform === 'win32' || process.platform === 'darwin') &&
+            process.platform === 'win32' &&
             info.sharedTexture &&
             info.hdrSupported &&
             this.displaySupportsHdr &&
