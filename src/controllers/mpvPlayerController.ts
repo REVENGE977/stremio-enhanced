@@ -7,6 +7,7 @@ import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
 import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
 import { ShaderManager } from '../utils/ShaderManager';
+import { isAllowedMpvReadProperty, validateMpvCommand, validateMpvSetProperty } from '../utils/mpvSecurity';
 import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from '../utils/WindowFullscreen';
 import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
@@ -80,21 +81,6 @@ const SOFTWARE_FRAME_ACK_TIMEOUT_MS = 1000;
 const RESIZE_DEBOUNCE_MS = 50;
 const TIME_POS_THROTTLE_MS = 200;
 const CACHE_PROP_THROTTLE_MS = 250;
-
-function isSafeStartOption(option: string): boolean {
-    if (!option.startsWith('start=+')) return false;
-    const num = Number(option.slice('start=+'.length));
-    return Number.isFinite(num) && num >= 0;
-}
-
-function normalizeMpvCommand(cmdName: string, cmdArgs: string[]): { name: string; args: string[] } {
-    // mpv 0.38+ added an optional `index` parameter before `options` in `loadfile`:
-    // normalize 4-arg `loadfile <url> replace start=+X` to 5-arg `loadfile <url> replace -1 start=+X`.
-    if (cmdName === 'loadfile' && cmdArgs.length === 3 && cmdArgs[1] === 'replace' && isSafeStartOption(cmdArgs[2])) {
-        return { name: cmdName, args: [cmdArgs[0], 'replace', '-1', cmdArgs[2]] };
-    }
-    return { name: cmdName, args: cmdArgs };
-}
 
 function observeFormatForProperty(name: string): MPV.MpvObserveFormat {
     if (FLOAT_PROPERTIES.has(name)) return 'double';
@@ -397,6 +383,10 @@ class MpvPlayerController {
 
     private getPlayerPrefsPath(): string {
         return join(this.userDataPath || app.getPath('userData'), 'player-settings.json');
+    }
+
+    private getShadersDir(): string {
+        return join(this.userDataPath || app.getPath('userData'), 'shaders');
     }
 
     private loadPlayerPrefs(): void {
@@ -720,16 +710,23 @@ class MpvPlayerController {
             this.handleShellIpcMessage(rawMessage);
         });
 
-        ipcMain.on(ENHANCED_API.MPV.COMMAND, (_event, ...args: (string | number | boolean)[]) => {
-            this.mpv?.command(...args);
+        ipcMain.on(ENHANCED_API.MPV.COMMAND, (_event, ...args: unknown[]) => {
+            if (args.length >= 1) {
+                this.executeValidatedCommand(args[0], args.slice(1));
+            }
         });
 
-        ipcMain.on(ENHANCED_API.MPV.SET_PROPERTY, (_event, name: string, value: string | number | boolean) => {
+        ipcMain.on(ENHANCED_API.MPV.SET_PROPERTY, (_event, name: unknown, value: unknown) => {
             this.applyMpvProperty(name, value);
         });
 
-        ipcMain.on(ENHANCED_API.MPV.GET_PROPERTY, (event, name: string) => {
-            event.returnValue = this.mpv?.getRawProperty(name) ?? null;
+        ipcMain.on(ENHANCED_API.MPV.GET_PROPERTY, (event, name: unknown) => {
+            if (!isAllowedMpvReadProperty(name)) {
+                logger.warn(`Blocked disallowed mpv property read: '${String(name)}'`);
+                event.returnValue = null;
+                return;
+            }
+            event.returnValue = this.mpv?.getRawProperty(name as string) ?? null;
         });
 
         ipcMain.on(ENHANCED_API.MPV.STOP, () => {
@@ -986,6 +983,10 @@ class MpvPlayerController {
 
             case 'mpv-observe-prop': {
                 if (typeof data === 'string' && this.mpv) {
+                    if (!isAllowedMpvReadProperty(data)) {
+                        logger.warn(`Blocked disallowed mpv property observe: '${data}'`);
+                        break;
+                    }
                     // When a new ShellVideo instance mounts in Stremio Web, it re-observes 'path'
                     // (which is already in observedProperties). Reset observers only on re-mount so
                     // we never wipe properties observed before 'path'.
@@ -1005,48 +1006,59 @@ class MpvPlayerController {
                 break;
             }
             case 'mpv-command': {
-                if (Array.isArray(data) && data.length >= 1 && typeof data[0] === 'string' && this.mpv) {
-                    const rawName = data[0];
-                    const rawArgs = data.slice(1).map((a: unknown) => String(a));
-                    const { name: cmdName, args: cmdArgs } = normalizeMpvCommand(rawName, rawArgs);
-
-                    if (cmdName === 'sub-add' || cmdName === 'sub-remove') {
-                        this.enqueueSubtitleCommand(cmdName, cmdArgs);
-                        break;
-                    }
-
-                    if (cmdName === 'loadfile') {
-                        this.mediaEpoch += 1;
-                        this.clearPendingSubCommands();
-                        const loadId = this.videoReadyState.beginTransition(true);
-                        this.playbackActive = true;
-                        this.streamHdrGamma = null;
-                        this.reconcileHdrMode();
-                        this.preventDisplaySleep();
-                        thumbnailController.setSource(cmdArgs[0] || null);
-                        this.emitChaptersUpdate([]);
-                        this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
-                    } else if (cmdName === 'stop') {
-                        this.mediaEpoch += 1;
-                        this.clearPendingSubCommands();
-                        const loadId = this.videoReadyState.beginTransition(false);
-                        this.playbackActive = false;
-                        this.streamHdrGamma = null;
-                        this.reconcileHdrMode();
-                        this.allowDisplaySleep();
-                        thumbnailController.setSource(null);
-                        this.emitChaptersUpdate([]);
-                        this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
-                    }
-                    const rc = this.mpv.command(cmdName, ...cmdArgs);
-                    if (rc < 0) {
-                        logger.warn(`mpv command '${cmdName}' failed with rc=${rc}`);
-                    }
+                if (Array.isArray(data) && data.length >= 1) {
+                    this.executeValidatedCommand(data[0], data.slice(1));
                 }
                 break;
             }
             default:
                 break;
+        }
+    }
+
+    private executeValidatedCommand(rawName: unknown, rawArgs: unknown[]): void {
+        if (!this.mpv) return;
+
+        const validated = validateMpvCommand(rawName, rawArgs, this.getShadersDir());
+        if (!validated.ok) {
+            logger.warn(`Blocked disallowed mpv command '${String(rawName)}': ${validated.reason}`);
+            return;
+        }
+
+        const { name: cmdName, args: cmdArgs } = validated;
+
+        if (cmdName === 'sub-add' || cmdName === 'sub-remove') {
+            this.enqueueSubtitleCommand(cmdName, cmdArgs);
+            return;
+        }
+
+        if (cmdName === 'loadfile') {
+            this.mediaEpoch += 1;
+            this.clearPendingSubCommands();
+            const loadId = this.videoReadyState.beginTransition(true);
+            this.playbackActive = true;
+            this.streamHdrGamma = null;
+            this.reconcileHdrMode();
+            this.preventDisplaySleep();
+            thumbnailController.setSource(cmdArgs[0] || null);
+            this.emitChaptersUpdate([]);
+            this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
+        } else if (cmdName === 'stop') {
+            this.mediaEpoch += 1;
+            this.clearPendingSubCommands();
+            const loadId = this.videoReadyState.beginTransition(false);
+            this.playbackActive = false;
+            this.streamHdrGamma = null;
+            this.reconcileHdrMode();
+            this.allowDisplaySleep();
+            thumbnailController.setSource(null);
+            this.emitChaptersUpdate([]);
+            this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
+        }
+
+        const rc = this.mpv.command(cmdName, ...cmdArgs);
+        if (rc < 0) {
+            logger.warn(`mpv command '${cmdName}' failed with rc=${rc}`);
         }
     }
 
@@ -1074,11 +1086,16 @@ class MpvPlayerController {
         }
     }
 
-    private applyMpvProperty(name: string, value: unknown): void {
+    private applyMpvProperty(rawName: unknown, rawValue: unknown): void {
         if (!this.mpv) return;
 
-        // Keep vo bound to the embedded libmpv GPU render context.
-        if (name === 'vo') return;
+        const validated = validateMpvSetProperty(rawName, rawValue, this.getShadersDir());
+        if (!validated.ok) {
+            logger.warn(`Blocked disallowed mpv property set '${String(rawName)}': ${validated.reason}`);
+            return;
+        }
+
+        const { name, value } = validated;
 
         // Prefer zero-copy hardware decoding when Stremio enables HW decoding (avoids 25 MB/frame
         // 4K 10-bit P010 GPU->CPU->GPU readback/upload stalls on integrated GPUs).
@@ -1097,11 +1114,7 @@ class MpvPlayerController {
             return;
         }
 
-        if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
-            this.mpv.property(name, value);
-        } else if (value !== null && value !== undefined) {
-            this.mpv.property(name, String(value));
-        }
+        this.mpv.property(name, value);
     }
 
     private emitVideoReadyIfPending(): void {

@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer, sharedTexture, webFrame } from 'electron';
 import { ENHANCED_API } from '../../constants';
+import {
+    isAllowedMpvCommandName,
+    isAllowedMpvReadProperty,
+    isAllowedMpvSetPropertyName,
+} from '../../utils/mpvSecurity';
 
 const CANVAS_ID = 'stremio-mpv-canvas';
 
@@ -528,9 +533,28 @@ export function setupMpvShellBridge(): boolean {
             const payload = typeof data === 'string' ? data : JSON.stringify(data);
             try {
                 const parsed = typeof data === 'string' ? JSON.parse(data) : data as any;
-                if (parsed?.args?.[0] === 'mpv-command' && Array.isArray(parsed.args[1]) && parsed.args[1][0] === 'stop') {
-                    activeStream = false;
-                    updateCanvasVisibility();
+                if (parsed?.type === 6 && Array.isArray(parsed.args)) {
+                    const [method, arg] = parsed.args;
+                    if (method === 'mpv-command') {
+                        if (!Array.isArray(arg) || !isAllowedMpvCommandName(arg[0])) {
+                            console.warn(`[MpvShellBridge] Blocked disallowed mpv-command: '${String(arg?.[0])}'`);
+                            return;
+                        }
+                        if (arg.length === 1 && arg[0] === 'stop') {
+                            activeStream = false;
+                            updateCanvasVisibility();
+                        }
+                    } else if (method === 'mpv-set-prop') {
+                        if (!Array.isArray(arg) || !isAllowedMpvSetPropertyName(arg[0])) {
+                            console.warn(`[MpvShellBridge] Blocked disallowed mpv-set-prop: '${String(arg?.[0])}'`);
+                            return;
+                        }
+                    } else if (method === 'mpv-observe-prop') {
+                        if (!isAllowedMpvReadProperty(arg)) {
+                            console.warn(`[MpvShellBridge] Blocked disallowed mpv-observe-prop: '${String(arg)}'`);
+                            return;
+                        }
+                    }
                 }
             } catch {
                 // Ignore non-JSON payloads

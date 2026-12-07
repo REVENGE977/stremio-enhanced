@@ -1,6 +1,11 @@
 import { ipcRenderer } from 'electron';
 import { ENHANCED_API } from '../../constants';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs, ShaderPresetUiData, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
+import {
+    isAllowedMpvCommandName,
+    isAllowedMpvReadProperty,
+    isAllowedMpvSetPropertyName,
+} from '../../utils/mpvSecurity';
 
 export const mpvPlayerAPI = {
     isAvailable: (): boolean => {
@@ -10,12 +15,24 @@ export const mpvPlayerAPI = {
         return ipcRenderer.invoke(ENHANCED_API.MPV.BACKEND_INFO);
     },
     command: (...args: (string | number | boolean)[]) => {
+        if (args.length === 0 || !isAllowedMpvCommandName(args[0])) {
+            console.warn(`[Enhanced] Blocked disallowed mpvPlayerAPI.command('${String(args[0])}')`);
+            return;
+        }
         ipcRenderer.send(ENHANCED_API.MPV.COMMAND, ...args);
     },
     setProperty: (property: string, value: string | number | boolean) => {
+        if (!isAllowedMpvSetPropertyName(property)) {
+            console.warn(`[Enhanced] Blocked disallowed mpvPlayerAPI.setProperty('${String(property)}')`);
+            return;
+        }
         ipcRenderer.send(ENHANCED_API.MPV.SET_PROPERTY, property, value);
     },
     getProperty: (property: string): string | null => {
+        if (!isAllowedMpvReadProperty(property)) {
+            console.warn(`[Enhanced] Blocked disallowed mpvPlayerAPI.getProperty('${String(property)}')`);
+            return null;
+        }
         return ipcRenderer.sendSync(ENHANCED_API.MPV.GET_PROPERTY, property);
     },
     stop: () => {

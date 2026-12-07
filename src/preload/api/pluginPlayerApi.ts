@@ -3,6 +3,11 @@ import { applyShaderPreset } from '../ui/player/shaderControls';
 import { requestPlaybackStats } from '../ui/player/statsOverlay';
 import { requestThumbnail } from '../ui/player/thumbnailPreview';
 import { PlaybackStats, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
+import {
+    isAllowedMpvCommandName,
+    isAllowedMpvReadProperty,
+    isAllowedMpvSetPropertyName,
+} from '../../utils/mpvSecurity';
 
 type MpvPropCallback = (value: any, prop: string) => void;
 type PlayerEventName = 'play' | 'pause' | 'seeked' | 'timeupdate' | 'ended' | 'trackchange';
@@ -227,15 +232,24 @@ export function setupPluginPlayerApi(): void {
 export const pluginPlayerAPI = {
     mpv: {
         set(prop: string, value: any): void {
-            if (typeof prop !== 'string' || !prop) return;
+            if (!isAllowedMpvSetPropertyName(prop)) {
+                console.warn(`[Enhanced] Blocked disallowed mpv.set('${String(prop)}')`);
+                return;
+            }
             postMpvIpc(['mpv-set-prop', [prop, value]]);
         },
         command(name: string, ...args: any[]): void {
-            if (typeof name !== 'string' || !name) return;
+            if (!isAllowedMpvCommandName(name)) {
+                console.warn(`[Enhanced] Blocked disallowed mpv.command('${String(name)}')`);
+                return;
+            }
             postMpvIpc(['mpv-command', [name, ...args]]);
         },
         observe(prop: string, cb: MpvPropCallback): () => void {
-            if (typeof prop !== 'string' || !prop || typeof cb !== 'function') {
+            if (!isAllowedMpvReadProperty(prop) || typeof cb !== 'function') {
+                if (typeof prop === 'string' && prop && !isAllowedMpvReadProperty(prop)) {
+                    console.warn(`[Enhanced] Blocked disallowed mpv.observe('${prop}')`);
+                }
                 return () => {};
             }
             let set = propListeners.get(prop);
