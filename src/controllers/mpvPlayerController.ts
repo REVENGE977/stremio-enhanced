@@ -1170,6 +1170,8 @@ class MpvPlayerController {
                 if (!event.name || event.value === undefined) return;
 
                 const data = event.value === null ? null : parseShellPropertyValue(event.name, event.value);
+                // mpv clears time-pos as a file ends, before end-file; Stremio would read it as 0 and ignore the end.
+                if (event.name === 'time-pos' && data === null) break;
                 if (event.name === 'time-pos' && typeof data === 'number' && Number.isFinite(data)) {
                     const now = Date.now();
                     const isJump = this.lastTimePosSentVal < 0 || Math.abs(data - this.lastTimePosSentVal) > 1.0;
