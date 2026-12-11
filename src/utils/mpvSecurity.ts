@@ -182,6 +182,7 @@ const ALLOWED_SET_PROPERTIES = new Set<string>([
 const ALLOWED_READ_ONLY_PROPERTIES = new Set<string>([
     'path',
     'duration',
+    'file-size',
     'time-remaining',
     'percent-pos',
     'buffering',
