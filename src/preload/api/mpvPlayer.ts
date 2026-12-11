@@ -67,6 +67,12 @@ export const mpvPlayerAPI = {
     setAspectRatio: (ratio: string): Promise<string> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_ASPECT_RATIO, ratio);
     },
+    setSubScale: (scale: number | null): Promise<number | null> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_SCALE, scale);
+    },
+    setSubSizeStep: (step: number): Promise<number> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_SIZE_STEP, step);
+    },
     requestThumbnail: (time: number, maxWidth?: number): void => {
         ipcRenderer.send(ENHANCED_API.MPV.REQUEST_THUMBNAIL, time, maxWidth);
     },

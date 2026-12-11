@@ -82,6 +82,32 @@ const SOFTWARE_FRAME_ACK_TIMEOUT_MS = 1000;
 const RESIZE_DEBOUNCE_MS = 50;
 const TIME_POS_THROTTLE_MS = 200;
 const CACHE_PROP_THROTTLE_MS = 250;
+const MIN_SUB_SCALE = 0.05;
+const MAX_SUB_SCALE = 10;
+const DEFAULT_SUB_SIZE_STEP = 5;
+const MIN_SUB_SIZE_STEP = 1;
+const MAX_SUB_SIZE_STEP = 50;
+
+function parseSubScale(raw: unknown): number | null {
+    if (raw === null || raw === undefined || raw === '' || raw === 'default') {
+        return null;
+    }
+    const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN;
+    if (!Number.isFinite(num) || num < MIN_SUB_SCALE || num > MAX_SUB_SCALE) {
+        return null;
+    }
+    return Math.round(num * 1000000) / 1000000;
+}
+
+function parseSubSizeStep(raw: unknown): number {
+    const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN;
+    if (!Number.isFinite(num)) return DEFAULT_SUB_SIZE_STEP;
+    const rounded = Math.round(num);
+    if (rounded < MIN_SUB_SIZE_STEP || rounded > MAX_SUB_SIZE_STEP) {
+        return DEFAULT_SUB_SIZE_STEP;
+    }
+    return rounded;
+}
 
 function observeFormatForProperty(name: string): MPV.MpvObserveFormat {
     if (FLOAT_PROPERTIES.has(name)) return 'double';
@@ -214,6 +240,9 @@ class MpvPlayerController {
     private shaderPreset = 'off';
     private frameInterpolationEnabled = false;
     private aspectRatio = 'default';
+    private subScale: number | null = null;
+    private subSizeStep = DEFAULT_SUB_SIZE_STEP;
+    private lastStremioSubScale: number | null = null;
 
     public isAvailable(): boolean {
         return this.available && this.mpv !== null;
@@ -294,6 +323,7 @@ class MpvPlayerController {
             }
             this.applyFrameInterpolation();
             this.applyAspectRatio();
+            this.applySubScale(false);
             logger.info(
                 `Embedded libmpv initialized (backend=${res.backend}, sharedTexture=${res.sharedTexture}, hdrSupported=${res.hdrSupported}, lib=${res.libmpvPath})`
             );
@@ -410,6 +440,13 @@ class MpvPlayerController {
             if (typeof parsed.aspectRatio === 'string') {
                 this.aspectRatio = parsed.aspectRatio;
             }
+            const rawSubScale = parsed.subScale !== undefined ? parsed.subScale : parsed['sub-scale'];
+            if (rawSubScale !== undefined) {
+                this.subScale = parseSubScale(rawSubScale);
+            }
+            if (parsed.subSizeStep !== undefined) {
+                this.subSizeStep = parseSubSizeStep(parsed.subSizeStep);
+            }
         } catch (err) {
             logger.warn(`Failed to read player-settings.json: ${err}`);
         }
@@ -426,6 +463,8 @@ class MpvPlayerController {
                         shaderPreset: this.shaderPreset,
                         frameInterpolation: this.frameInterpolationEnabled,
                         aspectRatio: this.aspectRatio,
+                        subScale: this.subScale,
+                        subSizeStep: this.subSizeStep,
                     },
                     null,
                     2
@@ -446,6 +485,8 @@ class MpvPlayerController {
             shaderPresets: ShaderManager.getUiPresets(baseDir),
             frameInterpolation: this.frameInterpolationEnabled,
             aspectRatio: this.aspectRatio,
+            subScale: this.subScale,
+            subSizeStep: this.subSizeStep,
         };
     }
 
@@ -482,6 +523,19 @@ class MpvPlayerController {
             }
         } catch (err) {
             logger.warn(`Failed to apply aspect ratio=${this.aspectRatio}: ${err}`);
+        }
+    }
+
+    private applySubScale(restoreDefault = false): void {
+        if (!this.mpv || !this.available) return;
+        try {
+            if (this.subScale !== null) {
+                this.mpv.property('sub-scale', this.subScale);
+            } else if (restoreDefault) {
+                this.mpv.property('sub-scale', this.lastStremioSubScale ?? 1);
+            }
+        } catch (err) {
+            logger.warn(`Failed to apply sub-scale=${this.subScale}: ${err}`);
         }
     }
 
@@ -801,6 +855,19 @@ class MpvPlayerController {
             return this.aspectRatio;
         });
 
+        ipcMain.handle(ENHANCED_API.MPV.SET_SUB_SCALE, (_event, scale: number | null) => {
+            this.subScale = parseSubScale(scale);
+            this.savePlayerPrefs();
+            this.applySubScale(true);
+            return this.subScale;
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.SET_SUB_SIZE_STEP, (_event, step: number) => {
+            this.subSizeStep = parseSubSizeStep(step);
+            this.savePlayerPrefs();
+            return this.subSizeStep;
+        });
+
         ipcMain.on(ENHANCED_API.MPV.REQUEST_THUMBNAIL, (_event, time: number, maxWidth?: number) => {
             thumbnailController.requestThumbnail(time, maxWidth);
         });
@@ -1004,7 +1071,7 @@ class MpvPlayerController {
             }
             case 'mpv-set-prop': {
                 if (Array.isArray(data) && data.length >= 2 && typeof data[0] === 'string') {
-                    this.applyMpvProperty(data[0], data[1]);
+                    this.applyMpvProperty(data[0], data[1], true);
                 }
                 break;
             }
@@ -1093,7 +1160,7 @@ class MpvPlayerController {
         }
     }
 
-    private applyMpvProperty(rawName: unknown, rawValue: unknown): void {
+    private applyMpvProperty(rawName: unknown, rawValue: unknown, fromShell = false): void {
         if (!this.mpv) return;
 
         const validated = validateMpvSetProperty(rawName, rawValue, this.getShadersDir());
@@ -1103,6 +1170,14 @@ class MpvPlayerController {
         }
 
         const { name, value } = validated;
+
+        if (name === 'sub-scale' && typeof value === 'number' && fromShell) {
+            this.lastStremioSubScale = value;
+            if (this.subScale !== null) {
+                this.mpv.property('sub-scale', this.subScale);
+                return;
+            }
+        }
 
         // Prefer zero-copy hardware decoding when Stremio enables HW decoding (avoids 25 MB/frame
         // 4K 10-bit P010 GPU->CPU->GPU readback/upload stalls on integrated GPUs).

@@ -14,6 +14,7 @@ import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
 import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
 import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../player/chapterMarkers";
 import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
+import { SUBTITLE_SIZE_STEP_PRESETS, setSubtitleSizeStepState } from "../player/subtitleSizeControl";
 import { buildControllerCategoryContent } from "./controllerSettings";
 
 const logger = getLogger("SettingsBuilder");
@@ -266,6 +267,35 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
     });
     category.appendChild(aspectOption);
 
+    // Subtitle Size Increment selector
+    const subStepOption = document.createElement("div");
+    subStepOption.className = "enhanced-option";
+    const subStepOptionsHtml = SUBTITLE_SIZE_STEP_PRESETS
+        .map((step) => `<option value="${step}" style="background-color: #1a1a1a; color: white;">${step}%${step === 5 ? " (Default)" : ""}</option>`)
+        .join("\n                ");
+    subStepOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Subtitle Size Increment</div>
+            <div class="enhanced-option-description">Step amount used by the <b>-</b> / <b>+</b> buttons in the player Subtitles menu (10%–400%). Click the percentage in the menu to enter any custom size.</div>
+        </div>
+        <div class="enhanced-option-content">
+            <select id="subsizestepSelect" class="search-input-bAgAh text-input-hnLiz plugin-setting-select"
+                style="min-width: 170px; padding: 0 15px; cursor: pointer; background-color: rgba(255, 255, 255, 0.08); color: white; border: 1px solid transparent; border-radius: 20px; outline: none; appearance: auto; box-sizing: border-box; height: 40px;">
+                ${subStepOptionsHtml}
+            </select>
+        </div>
+    `;
+    const subStepSelect = subStepOption.querySelector<HTMLSelectElement>("#subsizestepSelect");
+    if (subStepSelect) {
+        subStepSelect.value = "5";
+        subStepSelect.addEventListener("change", () => {
+            const nextStep = Number(subStepSelect.value);
+            setSubtitleSizeStepState(nextStep);
+            mpvPlayerAPI.setSubSizeStep(nextStep).catch(() => {});
+        });
+    }
+    category.appendChild(subStepOption);
+
     // Stats for Nerds & Quick Shader shortcut reference
     const statsOption = document.createElement("div");
     statsOption.className = "enhanced-option";
@@ -291,6 +321,23 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
         syncInterpUI(Boolean(prefs.frameInterpolation));
         if (aspectSelect && prefs.aspectRatio) {
             aspectSelect.value = prefs.aspectRatio;
+        }
+        if (subStepSelect && typeof prefs.subSizeStep === "number") {
+            setSubtitleSizeStepState(prefs.subSizeStep);
+            const matched = Array.from(subStepSelect.options).find(
+                (opt) => Number(opt.value) === prefs.subSizeStep
+            );
+            if (matched) {
+                subStepSelect.value = matched.value;
+            } else {
+                const customOpt = document.createElement("option");
+                customOpt.value = String(prefs.subSizeStep);
+                customOpt.textContent = `Custom (${prefs.subSizeStep}%)`;
+                customOpt.style.backgroundColor = "#1a1a1a";
+                customOpt.style.color = "white";
+                subStepSelect.appendChild(customOpt);
+                subStepSelect.value = customOpt.value;
+            }
         }
     }).catch(() => {});
 }

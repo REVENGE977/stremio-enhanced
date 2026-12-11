@@ -66,4 +66,6 @@ export interface PlayerEnhancementPrefs {
     shaderPresets: ShaderPresetUiData[];
     frameInterpolation: boolean;
     aspectRatio: string;
+    subScale: number | null;
+    subSizeStep: number;
 }

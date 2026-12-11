@@ -237,6 +237,8 @@ export const ENHANCED_API = {
         SET_CHAPTER_MARKERS: 'mpv-set-chapter-markers',
         SET_FRAME_INTERPOLATION: 'mpv-set-frame-interpolation',
         SET_ASPECT_RATIO: 'mpv-set-aspect-ratio',
+        SET_SUB_SCALE: 'mpv-set-sub-scale',
+        SET_SUB_SIZE_STEP: 'mpv-set-sub-size-step',
         REQUEST_THUMBNAIL: 'mpv-request-thumbnail',
         THUMBNAIL_READY: 'mpv-thumbnail-ready',
     }
