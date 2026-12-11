@@ -14,6 +14,7 @@ import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
 import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
 import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../player/chapterMarkers";
 import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
+import { buildControllerCategoryContent } from "./controllerSettings";
 
 const logger = getLogger("SettingsBuilder");
 
@@ -499,6 +500,8 @@ export const settingsBuilder = {
                 category.appendChild(marketplaceContent);
             } else if (key === "player") {
                 buildPlayerCategoryContent(category);
+            } else if (key === "controller") {
+                buildControllerCategoryContent(category);
             }
 
             section.appendChild(category);

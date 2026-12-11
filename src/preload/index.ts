@@ -32,6 +32,10 @@ import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderC
 import { setupStatsOverlay } from "./ui/player/statsOverlay";
 import { setupThumbnailPreview, setThumbnailPreviewEnabledState } from "./ui/player/thumbnailPreview";
 import { setupKeyboardNavigationFix } from "./ui/keyboardNavFix";
+import { setupControllerShim, setNativeGamepadSuppressed } from "./ui/controller/controllerShim";
+import { controllerEngine } from "./ui/controller/controllerEngine";
+import { setupControllerBadges } from "./ui/controller/controllerBadges";
+import { ControllerHostAdapter, HostControllerEvent } from "../interfaces/ControllerTypes";
 
 // Install Stremio Native Shell IPC + Zero-Copy SharedTexture Canvas receiver BEFORE Stremio Web boots.
 const embeddedMpvActive = setupMpvShellBridge();
@@ -68,6 +72,7 @@ webFrame.executeJavaScript(`
 `);
 
 setupKeyboardNavigationFix();
+setupControllerShim();
 
 // For some reason with the new Stremio Web version they made it so window.core functions aren't available when the user watches a stream. This caches the functions permanently so we can still use them in our injected code.
 const PermanentCore = {
@@ -131,6 +136,20 @@ window.addEventListener("load", () => {
     Helpers.patchReactDom();
     initializeUserSettings();
     initExternalPlayerSync();
+    const electronControllerAdapter: ControllerHostAdapter = {
+        setEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.CONTROLLER_SET_ENABLED, enabled),
+        getConnectedControllers: () => ipcRenderer.invoke(IPC_CHANNELS.CONTROLLER_GET_CONNECTED),
+        onEvent: (cb) => {
+            const handler = (_event: Electron.IpcRendererEvent, payload: HostControllerEvent) => cb(payload);
+            ipcRenderer.on(IPC_CHANNELS.CONTROLLER_EVENT, handler);
+            return () => ipcRenderer.removeListener(IPC_CHANNELS.CONTROLLER_EVENT, handler);
+        },
+        sendMouseEvent: (ev) => ipcRenderer.send(IPC_CHANNELS.CONTROLLER_MOUSE_EVENT, ev),
+        sendKeyEvent: (ev) => ipcRenderer.send(IPC_CHANNELS.CONTROLLER_KEY_EVENT, ev),
+        toggleFullscreen: () => ipcRenderer.send(IPC_CHANNELS.CONTROLLER_TOGGLE_FULLSCREEN),
+    };
+    controllerEngine.init(electronControllerAdapter, setNativeGamepadSuppressed);
+    setupControllerBadges();
     syncEscExitFullscreenSetting();
     ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
     reloadServer();

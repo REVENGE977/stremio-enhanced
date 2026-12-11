@@ -26,6 +26,8 @@ import { mpvPlayerController } from "./controllers/mpvPlayerController";
 import { setupServiceController, terminateStremioServiceIfEnabled } from "./controllers/serviceController";
 import { downloadController } from "./controllers/downloadController";
 import { trayController, resolveAppIconPath } from "./controllers/trayController";
+import { gamepadController } from "./controllers/gamepadController";
+import { subtitleProxyController } from "./controllers/subtitleProxyController";
 
 // Logs are written to stdout/stderr. When the app was started from a terminal or tool that has
 // since gone away, those writes fail with EPIPE; that must not crash the app.
@@ -112,6 +114,7 @@ async function createWindow() {
 
     windowState.manage(mainWindow);
     mpvPlayerController.attachWindow(mainWindow);
+    subtitleProxyController.installWebRequestHook(mainWindow.webContents.session);
     mainWindow.setMenu(null);
     mainWindow.loadURL(URLS.STREMIO_WEB);
 
@@ -223,6 +226,9 @@ app.on("ready", async () => {
         }
     } else logger.info("Launching without Stremio streaming server.");
 
+    // Start local subtitle encoding proxy before creating the window or mpv commands.
+    await subtitleProxyController.start();
+
     // Initialize embedded libmpv & IPC BEFORE creating the BrowserWindow so preload detects ShellVideo immediately.
     mpvPlayerController.init(userDataPath);
     mpvPlayerController.initIPC();
@@ -241,6 +247,7 @@ app.on("ready", async () => {
     gpuController.initIPC(userDataPath);
     externalPlayerController.initIPC();
     downloadController.initIPC();
+    gamepadController.initIPC(() => mainWindow);
 
     // macOS: protocol URLs are sent via 'open-url'
     app.on('open-url', (event, url) => {
@@ -370,6 +377,8 @@ app.on("before-quit", (event) => {
     trayController.markQuitting();
     trayController.destroy();
     mpvPlayerController.destroy();
+    gamepadController.destroy();
+    subtitleProxyController.stop();
     terminateStremioServiceIfEnabled();
 });
 

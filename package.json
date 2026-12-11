@@ -35,6 +35,7 @@
 		"typescript": "^5.7.2"
 	},
 	"dependencies": {
+		"@kmamal/sdl": "^0.11.13",
 		"@xhayper/discord-rpc": "^1.3.0",
 		"discord-api-types": "^0.37.119",
 		"electron-libmpv": "github:REVENGE977/electron-libmpv",
@@ -74,7 +75,8 @@
 			"**/register-scheme/build/Release/*.node",
 			"**/register-scheme/node-addon-api/src/node-api.target.mk",
 			"**/electron-libmpv/build/Release/*.node",
-			"**/electron-libmpv/build/Release/electron-libmpv-helper"
+			"**/electron-libmpv/build/Release/electron-libmpv-helper",
+			"**/@kmamal/sdl/**"
 		],
 		"win": {
 			"target": [
@@ -138,6 +140,7 @@
 		"electron@41.1.0": true,
 		"electron-winstaller@5.4.0": true,
 		"github:REVENGE977/electron-libmpv#7397ab16a991cb0b88394f72c417edaa0aee8df4": true,
-		"github:REVENGE977/electron-libmpv#c86035bbd9252bd0f98e079bf372bbd16ccf3262": true
+		"github:REVENGE977/electron-libmpv#c86035bbd9252bd0f98e079bf372bbd16ccf3262": true,
+		"@kmamal/sdl@0.11.13": true
 	}
 }

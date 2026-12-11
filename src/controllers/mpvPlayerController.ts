@@ -12,6 +12,7 @@ import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } fro
 import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
 import { openExternalUrlOrPlaylist } from './externalPlayerController';
+import { subtitleProxyController } from './subtitleProxyController';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
 
 const logger = getLogger('MpvPlayerController');
@@ -468,14 +469,16 @@ class MpvPlayerController {
         if (!this.mpv || !this.available) return;
         try {
             if (this.aspectRatio === 'fill') {
-                this.mpv.property('video-aspect-override', '-1');
+                this.mpv.property('video-aspect-override', 'no');
+                this.mpv.property('video-aspect-mode', 'container');
                 this.mpv.property('panscan', 1);
             } else if (this.aspectRatio && this.aspectRatio !== 'default') {
                 this.mpv.property('panscan', 0);
                 this.mpv.property('video-aspect-override', this.aspectRatio);
             } else {
                 this.mpv.property('panscan', 0);
-                this.mpv.property('video-aspect-override', '-1');
+                this.mpv.property('video-aspect-override', 'no');
+                this.mpv.property('video-aspect-mode', 'container');
             }
         } catch (err) {
             logger.warn(`Failed to apply aspect ratio=${this.aspectRatio}: ${err}`);
@@ -1063,7 +1066,11 @@ class MpvPlayerController {
     }
 
     private enqueueSubtitleCommand(name: string, args: string[]): void {
-        this.pendingSubCommands.push({ epoch: this.mediaEpoch, name, args });
+        const effectiveArgs =
+            name === 'sub-add' && args.length >= 1
+                ? [subtitleProxyController.wrapUrl(args[0]), ...args.slice(1)]
+                : args;
+        this.pendingSubCommands.push({ epoch: this.mediaEpoch, name, args: effectiveArgs });
         if (!this.subFlushTimer) {
             this.flushNextSubtitleCommand();
         }
@@ -1210,6 +1217,13 @@ class MpvPlayerController {
                         this.streamHdrGamma = null;
                     }
                     this.reconcileHdrMode();
+                } else if (event.name === 'track-list' && Array.isArray(data)) {
+                    for (const track of data) {
+                        if (track && typeof track === 'object' && typeof (track as Record<string, unknown>)['external-filename'] === 'string') {
+                            (track as Record<string, unknown>)['external-filename'] =
+                                subtitleProxyController.unwrapUrl((track as Record<string, unknown>)['external-filename'] as string);
+                        }
+                    }
                 }
 
                 this.sendShellEvent('mpv-prop-change', {

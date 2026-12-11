@@ -57,6 +57,16 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     ].join(', ');
 
     const MODAL_SELECTOR = [
+        '#enhanced-controller-select-modal',
+        '#enhanced-shader-overlay',
+        '[class*="subtitles-menu-container-"]',
+        '[class*="audio-menu-container-"]',
+        '[class*="videos-menu-container-"]',
+        '[class*="speed-menu-container-"]',
+        '[class*="options-menu-container-"]',
+        '[class*="info-menu-container-"]',
+        '[class*="statistics-menu-container-"]',
+        '[class*="side-drawer-"]',
         '[class*="modal-dialog-container-"]',
         '#updateModalContainer',
         '[id$="-settings-modal"]',
@@ -639,10 +649,25 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
             '[class*="vertical-nav-bar"] [class*="nav-tab-button"]:focus-visible,',
             '[class*="horizontal-nav-bar"] [class*="back-button"]:focus-visible,',
             '[class*="horizontal-nav-bar"] [class*="button-container"]:focus-visible,',
-            '[class*="settings-content-"] > nav a:focus-visible {',
+            '[class*="settings-content-"] > nav a:focus-visible,',
+            'html.enhanced-controller-nav [class*="vertical-nav-bar"] [class*="nav-tab-button"]:focus,',
+            'html.enhanced-controller-nav [class*="horizontal-nav-bar"] [class*="back-button"]:focus,',
+            'html.enhanced-controller-nav [class*="horizontal-nav-bar"] [class*="button-container"]:focus,',
+            'html.enhanced-controller-nav [class*="settings-content-"] > nav a:focus,',
+            'html.enhanced-controller-nav a[href]:focus,',
+            'html.enhanced-controller-nav button:focus,',
+            'html.enhanced-controller-nav input:focus,',
+            'html.enhanced-controller-nav select:focus,',
+            'html.enhanced-controller-nav [tabindex]:not([tabindex="-1"]):focus,',
+            'html.enhanced-controller-nav [role="button"]:focus,',
+            'html.enhanced-controller-nav [role="switch"]:focus {',
             '    outline: 2px solid var(--accent-color, var(--primary-accent-color, #7b5bf5)) !important;',
             '    outline-offset: 2px !important;',
             '    border-radius: var(--border-radius, 0.5rem);',
+            '}',
+            'html.enhanced-controller-nav [class*="vertical-nav-bar"] [class*="nav-tab-button"]:focus,',
+            'html.enhanced-controller-nav [class*="settings-content-"] > nav a:focus {',
+            '    background-color: rgba(123, 91, 245, 0.22) !important;',
             '}'
         ].join('\\n');
         parent.appendChild(style);
@@ -657,15 +682,18 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     window.addEventListener('pointerdown', () => {
         lastInputWasNav = false;
         pendingSpatialTarget = null;
+        document.documentElement.classList.remove('enhanced-controller-nav');
     }, { capture: true, passive: true });
 
     window.addEventListener('mousedown', () => {
         lastInputWasNav = false;
         pendingSpatialTarget = null;
+        document.documentElement.classList.remove('enhanced-controller-nav');
     }, { capture: true, passive: true });
 
     window.addEventListener('wheel', () => {
         lastInputWasNav = false;
+        document.documentElement.classList.remove('enhanced-controller-nav');
     }, { capture: true, passive: true });
 
     document.addEventListener('focusin', (e) => {
@@ -754,6 +782,443 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     tryPatchFocus();
     tryPatchSpatialNavigationSearch();
     ensureNavBarsFocusable();
+
+    function openSelectPicker(selectEl) {
+        if (!(selectEl instanceof HTMLSelectElement)) return false;
+        const existing = document.getElementById('enhanced-controller-select-modal');
+        if (existing) existing.remove();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'enhanced-controller-select-modal';
+        overlay.className = 'enhanced-select-modal-overlay';
+        Object.assign(overlay.style, {
+            position: 'fixed',
+            inset: '0',
+            background: 'rgba(0, 0, 0, 0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: '2147483646',
+        });
+
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        Object.assign(dialog.style, {
+            background: '#181720',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            borderRadius: '14px',
+            padding: '16px',
+            minWidth: '280px',
+            maxWidth: '440px',
+            maxHeight: '70vh',
+            overflowY: 'auto',
+            boxShadow: '0 16px 48px rgba(0, 0, 0, 0.6)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+        });
+
+        const closePicker = () => {
+            overlay.remove();
+            if (selectEl.isConnected) {
+                selectEl.focus({ preventScroll: true });
+            }
+        };
+
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) closePicker();
+        });
+
+        let selectedBtn = null;
+        const options = Array.from(selectEl.options);
+        for (let i = 0; i < options.length; i++) {
+            const opt = options[i];
+            if (opt.disabled) continue;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = opt.textContent || opt.value;
+            const isSelected = opt.value === selectEl.value;
+            Object.assign(btn.style, {
+                textAlign: 'left',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                border: '1px solid transparent',
+                background: isSelected ? 'rgba(123, 91, 245, 0.32)' : 'rgba(255, 255, 255, 0.06)',
+                color: '#ffffff',
+                fontSize: '0.95rem',
+                cursor: 'pointer',
+                width: '100%',
+            });
+            btn.addEventListener('mouseenter', () => {
+                btn.style.background = 'rgba(123, 91, 245, 0.45)';
+            });
+            btn.addEventListener('mouseleave', () => {
+                btn.style.background = isSelected ? 'rgba(123, 91, 245, 0.32)' : 'rgba(255, 255, 255, 0.06)';
+            });
+            btn.addEventListener('click', () => {
+                if (selectEl.value !== opt.value) {
+                    selectEl.value = opt.value;
+                    selectEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                closePicker();
+            });
+            dialog.appendChild(btn);
+            if (isSelected) selectedBtn = btn;
+        }
+
+        overlay.appendChild(dialog);
+        document.body.appendChild(overlay);
+
+        const toFocus = selectedBtn || dialog.querySelector('button');
+        if (toFocus instanceof HTMLElement) {
+            markNavInput();
+            toFocus.focus({ preventScroll: true });
+        }
+        return true;
+    }
+
+    function activateElement(el) {
+        if (!(el instanceof HTMLElement)) return false;
+        if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+            el.focus();
+            if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'button' || el.type === 'submit') {
+                el.click();
+            }
+            return true;
+        }
+        if (el.tagName === 'SELECT') {
+            return openSelectPicker(el);
+        }
+        el.click();
+        return true;
+    }
+
+    function findOffscreenDirectionalCandidate(origin, dir, modal, excludeNav) {
+        if (!(origin instanceof Element)) return null;
+        const originRect = origin.getBoundingClientRect();
+        const originCx = originRect.left + originRect.width / 2;
+        const originCy = originRect.top + originRect.height / 2;
+
+        // Scope search to modal, active settings pane, nav bar, or active route content
+        let scope = modal;
+        if (!scope) {
+            const inSettingsNav = origin.closest('[class*="settings-content-"] > nav');
+            const inVerticalNav = origin.closest('[class*="vertical-nav-bar"]');
+            const inHorizontalNav = origin.closest('[class*="horizontal-nav-bar"]');
+            const settingsPane = getActiveSettingsPane();
+            if (inSettingsNav) scope = inSettingsNav;
+            else if (inVerticalNav) scope = inVerticalNav;
+            else if (inHorizontalNav) scope = inHorizontalNav;
+            else if (settingsPane && settingsPane.contains(origin)) scope = settingsPane;
+            else scope = getActiveContentRoot();
+        }
+        if (!scope) return null;
+
+        const candidates = Array.from(scope.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+            (el) => el !== origin && (!excludeNav || !isNavOrModalElement(el)) && isCandidateVisibleForSpatialNav(el)
+        );
+        if (!candidates.length) return null;
+
+        let best = null;
+        let bestScore = Infinity;
+
+        for (let i = 0; i < candidates.length; i++) {
+            const el = candidates[i];
+            const r = el.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+
+            let primary = 0;
+            let secondary = 0;
+
+            if (dir === 'down') {
+                if (cy <= originCy + 4 || r.top < originRect.top + 4) continue;
+                primary = Math.max(0, r.top - originRect.bottom) + (cy - originCy) * 0.25;
+                secondary = Math.abs(cx - originCx);
+            } else if (dir === 'up') {
+                if (cy >= originCy - 4 || r.bottom > originRect.bottom - 4) continue;
+                primary = Math.max(0, originRect.top - r.bottom) + (originCy - cy) * 0.25;
+                secondary = Math.abs(cx - originCx);
+            } else if (dir === 'right') {
+                if (cx <= originCx + 4 || r.left < originRect.left + 4) continue;
+                primary = Math.max(0, r.left - originRect.right) + (cx - originCx) * 0.25;
+                secondary = Math.abs(cy - originCy);
+            } else if (dir === 'left') {
+                if (cx >= originCx - 4 || r.right > originRect.right - 4) continue;
+                primary = Math.max(0, originRect.left - r.right) + (originCx - cx) * 0.25;
+                secondary = Math.abs(cy - originCy);
+            } else {
+                continue;
+            }
+
+            const score = primary + secondary * 0.45;
+            if (score < bestScore) {
+                bestScore = score;
+                best = el;
+            }
+        }
+
+        return best;
+    }
+
+    function navigateDirection(dir) {
+        if (!dir) return false;
+        injectSpatialNavStyle();
+        markNavInput();
+        ensureNavBarsFocusable();
+
+        const modal = getActiveModalContainer();
+        const active = document.activeElement;
+        const hasValidFocus = Boolean(
+            active &&
+            active !== document.body &&
+            active !== document.documentElement &&
+            isCandidateVisibleForSpatialNav(active) &&
+            (!modal || modal.contains(active))
+        );
+
+        if (!hasValidFocus) {
+            if (modal) {
+                const modalFocusables = Array.from(modal.querySelectorAll(FOCUSABLE_SELECTOR))
+                    .filter(isCandidateVisibleForSpatialNav);
+                if (modalFocusables.length && modalFocusables[0] instanceof HTMLElement) {
+                    modalFocusables[0].focus({ preventScroll: true });
+                    return true;
+                }
+                return false;
+            }
+            const first = pickBestContentTarget(document.body, true) || findDirectionalFallback(document.body, dir);
+            if (first instanceof HTMLElement) {
+                first.focus({ preventScroll: true });
+                return true;
+            }
+            return false;
+        }
+
+        let next = null;
+        const originInNav = isNavOrModalElement(active);
+        if (typeof active.spatialNavigationSearch === 'function') {
+            next = active.spatialNavigationSearch(dir, modal ? { container: modal } : undefined);
+        }
+        // When pressing Up from page content, don't jump straight to the fixed topbar
+        // if there is still another content item/row above the current element.
+        if (
+            dir === 'up' &&
+            !modal &&
+            !originInNav &&
+            next instanceof Element &&
+            Boolean(next.closest('[class*="horizontal-nav-bar"], #title-bar'))
+        ) {
+            const contentAbove = findOffscreenDirectionalCandidate(active, 'up', null, true);
+            if (contentAbove) {
+                next = contentAbove;
+            }
+        }
+        // First look for off-screen candidates in the same scrollable pane/list (so Down/Up auto-scrolls!)
+        if (!next) {
+            next = findOffscreenDirectionalCandidate(active, dir, modal, !originInNav);
+        }
+        // Then try cross-pane directional fallbacks (e.g. Left into sidebar, Right into pane)
+        if (!next && !modal) {
+            next = findDirectionalFallback(active, dir);
+        }
+        if (next instanceof HTMLElement) {
+            next.focus({ preventScroll: true });
+            return true;
+        }
+        // If no more focusables exist yet (e.g., virtualized/lazy list), nudge scroll in that direction
+        if (dir === 'down' || dir === 'up') {
+            const scrollers = getScrollableAncestors(active);
+            const yScroller = scrollers.find((s) => s.canY);
+            if (yScroller) {
+                yScroller.el.scrollBy({ top: dir === 'down' ? 280 : -280, behavior: 'smooth' });
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function closeActiveModal() {
+        const selectModal = document.getElementById('enhanced-controller-select-modal');
+        if (selectModal) {
+            selectModal.remove();
+            return true;
+        }
+        const modal = getActiveModalContainer();
+        if (!modal) return false;
+        const closeBtn = modal.querySelector(
+            '[class*="close-button"], [aria-label*="Close" i], [title*="Close" i], .modal-close-btn, #updateModalCloseBtn'
+        );
+        if (closeBtn instanceof HTMLElement && isCandidateVisibleForSpatialNav(closeBtn)) {
+            closeBtn.click();
+            return true;
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+        return true;
+    }
+
+    function cycleNavTab(delta) {
+        ensureNavBarsFocusable();
+        const settingsNav = Array.from(document.querySelectorAll('[class*="settings-content-"] > nav'))
+            .find(isCandidateVisibleForSpatialNav);
+        const verticalNav = Array.from(document.querySelectorAll('[class*="vertical-nav-bar"]'))
+            .find(isCandidateVisibleForSpatialNav);
+
+        const navContainer = (window.location.hash.startsWith('#/settings') && settingsNav)
+            ? settingsNav
+            : verticalNav;
+        if (!navContainer) return false;
+
+        const items = Array.from(navContainer.querySelectorAll('a, [class*="nav-tab-button"]'))
+            .filter(isCandidateVisibleForSpatialNav);
+        if (!items.length) return false;
+
+        let currentIdx = items.findIndex((el) =>
+            Array.from(el.classList).some((c) => c === 'selected' || c.startsWith('selected-')) ||
+            el.getAttribute('aria-selected') === 'true' ||
+            el.getAttribute('aria-current') === 'page'
+        );
+        if (currentIdx < 0) currentIdx = 0;
+        const nextIdx = (currentIdx + delta + items.length) % items.length;
+        const target = items[nextIdx];
+        if (target instanceof HTMLElement) {
+            markNavInput();
+            target.click();
+            target.focus({ preventScroll: true });
+            return true;
+        }
+        return false;
+    }
+
+    window.__STREMIO_ENHANCED_NAV__ = {
+        navigate: navigateDirection,
+        activateFocused: () => {
+            const active = document.activeElement;
+            if (active && active !== document.body && active !== document.documentElement && isCandidateVisibleForSpatialNav(active)) {
+                return activateElement(active);
+            }
+            const first = pickBestContentTarget(document.body, true);
+            if (first instanceof HTMLElement) {
+                markNavInput();
+                first.focus({ preventScroll: true });
+                return true;
+            }
+            return false;
+        },
+        focusFirst: () => {
+            const modal = getActiveModalContainer();
+            if (modal) {
+                const firstModal = Array.from(modal.querySelectorAll(FOCUSABLE_SELECTOR)).find(isCandidateVisibleForSpatialNav);
+                if (firstModal instanceof HTMLElement) {
+                    markNavInput();
+                    firstModal.focus({ preventScroll: true });
+                    return true;
+                }
+            }
+            const first = pickBestContentTarget(document.body, true);
+            if (first instanceof HTMLElement) {
+                markNavInput();
+                first.focus({ preventScroll: true });
+                return true;
+            }
+            return false;
+        },
+        isModalOpen: () => Boolean(getActiveModalContainer()),
+        closeActiveModal,
+        cycleNavTab,
+    };
+
+    const PLAYER_CONTROL_BTN_SELECTOR = [
+        '[class*="control-bar-buttons-container-"] [class*="control-bar-button-"]',
+        '[class*="control-bar-container-"] [class*="control-bar-button-"]',
+        '[class*="control-bar-container-"] [class*="button-container"]',
+        '[class*="control-bar-container-"] button',
+        '[class*="player-container"] [class*="back-button"]'
+    ].join(', ');
+
+    function getPlayerControlButtons() {
+        const all = Array.from(document.querySelectorAll(PLAYER_CONTROL_BTN_SELECTOR));
+        const unique = [];
+        const seen = new Set();
+        for (let i = 0; i < all.length; i++) {
+            const el = all[i];
+            if (!(el instanceof HTMLElement)) continue;
+            if (seen.has(el)) continue;
+            if (!isCandidateVisibleForSpatialNav(el)) continue;
+            seen.add(el);
+            if (el.tabIndex < 0) el.setAttribute('tabindex', '0');
+            unique.push(el);
+        }
+        return unique;
+    }
+
+    function focusPlayerControlBar() {
+        injectSpatialNavStyle();
+        markNavInput();
+        const player = document.querySelector('[class*="player-container"]');
+        if (player) {
+            player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: window.innerWidth / 2, clientY: window.innerHeight - 60 }));
+        }
+        const buttons = getPlayerControlButtons();
+        if (!buttons.length) return false;
+        // Prefer the first button inside the bottom control bar (Play/Pause)
+        const bottomBtn = buttons.find((b) => Boolean(b.closest('[class*="control-bar-"]'))) || buttons[0];
+        bottomBtn.focus({ preventScroll: true });
+        return true;
+    }
+
+    function navigatePlayerControlBar(dir) {
+        const buttons = getPlayerControlButtons();
+        if (!buttons.length) return false;
+        const active = document.activeElement;
+        const idx = buttons.indexOf(active);
+        if (idx < 0) {
+            const bottomBtn = buttons.find((b) => Boolean(b.closest('[class*="control-bar-"]'))) || buttons[0];
+            bottomBtn.focus({ preventScroll: true });
+            return true;
+        }
+        if (dir === 'left' || dir === 'up') {
+            const prev = buttons[(idx - 1 + buttons.length) % buttons.length];
+            prev.focus({ preventScroll: true });
+            return true;
+        }
+        if (dir === 'right' || dir === 'down') {
+            const next = buttons[(idx + 1) % buttons.length];
+            next.focus({ preventScroll: true });
+            return true;
+        }
+        return false;
+    }
+
+    window.addEventListener('stremio-enhanced-nav', (e) => {
+        const detail = e && e.detail;
+        if (!detail || typeof detail.cmd !== 'string') return;
+        const nav = window.__STREMIO_ENHANCED_NAV__;
+        if (!nav) return;
+        document.documentElement.classList.add('enhanced-controller-nav');
+        if (detail.cmd === 'navigate') nav.navigate(detail.dir);
+        else if (detail.cmd === 'activate') nav.activateFocused();
+        else if (detail.cmd === 'focusFirst') nav.focusFirst();
+        else if (detail.cmd === 'closeModal') nav.closeActiveModal();
+        else if (detail.cmd === 'cycleTab') nav.cycleNavTab(detail.delta || 1);
+        else if (detail.cmd === 'focusPlayerControls') focusPlayerControlBar();
+        else if (detail.cmd === 'navigatePlayerControls') navigatePlayerControlBar(detail.dir);
+        else if (detail.cmd === 'blurFocus') {
+            if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+            }
+        }
+        else if (detail.cmd === 'openSelectAt' && typeof detail.x === 'number' && typeof detail.y === 'number') {
+            const hit = document.elementFromPoint(detail.x, detail.y);
+            const sel = hit && hit.closest ? hit.closest('select') : null;
+            if (sel instanceof HTMLSelectElement) {
+                openSelectPicker(sel);
+            }
+        }
+    });
 
     const onReady = () => {
         injectSpatialNavStyle();

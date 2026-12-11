@@ -10,7 +10,7 @@ import ExtractMetaData from "../../../utils/ExtractMetaData";
 import { getDefaultThemeTemplate } from "../../../components/default-theme/defaultTheme";
 import { getAboutCategoryTemplate } from "../../../components/about-category/aboutCategory";
 import { STORAGE_KEYS, SELECTORS, FILE_EXTENSIONS, IPC_CHANNELS } from "../../../constants";
-import { getThemeIcon, getPluginIcon, getMarketplaceIcon, getPlayerIcon, getAboutIcon } from "../../../utils/icons";
+import { getThemeIcon, getPluginIcon, getMarketplaceIcon, getPlayerIcon, getControllerIcon, getAboutIcon } from "../../../utils/icons";
 import { getTransparencyStatus } from "../titleBar";
 import {
     setupCheckUpdatesButton,
@@ -75,12 +75,14 @@ export function checkSettings() {
         { id: "plugins", label: "Plugins", icon: getPluginIcon() },
         { id: "marketplace", label: "Marketplace", icon: getMarketplaceIcon() },
         { id: "player", label: "Player", icon: getPlayerIcon() },
+        { id: "controller", label: "Controller", icon: getControllerIcon() },
         { id: "about", label: "About", icon: getAboutIcon() },
     ]);
     settingsBuilder.addCategory("Themes", "enhanced", getThemeIcon(), "themes");
     settingsBuilder.addCategory("Plugins", "enhanced", getPluginIcon(), "plugins");
     settingsBuilder.addCategory("Community Marketplace", "enhanced", getMarketplaceIcon(), "marketplace");
     settingsBuilder.addCategory("Player", "enhanced", getPlayerIcon(), "player");
+    settingsBuilder.addCategory("Controller", "enhanced", getControllerIcon(), "controller");
     settingsBuilder.addCategory("About", "enhanced", getAboutIcon(), "about");
     
     settingsBuilder.addButton("Open Themes Folder", "openthemesfolderBtn", SELECTORS.THEMES_CATEGORY, "themes");

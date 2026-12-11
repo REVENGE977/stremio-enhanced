@@ -17,6 +17,7 @@ export const SETTINGS_STYLES = `
 #enhanced[data-show="plugins"] > .enhanced-category:not([data-category="plugins"]),
 #enhanced[data-show="marketplace"] > .enhanced-category:not([data-category="marketplace"]),
 #enhanced[data-show="player"] > .enhanced-category:not([data-category="player"]),
+#enhanced[data-show="controller"] > .enhanced-category:not([data-category="controller"]),
 #enhanced[data-show="about"] > .enhanced-category:not([data-category="about"]) { display: none; }
 
 .enhanced-subsection-title {

@@ -20,6 +20,7 @@ export const SELECTORS = {
     PLUGINS_CATEGORY: '#enhanced > [data-category="plugins"]',
     MARKETPLACE_CATEGORY: '#enhanced > [data-category="marketplace"]',
     PLAYER_CATEGORY: '#enhanced > [data-category="player"]',
+    CONTROLLER_CATEGORY: '#enhanced > [data-category="controller"]',
     ABOUT_CATEGORY: '#enhanced > [data-category="about"]',
     ROUTE_CONTAINER: '.route-container:last-child .route-content',
     META_DETAILS_CONTAINER: '[class*="metadetails-container-"]',
@@ -54,6 +55,7 @@ export const ICONS = {
     THEME: "M4 3h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm2 9h6a1 1 0 0 1 1 1v3h1v6h-4v-6h1v-2H5a1 1 0 0 1-1-1v-2h2v1zm11.732 1.732l1.768-1.768 1.768 1.768a2.5 2.5 0 1 1-3.536 0z",
     MARKETPLACE: "M19 6h-2c0-2.76-2.24-5-5-5S7 3.24 7 6H5c-1.1 0-1.99.9-1.99 2L3 20c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-7-3c1.66 0 3 1.34 3 3H9c0-1.66 1.34-3 3-3zm7 17H5V8h14v12zm-7-8c-1.66 0-3-1.34-3-3H7c0 2.76 2.24 5 5 5s5-2.24 5-5h-2c0 1.66-1.34 3-3 3z",
     PLAYER: "M10 16.5l6-4.5-6-4.5v9zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z",
+    CONTROLLER: "M21.58 16.09l-1.09-7.66C20.21 6.46 18.52 5 16.53 5H7.47C5.48 5 3.79 6.46 3.51 8.43l-1.09 7.66C2.2 17.63 3.39 19 4.94 19c.68 0 1.32-.27 1.8-.75L9 16h6l2.25 2.25c.48.48 1.13.75 1.8.75 1.56 0 2.75-1.37 2.53-2.91zM11 11H9v2H8v-2H6v-1h2V8h1v2h2v1zm4-1c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm2 3c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z",
     ABOUT: "M12 22C6.477 22 2 17.523 2 12S6.477 2 12 2s10 4.477 10 10-4.477 10-10 10zm-1-11v6h2v-6h-2zm0-4v2h2V7h-2z",
     MAXIMIZE: "M3,3H21V21H3V3M5,5V19H19V5H5Z",
     RESTORE: "M4,8H8V4H20V16H16V20H4V8M16,8V14H18V6H10V8H16M6,12V18H14V12H6Z",
@@ -76,6 +78,7 @@ export const STORAGE_KEYS = {
     CLOSE_TO_TRAY: 'closeToTray',
     LIST_COLUMNS: 'enhanced_list_columns',
     LIST_WIDTH: 'enhanced_list_width',
+    CONTROLLER_CONFIG: 'enhanced_controller_config',
 } as const;
 
 /** Maps a player name to its custom-path storage key. */
@@ -127,6 +130,12 @@ export const IPC_CHANNELS = {
     DELETE_DOWNLOADED: 'delete-downloaded',
     GET_LIBRARY_SERVER_URL: 'get-library-server-url',
     DOWNLOAD_PROGRESS: 'download-progress',
+    CONTROLLER_SET_ENABLED: 'controller-set-enabled',
+    CONTROLLER_GET_CONNECTED: 'controller-get-connected',
+    CONTROLLER_EVENT: 'controller-event',
+    CONTROLLER_MOUSE_EVENT: 'controller-mouse-event',
+    CONTROLLER_KEY_EVENT: 'controller-key-event',
+    CONTROLLER_TOGGLE_FULLSCREEN: 'controller-toggle-fullscreen',
 } as const;
 
 // File extensions for mods

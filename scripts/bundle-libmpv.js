@@ -282,7 +282,7 @@ function isMacSystemLib(depPath) {
 	);
 }
 
-function resolveMacDepPath(depRef, parentSourcePath, homebrewPrefixes) {
+function resolveMacDepPath(depRef, parentSourcePath, searchPrefixes) {
 	if (depRef.startsWith('/') && fs.existsSync(depRef)) {
 		return depRef;
 	}
@@ -301,19 +301,19 @@ function resolveMacDepPath(depRef, parentSourcePath, homebrewPrefixes) {
 			const candidate = path.resolve(expanded, rel);
 			if (fs.existsSync(candidate)) return candidate;
 		}
-		// Fallback: search parent dir and Homebrew lib dirs
+		// Fallback: search parent dir and package manager lib dirs (Homebrew, MacPorts)
 		const base = path.basename(rel);
 		const fallbacks = [
 			path.join(parentDir, rel),
 			path.join(parentDir, base),
-			...homebrewPrefixes.map((p) => path.join(p, 'lib', base)),
+			...searchPrefixes.map((p) => path.join(p, 'lib', base)),
 		];
 		for (const f of fallbacks) {
 			if (fs.existsSync(f)) return f;
 		}
 	}
 	const base = path.basename(depRef);
-	for (const prefix of homebrewPrefixes) {
+	for (const prefix of searchPrefixes) {
 		const candidate = path.join(prefix, 'lib', base);
 		if (fs.existsSync(candidate)) return candidate;
 	}
@@ -329,22 +329,30 @@ function bundleMac(arch, force) {
 		return;
 	}
 
-	const homebrewPrefixes = [];
+	const searchPrefixes = [];
 	try {
 		const brewPrefix = execFileSync('brew', ['--prefix'], { encoding: 'utf8' }).trim();
-		if (brewPrefix) homebrewPrefixes.push(brewPrefix);
+		if (brewPrefix) searchPrefixes.push(brewPrefix);
 	} catch {
 		// brew not on PATH
 	}
-	for (const p of ['/opt/homebrew', '/usr/local']) {
-		if (!homebrewPrefixes.includes(p) && fs.existsSync(p)) {
-			homebrewPrefixes.push(p);
+	for (const p of ['/opt/homebrew', '/usr/local', '/opt/local']) {
+		if (!searchPrefixes.includes(p) && fs.existsSync(p)) {
+			searchPrefixes.push(p);
 		}
 	}
 
 	const candidates = [];
 	if (process.env.ELECTRON_LIBMPV_PATH) {
 		candidates.push(process.env.ELECTRON_LIBMPV_PATH);
+	}
+	try {
+		const pkgLibDir = execFileSync('pkg-config', ['--variable=libdir', 'mpv'], { encoding: 'utf8' }).trim();
+		if (pkgLibDir) {
+			candidates.push(path.join(pkgLibDir, 'libmpv.2.dylib'));
+		}
+	} catch {
+		// pkg-config not installed or mpv.pc not found
 	}
 	try {
 		const mpvPrefix = execFileSync('brew', ['--prefix', 'mpv'], { encoding: 'utf8' }).trim();
@@ -354,14 +362,14 @@ function bundleMac(arch, force) {
 	} catch {
 		// ignore
 	}
-	for (const prefix of homebrewPrefixes) {
+	for (const prefix of searchPrefixes) {
 		candidates.push(path.join(prefix, 'lib', 'libmpv.2.dylib'));
 	}
 
 	const sourceLib = candidates.find((p) => p && fs.existsSync(p));
 	if (!sourceLib) {
 		throw new Error(
-			'Could not locate libmpv.2.dylib on macOS. Install mpv via `brew install mpv` or set ELECTRON_LIBMPV_PATH.'
+			'Could not locate libmpv.2.dylib on macOS. Install mpv via `brew install mpv` or MacPorts (`sudo port install mpv +libmpv`), or set ELECTRON_LIBMPV_PATH.'
 		);
 	}
 
@@ -402,7 +410,7 @@ function bundleMac(arch, force) {
 			const depBase = path.basename(depRef);
 			if (depBase === destName) continue;
 
-			const resolved = resolveMacDepPath(depRef, realSrc, homebrewPrefixes);
+			const resolved = resolveMacDepPath(depRef, realSrc, searchPrefixes);
 			if (!resolved) {
 				throw new Error(`Could not resolve macOS dependency "${depRef}" required by ${realSrc}`);
 			}
