@@ -62,6 +62,7 @@
 		"appId": "com.revenge977.stremio-enhanced",
 		"productName": "Stremio Enhanced",
 		"asar": true,
+		"npmRebuild": false,
 		"icon": "images/icon",
 		"directories": {
 			"output": "release-builds"

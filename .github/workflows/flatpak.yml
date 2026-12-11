@@ -56,7 +56,7 @@ jobs:
         run: |
           npm install --no-optional
           npm install -g @electron/rebuild
-          npx @electron/rebuild -f --arch=${{ matrix.arch }}
+          npx @electron/rebuild -f --arch=${{ matrix.arch }} -o electron-libmpv
         env:
           PYTHON: python3
 
