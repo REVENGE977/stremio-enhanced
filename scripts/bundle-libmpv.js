@@ -313,6 +313,10 @@ function resolveMacDepPath(depRef, parentSourcePath, searchPrefixes) {
 		}
 	}
 	const base = path.basename(depRef);
+	const siblingCandidate = path.join(parentDir, base);
+	if (fs.existsSync(siblingCandidate)) {
+		return siblingCandidate;
+	}
 	for (const prefix of searchPrefixes) {
 		const candidate = path.join(prefix, 'lib', base);
 		if (fs.existsSync(candidate)) return candidate;

@@ -61,24 +61,17 @@ jobs:
         if: matrix.target == 'mac' && matrix.arch == 'arm64'
         run: brew install mpv
 
-      - name: Install macOS x64 libmpv via MacPorts
+      - name: Download prebuilt macOS x64 libmpv dylibs (IINA)
         if: matrix.target == 'mac' && matrix.arch == 'x64'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          PKG_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-            https://api.github.com/repos/macports/macports-base/releases/latest \
-            | grep -o 'https://[^"]*15-Sequoia\.pkg' | head -n 1)
-          test -n "$PKG_URL"
-          curl -fSL "$PKG_URL" -o macports.pkg
-          sudo installer -pkg macports.pkg -target /
-          rm -f macports.pkg
-          echo "/opt/local/bin" >> "$GITHUB_PATH"
-          echo "/opt/local/sbin" >> "$GITHUB_PATH"
-          sudo /opt/local/bin/port -N selfupdate
-          sudo /opt/local/bin/port -N install mpv +libmpv
-          ls -la /opt/local/lib/libmpv.2.dylib
+          BASE_URL="https://iina.io/dylibs/latest/x86_64"
+          OUT_DIR="/tmp/iina-libmpv"
+          mkdir -p "$OUT_DIR"
+          curl -fsSL "$BASE_URL/filelist.txt" \
+            | xargs -n 1 -P 8 -I {} curl -fsSL "$BASE_URL/{}" -o "$OUT_DIR/{}"
+          ls -la "$OUT_DIR/libmpv.2.dylib"
+          echo "ELECTRON_LIBMPV_PATH=$OUT_DIR/libmpv.2.dylib" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: |
