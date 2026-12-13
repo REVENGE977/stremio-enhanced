@@ -212,7 +212,8 @@ async function initWebGpuForHdr(canvas: HTMLCanvasElement, hdr: boolean): Promis
 
     gpuInitPromise = (async (): Promise<WebGpuState | null> => {
         try {
-            const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+            // Avoid powerPreference: 'high-performance' so hybrid iGPU+dGPU laptops stay on Electron's active GPU.
+            const adapter = await gpu.requestAdapter();
             if (!adapter || canvas !== canvasEl) {
                 if (!adapter) gpuInitAttempted = true;
                 return null;

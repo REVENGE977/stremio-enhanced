@@ -9,7 +9,7 @@ import { IPC_CHANNELS, URLS, SERVER_JS_URL } from "./constants";
 import { app } from 'electron';
 if (process.platform === 'linux') app.commandLine.appendSwitch('gtk-version', '3');
 
-import { BrowserWindow, ipcMain, shell } from "electron";
+import { BrowserWindow, ipcMain, Menu, MenuItemConstructorOptions, shell } from "electron";
 import StreamingServer from "./utils/StreamingServer";
 import Helpers from "./utils/Helpers";
 import StremioService from "./utils/StremioService";
@@ -72,6 +72,84 @@ if (!gotLock) {
             mainWindow.focus();
         }
     });
+}
+
+function setupMacApplicationMenu(): void {
+    if (process.platform !== "darwin") return;
+
+    const template: MenuItemConstructorOptions[] = [
+        {
+            label: app.name,
+            submenu: [
+                { role: "about" },
+                { type: "separator" },
+                { role: "services" },
+                { type: "separator" },
+                { role: "hide" },
+                { role: "hideOthers" },
+                { role: "unhide" },
+                { type: "separator" },
+                {
+                    label: `Quit ${app.name}`,
+                    accelerator: "Command+Q",
+                    click: () => {
+                        trayController.markQuitting();
+                        app.quit();
+                    },
+                },
+            ],
+        },
+        {
+            label: "Edit",
+            submenu: [
+                { role: "undo" },
+                { role: "redo" },
+                { type: "separator" },
+                { role: "cut" },
+                { role: "copy" },
+                { role: "paste" },
+                { role: "pasteAndMatchStyle" },
+                { role: "delete" },
+                { role: "selectAll" },
+            ],
+        },
+        {
+            label: "View",
+            submenu: [
+                { role: "reload" },
+                { role: "forceReload" },
+                { role: "toggleDevTools" },
+                { type: "separator" },
+                { role: "resetZoom" },
+                { role: "zoomIn" },
+                { role: "zoomOut" },
+                { type: "separator" },
+                {
+                    label: "Toggle Full Screen",
+                    accelerator: "Ctrl+Command+F",
+                    click: () => {
+                        const target = BrowserWindow.getFocusedWindow() ?? mainWindow;
+                        if (target && !target.isDestroyed()) {
+                            setWindowFullscreen(target, !isWindowFullscreen(target));
+                        }
+                    },
+                },
+            ],
+        },
+        {
+            label: "Window",
+            submenu: [
+                { role: "minimize" },
+                { role: "zoom" },
+                { type: "separator" },
+                { role: "front" },
+                { type: "separator" },
+                { role: "close" },
+            ],
+        },
+    ];
+
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 async function createWindow() {
@@ -230,7 +308,7 @@ app.on("ready", async () => {
     await subtitleProxyController.start();
 
     // Initialize embedded libmpv & IPC BEFORE creating the BrowserWindow so preload detects ShellVideo immediately.
-    mpvPlayerController.init(userDataPath);
+    await mpvPlayerController.init(userDataPath);
     mpvPlayerController.initIPC();
 
     setupPluginSettingsAPI();
@@ -240,6 +318,7 @@ app.on("ready", async () => {
     ipcMain.on(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, (_, enabled: boolean) => {
         escExitFullscreenEnabled = Boolean(enabled);
     });
+    setupMacApplicationMenu();
     createWindow();
     if (transparencyEnabled) setupWindowControls();
     setupUpdater();
@@ -406,10 +485,9 @@ app.on('browser-window-created', (_, window) => {
                 event.preventDefault();
                 break;
 
-            // macOS fullscreen toggle shortcuts (Cmd + Ctrl + F and Cmd + Shift + F)
-            case process.platform === 'darwin' && input.meta && !input.alt && input.type === 'keyDown' &&
-                ((input.control && !input.shift) || (!input.control && input.shift)) &&
-                input.key.toLowerCase() === 'f':
+            // macOS Cmd + Shift + F fullscreen toggle shortcut (Ctrl + Cmd + F is handled by the View menu item)
+            case process.platform === 'darwin' && input.meta && input.shift && !input.control && !input.alt &&
+                input.type === 'keyDown' && input.key.toLowerCase() === 'f':
                 setWindowFullscreen(window, !isWindowFullscreen(window));
                 event.preventDefault();
                 break;

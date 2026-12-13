@@ -44,8 +44,10 @@ export const gpuController = {
 
         if (process.platform !== 'darwin') {
             enabledFeatures.push('AcceleratedVideoEncoder');
-            app.commandLine.appendSwitch('disable-gpu-driver-bug-workarounds');
-            app.commandLine.appendSwitch('ignore-gpu-blocklist');
+            if (process.platform !== 'win32') {
+                app.commandLine.appendSwitch('disable-gpu-driver-bug-workarounds');
+                app.commandLine.appendSwitch('ignore-gpu-blocklist');
+            }
             app.commandLine.appendSwitch('enable-zero-copy');
             app.commandLine.appendSwitch('enable-gpu-rasterization');
         }

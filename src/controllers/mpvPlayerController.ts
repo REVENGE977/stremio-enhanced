@@ -260,7 +260,30 @@ class MpvPlayerController {
         };
     }
 
-    public init(userDataPath: string): boolean {
+    private async detectElectronActiveGpu(): Promise<{ vendorId: number; deviceId: number } | null> {
+        if (process.platform !== 'win32' || !app.isHardwareAccelerationEnabled()) return null;
+        try {
+            const info = await app.getGPUInfo('basic') as {
+                gpuDevice?: Array<{ vendorId?: number; deviceId?: number; active?: boolean }>;
+            } | null;
+            const devices = Array.isArray(info?.gpuDevice) ? info.gpuDevice : [];
+            const hardwareDevices = devices.filter(
+                (d) => typeof d?.vendorId === 'number' && d.vendorId > 0 && d.vendorId !== 0x1414
+            );
+            const active = hardwareDevices.find((d) => d.active) ?? hardwareDevices[0];
+            if (active && typeof active.vendorId === 'number') {
+                return {
+                    vendorId: active.vendorId >>> 0,
+                    deviceId: typeof active.deviceId === 'number' ? (active.deviceId >>> 0) : 0,
+                };
+            }
+        } catch (err) {
+            logger.warn(`Failed to query Electron active GPU info: ${err}`);
+        }
+        return null;
+    }
+
+    public async init(userDataPath: string): Promise<boolean> {
         this.userDataPath = userDataPath;
         this.loadPlayerPrefs();
         thumbnailController.setEnabled(this.thumbnailPreviewEnabled);
@@ -275,6 +298,7 @@ class MpvPlayerController {
         try {
             const mpvConfPath = join(userDataPath, 'mpv.conf');
             const configPath = existsSync(mpvConfPath) ? mpvConfPath : '';
+            const electronGpu = await this.detectElectronActiveGpu();
 
             const libmpvPath = resolveBundledLibmpvPath();
             this.mpv = new MPV({
@@ -286,12 +310,26 @@ class MpvPlayerController {
                 onFrame: (frame) => this.handleMpvFrame(frame),
             });
 
-            const res = this.mpv.initialize({
+            const initOpts: MPV.MpvInitOptions & {
+                preferredAdapterVendorId?: number;
+                preferredAdapterDeviceId?: number;
+            } = {
                 width: this.viewportWidth,
                 height: this.viewportHeight,
                 hdr: false,
                 preferGpu: app.isHardwareAccelerationEnabled(),
-            });
+            };
+            if (electronGpu) {
+                initOpts.preferredAdapterVendorId = electronGpu.vendorId;
+                initOpts.preferredAdapterDeviceId = electronGpu.deviceId;
+            }
+
+            const res = this.mpv.initialize(initOpts) as MPV.MpvInitResult & {
+                adapterVendorId?: number;
+                adapterDeviceId?: number;
+                adapterDescription?: string;
+                crossAdapterBridge?: boolean;
+            };
 
             if (!res.ok) {
                 logger.warn(`Embedded libmpv unavailable, falling back to HTML5 video: ${res.error}`);
@@ -324,11 +362,32 @@ class MpvPlayerController {
             this.applyFrameInterpolation();
             this.applyAspectRatio();
             this.applySubScale(false);
+            const adapterSummary = res.adapterVendorId
+                ? `, adapter=${res.adapterDescription || 'unknown'} (0x${res.adapterVendorId.toString(16)}:0x${(res.adapterDeviceId ?? 0).toString(16)}), crossAdapterBridge=${Boolean(res.crossAdapterBridge)}`
+                : '';
             logger.info(
-                `Embedded libmpv initialized (backend=${res.backend}, sharedTexture=${res.sharedTexture}, hdrSupported=${res.hdrSupported}, lib=${res.libmpvPath})`
+                `Embedded libmpv initialized (backend=${res.backend}, sharedTexture=${res.sharedTexture}, hdrSupported=${res.hdrSupported}${adapterSummary}, lib=${res.libmpvPath})`
             );
             if (res.gpuError) {
                 logger.warn(`GPU backend init error (fell back to ${res.backend}): ${res.gpuError}`);
+            }
+
+            // Safety net for dual-GPU Windows laptops: if libmpv's exported D3D11 shared texture still
+            // lives on a different GPU than Electron's GPU process (e.g. cross-adapter bridge failed),
+            // switch to software fallback instead of letting Chromium silently render black frames.
+            if (
+                process.platform === 'win32' &&
+                res.sharedTexture &&
+                electronGpu &&
+                res.adapterVendorId &&
+                (
+                    res.adapterVendorId !== electronGpu.vendorId ||
+                    (electronGpu.deviceId !== 0 && res.adapterDeviceId && res.adapterDeviceId !== electronGpu.deviceId)
+                )
+            ) {
+                this.triggerSoftwareFallback(
+                    `GPU adapter mismatch (libmpv=0x${res.adapterVendorId.toString(16)}:0x${(res.adapterDeviceId ?? 0).toString(16)}, electron=0x${electronGpu.vendorId.toString(16)}:0x${electronGpu.deviceId.toString(16)})`
+                );
             }
             return true;
         } catch (err) {
