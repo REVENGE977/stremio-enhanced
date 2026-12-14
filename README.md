@@ -87,7 +87,7 @@ If you're on **Windows**, you can also install via winget:
 winget install REVENGE.StremioEnhanced
 ```
 
-You can also install Stremio Service (which is required for Stremio Enhanced to stream content) via winget:
+You can also install Stremio Service (which Stremio Enhanced can use to stream content if you choose to) via winget:
 ```
 winget install Stremio.StremioService
 ```
