@@ -21,7 +21,7 @@
 - [x] Support addons links by opening directly: instead of having the user copy and paste links.
 - [x] In-app plugins/themes list to browse and find new plugins/themes.
 - [x] Auto download Stremio Service if not found.
-- [ ] Plugin idea: categories in library.
+- [x] Plugin idea: categories in library. (exists now as Library Folders in community marketplace)
 - [x] Make it run the streaming server natively without Stremio Service. (tested on windows only so far)
   - [x] Make it run Stremio Service by default but if the user does create a "stremaingserver" folder in the current directory, it will use the server.js that's there.
   - [x] Make it download and install Stremio Service automatically if the streaming isn't found in the current directory.
@@ -30,13 +30,13 @@
   - [x] Make sure fullscreen works when the option is enabled
 - [x] Fix embedded subs not loading some streams by having manually extracting the subs and loading them.
 - [x] Clean up preload.ts
-- [ ] Features from Zaarrg/stremio-community-v5
+- [x] Features from Zaarrg/stremio-community-v5
   - [x] MPV embedding (cross-platform zero-copy sharedTexture + Stremio Web native ShellVideo IPC)
     - [x] Replace HTML5 video with embedded libmpv on Windows (ANGLE D3D11 NT Handle), macOS (CGL IOSurface), and Linux X11/Wayland (GBM/EGL DMA-BUF) with automatic software fallback
     - [x] Wire Stremio Web 5.1 native ShellVideo transport (`qt.webChannelTransport` / `chrome.webview`) so all stock player controls (play/pause, seekbar, volume, speed slider, audio tracks, embedded + addon + ASS subtitles, auto language selection, video scale, side drawer, statistics, HDR info, next video, continue watching, keybinds) work natively over the video canvas
     - [x] Preserve custom themes, zoom factor, and plugin compatibility via `transparencyBridge` and `videoBridge`
-  - [ ] Thumbnail preview
-  - [ ] Upscale model support
+  - [x] Thumbnail preview
+  - [x] Upscale model support
 - [x] Create API for plugins to put alert and prompt dialogs
 - [x] Put applyTheme in preload and use contextBridge for cleaner implementation
 - [x] Add the ability for themes to set required plugins that the user must install first

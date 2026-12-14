@@ -40,6 +40,7 @@
 	- [✨ Features](#-features)
 - [📥 Downloads](#-downloads)
 - [⚙️ Build From Source](#️-build-from-source)
+	- [🐧 Linux Desktop Entry \& Icon (Arch / System-Electron Packages)](#-linux-desktop-entry--icon-arch--system-electron-packages)
 - [🎨 Themes and Plugins](#-themes-and-plugins)
 	- [🖌️ Installing Themes](#️-installing-themes)
 	- [🛠️ Installing Plugins](#️-installing-plugins)
@@ -57,26 +58,26 @@
 
 Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) desktop client with support for plugins and themes. It enhances the default Stremio experience by adding more customization options and integrations.  
 
-If you are interested in this project, check out my forks of [stremio-linux-shell](https://github.com/REVENGE977/stremio-linux-shell), [stremio-shell-ng](https://github.com/REVENGE977/stremio-shell-ng) and [stremio-shell-ng-macos](https://github.com/REVENGE977/stremio-shell-ng-macos).
+If you are interested in this project, check out my Rust forks of [stremio-linux-shell](https://github.com/REVENGE977/stremio-linux-shell), [stremio-shell-ng](https://github.com/REVENGE977/stremio-shell-ng) and [stremio-shell-ng-macos](https://github.com/REVENGE977/stremio-shell-ng-macos).
 
 ### 🛠 How It Works  
 - It runs the Stremio streaming server automatically in the background.
 - It loads [the web version of Stremio](https://web.stremio.com) within an Electron environment.
+- Embeds mpv in place of the HTML5 player for identical or better streaming experience than the official client.
 
 ### ✨ Features  
 - **Themes** – Customize the look and feel of Stremio with different themes to match your style.  
   - Example: **Modern Glass Theme** – A modern glass-like aesthetic theme
-	![modernglasstheme](./images/modernglass_preview.png)
-	*(This community-made theme by Fxy6969 and can be found in [Stremio-Glass-Theme](https://github.com/Fxy6969/Stremio-Glass-Theme))*
+	[![modernglasstheme](./images/modernglass_preview.png)](https://github.com/Fxy6969/Stremio-Glass-Theme)
+	*(This community-made theme is by Fxy6969 and can be found in [Fxy6969/Stremio-Glass-Theme](https://github.com/Fxy6969/Stremio-Glass-Theme))*
 
 - **Plugins** – Extend Stremio’s functionality with JavaScript plugins for more features.
-  - Example: **AniSkip Integration** – A plugin to integrate [AniSkip](https://github.com/aniskip) to autoskip anime openings and endings.
-   ![aniskip](./images/aniskipplugin.png)
-   *(This plugin is still under testing but can be found in [stremio-aniskip](https://github.com/REVENGE977/stremio-aniskip).)*
+  - Example: **TheIntroDB Integration** – A plugin that integrates [TheIntroDB](https://theintrodb.org/) to skip segments of streams such as intros, endings, recaps, etc.
+   [![theintrodb](./images/theintrodb_screenshot.png)](https://github.com/TheIntroDB/stremio-enhanced-plugin)
+   *(This community-made plugin is by TheIntroDB and can be found in [TheIntroDB/stremio-enhanced-plugin](https://github.com/TheIntroDB/stremio-enhanced-plugin))*
 
 - **Built-in Toggleable Discord Rich Presence** – Show what you're watching on Discord with an easy-to-toggle Rich Presence feature.  
   ![discordpresence](./images/discordrichpresence.png)   
-
 
 ## 📥 Downloads
 You can download the latest version from [the releases tab](https://github.com/REVENGE977/stremio-enhanced/releases). 
@@ -130,7 +131,7 @@ For a user-local install (without root), copy them to `~/.local/share/icons/hico
 4. Restart Stremio Enhanced or reload using <kbd>Ctrl</kbd> + <kbd>R</kbd>
 5. You should see your plugin in the settings with an option to enable it.
 
-![settings_screenshot](https://github.com/REVENGE977/stremio-enhanced/raw/main/images/settings_screenshot.png)
+![settings_screenshot](./images/settings_screenshot.png)
 
 ### 🌐 Community Plugins & Themes
 You can also use the new community tab.
@@ -151,7 +152,6 @@ These plugins and themes are fetched from the [Stremio Enhanced Registry](https:
 [You can read the wiki for information on how to create your own plugin/theme and how to submit it to the marketplace](https://github.com/REVENGE977/stremio-enhanced/wiki)
 
 ## 🐛 Known Issues
-- Due to browser limitations, Blu-ray PGS embedded subtitles don't load. The only way to get around this is to play streams via external players such as VLC or MPV.
 - On macOS, you'll need to bypass Gatekeeper to run the app. This is because the app is not signed.
 
 ## 📃 Todo List
