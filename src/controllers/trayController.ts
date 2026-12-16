@@ -14,10 +14,11 @@ let isQuitting = false;
 export function resolveAppIconPath(): string {
     const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
     const candidates = [
+        join(process.resourcesPath, iconFile),
+        join(dirname(app.getAppPath()), iconFile),
         join(__dirname, '..', '..', 'images', iconFile),
         join(app.getAppPath(), 'images', iconFile),
         join(process.resourcesPath, 'images', iconFile),
-        join(dirname(app.getAppPath()), iconFile),
         join(process.cwd(), 'images', iconFile),
     ];
 
@@ -74,8 +75,30 @@ export const trayController = {
         try {
             const iconPath = resolveAppIconPath();
             let icon = nativeImage.createFromPath(iconPath);
-            if (process.platform === 'darwin' && !icon.isEmpty()) {
-                icon = icon.resize({ width: 18, height: 18 });
+            if (icon.isEmpty() && existsSync(iconPath)) {
+                try {
+                    icon = nativeImage.createFromBuffer(readFileSync(iconPath));
+                } catch (err) {
+                    logger.warn(`Failed to load tray icon from buffer (${iconPath}): ${err}`);
+                }
+            }
+            if (icon.isEmpty()) {
+                logger.warn(`Tray icon is empty for resolved path: ${iconPath}`);
+            } else if (process.platform === 'darwin') {
+                const trayIcon = nativeImage.createEmpty();
+                trayIcon.addRepresentation({
+                    scaleFactor: 1.0,
+                    buffer: icon.resize({ width: 18, height: 18, quality: 'best' }).toPNG(),
+                });
+                trayIcon.addRepresentation({
+                    scaleFactor: 2.0,
+                    buffer: icon.resize({ width: 36, height: 36, quality: 'best' }).toPNG(),
+                });
+                if (!trayIcon.isEmpty()) {
+                    icon = trayIcon;
+                } else {
+                    icon = icon.resize({ width: 18, height: 18 });
+                }
             }
 
             tray = new Tray(icon);
