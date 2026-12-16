@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { IPC_CHANNELS } from '../constants';
 import { getLogger } from '../utils/logger';
 
@@ -17,6 +17,7 @@ export function resolveAppIconPath(): string {
         join(__dirname, '..', '..', 'images', iconFile),
         join(app.getAppPath(), 'images', iconFile),
         join(process.resourcesPath, 'images', iconFile),
+        join(dirname(app.getAppPath()), iconFile),
         join(process.cwd(), 'images', iconFile),
     ];
 
