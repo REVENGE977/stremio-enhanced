@@ -57,13 +57,16 @@ let buildingSince = 0;
 export function checkSettings() {
     if (!location.href.includes("#/settings")) return;
     settingsBuilder.updateRoute();
-    if (document.getElementById("enhanced") && document.querySelector("[data-enhanced-nav]")) return;
+    if (document.getElementById("enhanced")) {
+        settingsBuilder.syncNav();
+        return;
+    }
     if (Date.now() - buildingSince < 3000) return;
     buildingSince = Date.now();
 
     // Stremio rebuilt its settings page (or this is the first visit): drop anything of ours that's left.
     document.getElementById("enhanced")?.closest(".enhanced-page-container")?.remove();
-    document.querySelector("[data-enhanced-nav]")?.remove();
+    document.querySelectorAll("[data-enhanced-nav], [data-enhanced-hub-nav]").forEach((el) => el.remove());
 
     const themesList = readdirSync(properties.themesPath).filter(f => f.endsWith(FILE_EXTENSIONS.THEME));
     const pluginsList = readdirSync(properties.pluginsPath).filter(f => f.endsWith(FILE_EXTENSIONS.PLUGIN));
@@ -71,12 +74,12 @@ export function checkSettings() {
     logger.info("Adding 'Enhanced' sections...");
     settingsBuilder.addSection("enhanced", "Stremio Enhanced");
     settingsBuilder.addNavGroup("Stremio Enhanced", [
-        { id: "themes", label: "Themes", icon: getThemeIcon() },
-        { id: "plugins", label: "Plugins", icon: getPluginIcon() },
-        { id: "marketplace", label: "Marketplace", icon: getMarketplaceIcon() },
-        { id: "player", label: "Player", icon: getPlayerIcon() },
-        { id: "controller", label: "Controller", icon: getControllerIcon() },
-        { id: "about", label: "About", icon: getAboutIcon() },
+        { id: "themes", label: "Themes", icon: getThemeIcon(), summary: "Customize the look and feel" },
+        { id: "plugins", label: "Plugins", icon: getPluginIcon(), summary: "Manage installed plugins" },
+        { id: "marketplace", label: "Marketplace", icon: getMarketplaceIcon(), summary: "Browse community themes and plugins" },
+        { id: "player", label: "Player", icon: getPlayerIcon(), summary: "Thumbnails, chapters, shaders, and playback" },
+        { id: "controller", label: "Controller", icon: getControllerIcon(), summary: "Gamepad navigation and bindings" },
+        { id: "about", label: "About", icon: getAboutIcon(), summary: "Version, updates, and app preferences" },
     ]);
     settingsBuilder.addCategory("Themes", "enhanced", getThemeIcon(), "themes");
     settingsBuilder.addCategory("Plugins", "enhanced", getPluginIcon(), "plugins");

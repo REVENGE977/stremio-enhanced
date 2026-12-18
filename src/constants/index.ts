@@ -6,7 +6,8 @@
 // CSS Selectors used to interact with Stremio's UI
 // Note: These may need updating when Stremio updates their class names
 export const SELECTORS = {
-    // Settings page (Stremio Web 5.1+): a sidebar of link groups next to a pane showing one page.
+    // Settings page (Stremio Web 5.1+): a sidebar of link groups next to a pane showing one page
+    // on wide viewports (>1000px), or a single-pane hub menu inside page-container on narrow viewports.
     // Matched by class-name prefix, because the hash suffixes change with every Stremio Web build.
     SETTINGS_CONTENT: '[class*="settings-content-"]',
     NAV_MENU: '[class*="settings-content-"] > nav',
@@ -14,6 +15,7 @@ export const SELECTORS = {
     SETTINGS_PANE: '[class*="settings-content-"] > [class*="pane-"]',
     SETTINGS_PAGE_CONTAINER: '[class*="settings-content-"] > [class*="pane-"] > [class*="page-container-"]',
     SETTINGS_PAGE: '[class*="settings-content-"] > [class*="pane-"] > [class*="page-container-"] > [class*="page-"]',
+    SETTINGS_HUB: '[class*="settings-content-"] > [class*="pane-"] > [class*="page-container-"] > [class*="hub-"]',
     SETTINGS_GROUP: '[class*="page-container-"] > [class*="page-"] > section[class*="group-"]',
     ENHANCED_SECTION: '#enhanced',
     THEMES_CATEGORY: '#enhanced > [data-category="themes"]',

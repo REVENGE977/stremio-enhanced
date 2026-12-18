@@ -346,12 +346,146 @@ export interface NavItem {
     id: string;
     label: string;
     icon: string;
+    summary?: string;
 }
 
 // Stremio's class names carry a build hash ("group-d0WuG") that changes with every Stremio Web
 // update, so its elements are found by their stable prefix, and new elements copy the class
 // names of Stremio's own ones. That keeps the Enhanced pages looking native after updates.
 const classOf = (el: Element | null | undefined): string => el?.getAttribute("class") ?? "";
+const joinClasses = (...classes: Array<string | null | undefined>): string =>
+    classes.map((c) => c?.trim()).filter(Boolean).join(" ");
+
+let navGroupConfig: { title: string; items: NavItem[] } | null = null;
+let navObserver: MutationObserver | null = null;
+let observedSettingsContent: Element | null = null;
+
+function injectDesktopNav(title: string, items: NavItem[]): boolean {
+    const nav = document.querySelector(SELECTORS.NAV_MENU);
+    if (!nav || nav.querySelector("[data-enhanced-nav]")) return false;
+
+    const groups = Array.from(nav.querySelectorAll(':scope > div[class*="group-"]'));
+    const sampleGroup = groups[0];
+    const sampleItem = sampleGroup?.querySelector("a");
+    if (!sampleGroup || !sampleItem) return false;
+
+    const group = document.createElement("div");
+    group.className = classOf(sampleGroup);
+    group.setAttribute("data-enhanced-nav", "");
+
+    const label = document.createElement("div");
+    label.className = classOf(sampleGroup.firstElementChild);
+    label.textContent = title;
+    group.appendChild(label);
+
+    const itemClass = Array.from(sampleItem.classList).filter((c) => !c.startsWith("selected-")).join(" ");
+    const iconClass = classOf(sampleItem.querySelector("svg"));
+    const labelClass = classOf(sampleItem.querySelector("div"));
+
+    for (const item of items) {
+        const link = document.createElement("a");
+        link.className = itemClass;
+        link.href = `${ENHANCED_ROUTE}/${item.id}`;
+        link.setAttribute("data-enhanced-item", item.id);
+        link.innerHTML = item.icon.replace(`class="icon"`, `class="${iconClass}"`);
+        const text = document.createElement("div");
+        text.className = labelClass;
+        text.textContent = item.label;
+        link.appendChild(text);
+        group.appendChild(link);
+    }
+
+    nav.insertBefore(group, groups[groups.length - 1]);
+    return true;
+}
+
+function injectHubNav(title: string, items: NavItem[]): boolean {
+    const hub = document.querySelector(SELECTORS.SETTINGS_HUB);
+    if (!hub || hub.querySelector("[data-enhanced-hub-nav]")) return false;
+
+    const labels = Array.from(hub.querySelectorAll(':scope > div[class*="label-"]'));
+    const cards = Array.from(hub.querySelectorAll(':scope > div[class*="card-"]'));
+    const sampleLabel = labels[0];
+    const sampleCard = cards[0];
+    const sampleRow = sampleCard?.querySelector("a");
+    if (!sampleLabel || !sampleCard || !sampleRow) return false;
+
+    const label = document.createElement("div");
+    label.className = classOf(sampleLabel);
+    label.setAttribute("data-enhanced-hub-nav", "label");
+    label.textContent = title;
+
+    const card = document.createElement("div");
+    card.className = classOf(sampleCard);
+    card.setAttribute("data-enhanced-hub-nav", "card");
+
+    const rowClass = Array.from(sampleRow.classList).filter((c) => !c.startsWith("selected-")).join(" ");
+    const rowSvgs = Array.from(sampleRow.querySelectorAll("svg"));
+    const iconClass = classOf(sampleRow.querySelector('svg[class*="icon-"]') ?? rowSvgs[0]);
+    const textContainer = sampleRow.querySelector('div[class*="text-"]');
+    const textClass = classOf(textContainer);
+    const titleClass = classOf(textContainer?.querySelector('div[class*="title-"]') ?? textContainer?.firstElementChild);
+    const summaryClass = classOf(textContainer?.querySelector('div[class*="summary-"]'));
+    const sampleChevron =
+        sampleRow.querySelector('svg[class*="chevron-"]') ??
+        (rowSvgs.length > 1 ? rowSvgs[rowSvgs.length - 1] : null);
+
+    for (const item of items) {
+        const link = document.createElement("a");
+        link.setAttribute("tabindex", "0");
+        link.setAttribute("title", item.label);
+        link.className = rowClass;
+        link.href = `${ENHANCED_ROUTE}/${item.id}`;
+        link.setAttribute("data-enhanced-item", item.id);
+        link.innerHTML = item.icon.replace(`class="icon"`, `class="${iconClass}"`);
+
+        const text = document.createElement("div");
+        text.className = textClass;
+        const titleEl = document.createElement("div");
+        titleEl.className = titleClass;
+        titleEl.textContent = item.label;
+        text.appendChild(titleEl);
+        if (item.summary && summaryClass) {
+            const summaryEl = document.createElement("div");
+            summaryEl.className = summaryClass;
+            summaryEl.textContent = item.summary;
+            text.appendChild(summaryEl);
+        }
+        link.appendChild(text);
+
+        if (sampleChevron) {
+            link.appendChild(sampleChevron.cloneNode(true));
+        }
+
+        card.appendChild(link);
+    }
+
+    const insertBeforeEl = labels.length > 0 ? labels[labels.length - 1] : null;
+    if (insertBeforeEl && insertBeforeEl.parentElement === hub) {
+        hub.insertBefore(label, insertBeforeEl);
+        hub.insertBefore(card, insertBeforeEl);
+    } else {
+        hub.appendChild(label);
+        hub.appendChild(card);
+    }
+    return true;
+}
+
+function observeSettingsNav(content: Element): void {
+    if (observedSettingsContent === content && navObserver) return;
+    navObserver?.disconnect();
+    observedSettingsContent = content;
+    navObserver = new MutationObserver(() => {
+        if (!observedSettingsContent?.isConnected) {
+            navObserver?.disconnect();
+            navObserver = null;
+            observedSettingsContent = null;
+            return;
+        }
+        settingsBuilder.syncNav();
+    });
+    navObserver.observe(content, { childList: true, subtree: true });
+}
 
 // Stremio's "selected" class for sidebar items (also hashed), read from whichever item has it.
 function selectedClass(): string {
@@ -379,7 +513,7 @@ export const settingsBuilder = {
      * shown instead of it while the address is #/settings/enhanced (see updateRoute).
      */
     addSection: (sectionId: string, title: string): void => {
-        Helpers.waitForElm(SELECTORS.SETTINGS_PAGE).then(() => {
+        Helpers.waitForElm(SELECTORS.SETTINGS_PAGE_CONTAINER).then(() => {
             if (document.getElementById(sectionId)) return;
             logger.info(`Adding section: ${sectionId} with title: ${title}`);
             settingsBuilder.injectStyles();
@@ -387,20 +521,29 @@ export const settingsBuilder = {
             const pane = document.querySelector(SELECTORS.SETTINGS_PANE);
             const stremioContainer = document.querySelector(SELECTORS.SETTINGS_PAGE_CONTAINER);
             const stremioPage = document.querySelector(SELECTORS.SETTINGS_PAGE);
-            if (!pane || !stremioPage) return;
-            const stremioHead = stremioPage.firstElementChild;
+            if (!pane || !stremioContainer) return;
+            const stremioHead = stremioPage?.querySelector('[class*="head-"]') ?? stremioPage?.firstElementChild;
 
             const container = document.createElement("div");
-            container.className = `${classOf(stremioContainer)} enhanced-page-container`;
+            container.className = joinClasses(classOf(stremioContainer), "enhanced-page-container");
 
             const page = document.createElement("div");
-            page.className = classOf(stremioPage);
+            page.className = joinClasses(classOf(stremioPage), "enhanced-page");
             page.id = sectionId;
 
+            const backLink = document.createElement("a");
+            backLink.setAttribute("tabindex", "0");
+            backLink.setAttribute("title", "Settings");
+            backLink.setAttribute("data-back", "true");
+            backLink.className = joinClasses("enhanced-back-link", CLASSES.BUTTON_CONTAINER);
+            backLink.href = "#/settings";
+            backLink.innerHTML = `<svg class="enhanced-back-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg><div>Settings</div>`;
+            page.appendChild(backLink);
+
             const head = document.createElement("div");
-            head.className = classOf(stremioHead);
+            head.className = joinClasses(classOf(stremioHead), "enhanced-head");
             const heading = document.createElement("h1");
-            heading.className = classOf(stremioHead?.querySelector("h1"));
+            heading.className = joinClasses(classOf(stremioHead?.querySelector("h1")), "enhanced-title");
             heading.textContent = title;
             head.appendChild(heading);
 
@@ -412,46 +555,32 @@ export const settingsBuilder = {
     },
 
     /**
-     * Add a group of links to the settings sidebar, like Stremio's "Preferences" or "Help" groups.
+     * Re-inject the Enhanced navigation group into whichever menu Stremio is currently rendering
+     * (the desktop sidebar <nav> on wide viewports, or the mobile hub on narrow viewports).
+     */
+    syncNav: (): void => {
+        if (!navGroupConfig) return;
+        const content = document.querySelector(SELECTORS.SETTINGS_CONTENT);
+        if (content) {
+            observeSettingsNav(content);
+        }
+        const injectedDesktop = injectDesktopNav(navGroupConfig.title, navGroupConfig.items);
+        const injectedHub = injectHubNav(navGroupConfig.title, navGroupConfig.items);
+        if (injectedDesktop || injectedHub) {
+            settingsBuilder.updateRoute();
+        }
+    },
+
+    /**
+     * Add a group of links to the settings menu (both the desktop sidebar <nav> and the narrow
+     * viewport hub menu), like Stremio's "Preferences" or "Help" groups.
      * Each item opens #/settings/enhanced/<id>. It goes above the last group ("Help").
      */
     addNavGroup: (title: string, items: NavItem[]): void => {
-        Helpers.waitForElm(SELECTORS.NAV_GROUP).then(() => {
-            if (document.querySelector("[data-enhanced-nav]")) return;
-            const nav = document.querySelector(SELECTORS.NAV_MENU);
-            const groups = Array.from(document.querySelectorAll(SELECTORS.NAV_GROUP));
-            const sampleGroup = groups[0];
-            const sampleItem = sampleGroup?.querySelector("a");
-            if (!nav || !sampleGroup || !sampleItem) return;
-
-            const group = document.createElement("div");
-            group.className = classOf(sampleGroup);
-            group.setAttribute("data-enhanced-nav", "");
-
-            const label = document.createElement("div");
-            label.className = classOf(sampleGroup.firstElementChild);
-            label.textContent = title;
-            group.appendChild(label);
-
-            const itemClass = Array.from(sampleItem.classList).filter((c) => !c.startsWith("selected-")).join(" ");
-            const iconClass = classOf(sampleItem.querySelector("svg"));
-            const labelClass = classOf(sampleItem.querySelector("div"));
-
-            for (const item of items) {
-                const link = document.createElement("a");
-                link.className = itemClass;
-                link.href = `${ENHANCED_ROUTE}/${item.id}`;
-                link.setAttribute("data-enhanced-item", item.id);
-                link.innerHTML = item.icon.replace(`class="icon"`, `class="${iconClass}"`);
-                const text = document.createElement("div");
-                text.className = labelClass;
-                text.textContent = item.label;
-                link.appendChild(text);
-                group.appendChild(link);
-            }
-
-            nav.insertBefore(group, groups[groups.length - 1]);
-            settingsBuilder.updateRoute();
+        navGroupConfig = { title, items };
+        Helpers.waitForElm(SELECTORS.SETTINGS_CONTENT).then((content) => {
+            observeSettingsNav(content);
+            settingsBuilder.syncNav();
         }).catch(err => logger.error(`Failed to add nav group: ${err}`));
     },
 
@@ -472,7 +601,7 @@ export const settingsBuilder = {
             if (page) page.setAttribute("data-show", current);
             syncListLayoutUI(current);
 
-            for (const link of Array.from(document.querySelectorAll("[data-enhanced-item]"))) {
+            for (const link of Array.from(document.querySelectorAll(`${SELECTORS.NAV_MENU} [data-enhanced-item]`))) {
                 link.classList.toggle(selected, link.getAttribute("data-enhanced-item") === current);
             }
             // Stremio shows its first page for addresses it doesn't know; unhighlight its item.
@@ -509,13 +638,13 @@ export const settingsBuilder = {
             const key = (categoryKey || title).toLowerCase();
 
             const category = document.createElement("div");
-            category.className = `${classOf(sample)} enhanced-category`;
+            category.className = joinClasses(classOf(sample), "enhanced-category");
             category.setAttribute("data-category", key);
 
             const heading = document.createElement("div");
-            heading.className = classOf(sample?.firstElementChild);
+            heading.className = joinClasses(classOf(sample?.firstElementChild), "enhanced-category-heading");
             const headingTitle = document.createElement("h2");
-            headingTitle.className = classOf(sample?.querySelector("h2"));
+            headingTitle.className = joinClasses(classOf(sample?.querySelector("h2")), "enhanced-category-title");
             headingTitle.textContent = title;
             heading.appendChild(headingTitle);
 

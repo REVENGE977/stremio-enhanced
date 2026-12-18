@@ -217,6 +217,8 @@ class MpvPlayerController {
     private lastResizedHdr: boolean | null = null;
     private resizeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     private displaySupportsHdr = false;
+    private displayRefreshRate = 0;
+    private hasUserDisplayFpsOverride = false;
     private streamHdrGamma: 'pq' | 'hlg' | null = null;
     private activeHdrGamma: 'pq' | 'hlg' | null = null;
     private hdrOutputActive = false;
@@ -343,6 +345,14 @@ class MpvPlayerController {
             this.lastResizedWidth = this.viewportWidth;
             this.lastResizedHeight = this.viewportHeight;
             this.lastResizedHdr = false;
+            this.displayRefreshRate = 0;
+            if (configPath) {
+                const existingFps = Number(this.mpv.getRawProperty('display-fps-override'));
+                this.hasUserDisplayFpsOverride = Number.isFinite(existingFps) && existingFps > 0;
+            } else {
+                this.hasUserDisplayFpsOverride = false;
+            }
+            this.syncDisplayRefreshRate();
             if (process.platform === 'linux' && !configPath) {
                 // On Linux, electron-libmpv's default hdr-compute-peak=yes + lanczos scaling
                 // heavily stalls integrated GPUs (e.g. Intel UHD) on 4K 10-bit HDR streams.
@@ -413,6 +423,7 @@ class MpvPlayerController {
                     this.displaySupportsHdr
                 );
             }
+            this.syncDisplayRefreshRate(win);
         };
 
         const scheduleResizeSync = () => {
@@ -549,10 +560,48 @@ class MpvPlayerController {
         };
     }
 
+    private detectDisplayRefreshRate(win?: BrowserWindow | null): number {
+        try {
+            const targetWin = win && !win.isDestroyed()
+                ? win
+                : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+            const display = targetWin
+                ? screen.getDisplayMatching(targetWin.getBounds())
+                : screen.getPrimaryDisplay();
+            const freq = display?.displayFrequency;
+            if (typeof freq === 'number' && Number.isFinite(freq) && freq >= 10 && freq <= 1000) {
+                if (process.platform === 'win32') {
+                    if (freq === 59) return 60000 / 1001;
+                    if (freq === 119) return 120000 / 1001;
+                    if (freq === 239) return 240000 / 1001;
+                }
+                return freq;
+            }
+        } catch (err) {
+            logger.warn(`Failed to query display refresh rate: ${err}`);
+        }
+        return 60;
+    }
+
+    private syncDisplayRefreshRate(win?: BrowserWindow | null): void {
+        if (!this.mpv || !this.available || this.hasUserDisplayFpsOverride) return;
+        const nextRate = this.detectDisplayRefreshRate(win);
+        if (Math.abs(nextRate - this.displayRefreshRate) < 0.001) return;
+        this.displayRefreshRate = nextRate;
+        try {
+            this.mpv.property('display-fps-override', nextRate);
+        } catch (err) {
+            logger.warn(`Failed to set display-fps-override=${nextRate}: ${err}`);
+        }
+    }
+
     private applyFrameInterpolation(): void {
         if (!this.mpv || !this.available) return;
+        const info = this.mpv.getBackendInfo();
+        const canInterpolate = this.frameInterpolationEnabled && info.sharedTexture && !this.softwareFallbackTriggered;
         try {
-            if (this.frameInterpolationEnabled) {
+            if (canInterpolate) {
+                this.syncDisplayRefreshRate();
                 this.mpv.property('video-sync', 'display-resample');
                 this.mpv.property('interpolation', 'yes');
                 this.mpv.property('tscale', 'oversample');
@@ -1552,6 +1601,14 @@ class MpvPlayerController {
         if (this.softwareFallbackTriggered || !this.mpv) return;
         this.softwareFallbackTriggered = true;
         logger.warn(`Switching embedded libmpv to software frame fallback: ${reason}`);
+        if (this.frameInterpolationEnabled) {
+            try {
+                this.mpv.property('interpolation', 'no');
+                this.mpv.property('video-sync', 'audio');
+            } catch {
+                // Ignore property errors during fallback transition
+            }
+        }
         this.mpv.enableSoftwareFallback();
     }
 }

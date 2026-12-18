@@ -13,6 +13,71 @@ export const SETTINGS_STYLES = `
 .enhanced-open .enhanced-page-container { display: block; }
 .enhanced-open [class*="pane-"] > :not(.enhanced-page-container) { display: none !important; }
 
+:where(.enhanced-page) {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    width: 100%;
+    max-width: 52rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+    box-sizing: border-box;
+}
+:where(.enhanced-head) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+:where(.enhanced-title) {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+}
+:where(.enhanced-category) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+:where(.enhanced-category-heading) {
+    display: flex;
+    align-items: center;
+}
+:where(.enhanced-category-title) {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+}
+
+.enhanced-back-link {
+    display: none;
+    align-items: center;
+    gap: 0.35rem;
+    align-self: flex-start;
+    padding: 0.35rem 0.75rem 0.35rem 0.4rem;
+    margin-bottom: 0.25rem;
+    border-radius: var(--border-radius, 0.75rem);
+    color: var(--foreground-color-secondary, rgba(255, 255, 255, 0.7));
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.15s, background-color 0.15s;
+}
+.enhanced-back-link:hover {
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+    background: var(--surface-background-color, var(--overlay-color, rgba(255, 255, 255, 0.08)));
+}
+.enhanced-back-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+}
+[class*="settings-content-"]:not(:has(> nav)) .enhanced-back-link {
+    display: inline-flex;
+}
+
 #enhanced[data-show="themes"] > .enhanced-category:not([data-category="themes"]),
 #enhanced[data-show="plugins"] > .enhanced-category:not([data-category="plugins"]),
 #enhanced[data-show="marketplace"] > .enhanced-category:not([data-category="marketplace"]),
@@ -226,6 +291,9 @@ export const SETTINGS_STYLES = `
     #enhanced-plugins-list,
     #enhanced-themes-list {
         grid-template-columns: 1fr;
+    }
+    .enhanced-option {
+        flex-wrap: wrap;
     }
 }
 .enhanced-toolbar-row {
