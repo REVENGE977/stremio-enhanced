@@ -77,7 +77,7 @@ If you are interested in this project, check out my Rust forks of [stremio-linux
    *(This community-made plugin is by TheIntroDB and can be found in [TheIntroDB/stremio-enhanced-plugin](https://github.com/TheIntroDB/stremio-enhanced-plugin))*
 
   - Example: **Dual Subtitles** – Display two subtitle tracks simultaneously (secondary subtitles), ideal for bilingual viewing or language learning.
-   [![secondary_subtitles](./images/secondary_subtitles.jpg)](https://github.com/REVENGE977/Stremio-Dual-Subtitles)
+   [![secondary_subtitles](./images/secondary_subtitles.png)](https://github.com/REVENGE977/Stremio-Dual-Subtitles)
    *(Requires the [Stremio-Dual-Subtitles](https://github.com/REVENGE977/Stremio-Dual-Subtitles) plugin)*
 
 - **Upscale Shaders** – Built-in GLSL shader presets including **Anime4K**, **FSRCNNX**, **ArtCNN**, and **AMD FidelityFX CAS Sharpen**. Switch shaders live during playback with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd>.
@@ -91,6 +91,7 @@ If you are interested in this project, check out my Rust forks of [stremio-linux
 - **Stats for Nerds Overlay** – Press <kbd>I</kbd> during playback for live codec, HDR, hardware decoding, and cache/stream telemetry.
 
 - **Built-in Toggleable Discord Rich Presence** – Show what you're watching on Discord with an easy-to-toggle Rich Presence feature.  
+  
   ![discordpresence](./images/discordrichpresence.png)   
 
 ## 📥 Downloads
