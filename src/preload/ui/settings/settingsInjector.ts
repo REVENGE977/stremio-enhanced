@@ -10,11 +10,9 @@ import ExtractMetaData from "../../../utils/ExtractMetaData";
 import { getDefaultThemeTemplate } from "../../../components/default-theme/defaultTheme";
 import { getAboutCategoryTemplate } from "../../../components/about-category/aboutCategory";
 import { STORAGE_KEYS, SELECTORS, FILE_EXTENSIONS, IPC_CHANNELS } from "../../../constants";
-import { getThemeIcon, getPluginIcon, getMarketplaceIcon, getPlayerIcon, getControllerIcon, getAboutIcon } from "../../../utils/icons";
+import { getThemeIcon, getPluginIcon, getMarketplaceIcon, getPlayerIcon, getControllerIcon, getAboutIcon, getUpdateIcon } from "../../../utils/icons";
 import { getTransparencyStatus } from "../titleBar";
 import {
-    setupCheckUpdatesButton,
-    setupCheckUpdatesOnStartupToggle,
     setupDiscordRpcToggle,
     setupTransparencyToggle,
     setupCloseToTrayToggle,
@@ -31,7 +29,6 @@ function writeAbout(): void {
     Helpers.waitForElm(SELECTORS.ABOUT_CATEGORY).then(async () => {
         const isTransparencyEnabled = await getTransparencyStatus();
         const currentVersion = Updater.getCurrentVersion();
-        const checkForUpdatesOnStartup = localStorage.getItem(STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP) === "true";
         const discordRpc = localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) === "true";
         const autokillService = localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false";
         const hardwareAcceleration = await gpuRendererAPI.getHardwareAcceleration();
@@ -44,7 +41,7 @@ function writeAbout(): void {
         const aboutCategory = document.querySelector(SELECTORS.ABOUT_CATEGORY);
         if (aboutCategory) {
             aboutCategory.innerHTML += getAboutCategoryTemplate(
-                currentVersion, checkForUpdatesOnStartup, discordRpc, isTransparencyEnabled, autokillService, hardwareAcceleration, currentExternalPlayer, vlcCustomPath, mpvCustomPath, potplayerCustomPath, closeToTray
+                currentVersion, discordRpc, isTransparencyEnabled, autokillService, hardwareAcceleration, currentExternalPlayer, vlcCustomPath, mpvCustomPath, potplayerCustomPath, closeToTray
             );
         }
     }).catch(err => logger.error("Failed to write about section: " + err));
@@ -79,13 +76,15 @@ export function checkSettings() {
         { id: "marketplace", label: "Marketplace", icon: getMarketplaceIcon(), summary: "Browse community themes and plugins" },
         { id: "player", label: "Player", icon: getPlayerIcon(), summary: "Thumbnails, chapters, shaders, and playback" },
         { id: "controller", label: "Controller", icon: getControllerIcon(), summary: "Gamepad navigation and bindings" },
-        { id: "about", label: "About", icon: getAboutIcon(), summary: "Version, updates, and app preferences" },
+        { id: "updates", label: "Client Updates", icon: getUpdateIcon(), summary: "Check for updates and view release notes" },
+        { id: "about", label: "About", icon: getAboutIcon(), summary: "Version and app preferences" },
     ]);
     settingsBuilder.addCategory("Themes", "enhanced", getThemeIcon(), "themes");
     settingsBuilder.addCategory("Plugins", "enhanced", getPluginIcon(), "plugins");
     settingsBuilder.addCategory("Community Marketplace", "enhanced", getMarketplaceIcon(), "marketplace");
     settingsBuilder.addCategory("Player", "enhanced", getPlayerIcon(), "player");
     settingsBuilder.addCategory("Controller", "enhanced", getControllerIcon(), "controller");
+    settingsBuilder.addCategory("Client Updates", "enhanced", getUpdateIcon(), "updates");
     settingsBuilder.addCategory("About", "enhanced", getAboutIcon(), "about");
     
     settingsBuilder.addButton("Open Themes Folder", "openthemesfolderBtn", SELECTORS.THEMES_CATEGORY, "themes");
@@ -95,8 +94,6 @@ export function checkSettings() {
     ], SELECTORS.PLUGINS_CATEGORY, "plugins");
     
     writeAbout();
-    setupCheckUpdatesButton();
-    setupCheckUpdatesOnStartupToggle();
     setupDiscordRpcToggle();
     setupCloseToTrayToggle();
     setupTransparencyToggle();

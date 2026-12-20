@@ -8,29 +8,6 @@ import { gpuRendererAPI } from "../../api/gpuRenderer";
 import { externalPlayerAPI } from "../../api/externalPlayer";
 import { alertAPI } from "../../api/alert";
 
-export function setupCheckUpdatesButton(): void {
-    Helpers.waitForElm('#checkforupdatesBtn').then(() => {
-        const btn = document.getElementById("checkforupdatesBtn");
-        btn?.addEventListener("click", async () => {
-            if (btn) btn.style.pointerEvents = "none";
-            ipcRenderer.send(IPC_CHANNELS.UPDATE_CHECK_USER);
-            if (btn) btn.style.pointerEvents = "all";
-        });
-    }).catch(() => {});
-}
-
-export function setupCheckUpdatesOnStartupToggle(): void {
-    Helpers.waitForElm('#checkForUpdatesOnStartup').then(() => {
-        const toggle = document.getElementById("checkForUpdatesOnStartup");
-        toggle?.addEventListener("click", () => {
-            toggle.classList.toggle(CLASSES.CHECKED);
-            const isChecked = toggle.classList.contains(CLASSES.CHECKED);
-            logger.info(`Check for updates on startup toggled ${isChecked ? "ON" : "OFF"}`);
-            localStorage.setItem(STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP, isChecked ? "true" : "false");
-        });
-    }).catch(() => {});
-}
-
 export function setupDiscordRpcToggle(): void {
     Helpers.waitForElm('#discordrichpresence').then(() => {
         const toggle = document.getElementById("discordrichpresence");

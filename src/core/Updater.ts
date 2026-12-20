@@ -1,86 +1,142 @@
 import { homedir } from "os";
 import { shell } from "electron"
-import { readFileSync, writeFileSync } from "fs";
+import { createWriteStream, readFileSync, unlinkSync } from "fs";
 import { getLogger } from "../utils/logger";
 import { join } from "path";
-import { getUpdateModalTemplate } from "../components/update-modal/updateModal";
 import { URLS } from "../constants";
 import Helpers from "../utils/Helpers";
+
+export interface GitHubReleaseAsset {
+    name: string;
+    browser_download_url: string;
+}
+
+export interface LatestClientRelease {
+    version: string;
+    releaseUrl: string;
+    tagName?: string;
+    releaseName?: string;
+    publishedAt?: string;
+    body?: string;
+    assets?: GitHubReleaseAsset[];
+}
 
 class Updater {
     private static logger = getLogger("Updater");
     private static versionCache: string | null = null;
+    private static latestReleaseCache: LatestClientRelease | null = null;
 
-    /**
-     * Check for updates and show update modal if available
-     * @param showNoUpdatePrompt - Whether to show a message if no update is available
-     */
-    public static async checkForUpdates(showNoUpdatePrompt: boolean): Promise<boolean> {
-        if (process.env.FLATPAK_ID) {
-            if (showNoUpdatePrompt) {
-                const currentVersion = this.getCurrentVersion();
-                await Helpers.showAlert(
-                    "info",
-                    "Managed by Flatpak",
-                    `You're running Stremio Enhanced v${currentVersion} as a Flatpak.\n\nUpdates are delivered through Flathub / your software center (or via: flatpak update io.github.revenge977.stremio-enhanced).`,
-                    ["OK"]
-                );
-            }
-            return false;
-        }
-        try {
-            const latestVersion = await this.getLatestVersion();
-            const currentVersion = this.getCurrentVersion();
-            
-            if (Helpers.isNewerVersion(latestVersion, currentVersion)) {
-                this.logger.info(`Update available: v${latestVersion} (current: v${currentVersion})`);
-                
-                const modalsContainer = document.getElementsByClassName("modals-container")[0];
-                if (modalsContainer) {
-                    modalsContainer.innerHTML = await getUpdateModalTemplate(currentVersion, latestVersion);
-                    
-                    let downloadBtn = document.getElementById("download-update")
-                    downloadBtn?.addEventListener("click", () => {
-                        this.downloadAndExecuteUpdate(downloadBtn as HTMLElement);
-                    })
-                }
-                return true;
-            } else if (showNoUpdatePrompt) {
-                await Helpers.showAlert(
-                    "info", 
-                    "No update available!", 
-                    `You're running the latest version (v${currentVersion}).`, 
-                    ["OK"]
-                );
-            }
-            return false;
-        } catch (error) {
-            this.logger.error(`Failed to check for updates: ${(error as Error).message}`);
-            if (showNoUpdatePrompt) {
-                await Helpers.showAlert(
-                    "error",
-                    "Update check failed",
-                    "Could not check for updates. Please check your internet connection.",
-                    ["OK"]
-                );
-            }
-            return false;
-        }
+    public static getLatestClientRelease(): LatestClientRelease | null {
+        return this.latestReleaseCache;
     }
 
     /**
-     * Fetch the latest version from GitHub
+     * Extract a client version token (e.g. "1.3.1" or "5.0.27-enhanced.3") from a string.
      */
-    public static async getLatestVersion(): Promise<string> {
-        const response = await fetch(URLS.VERSION_CHECK);
-        
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    public static extractVersionToken(raw?: string | null): string | null {
+        if (!raw) return null;
+        const match = raw.trim().match(/\bv?(\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9._-]+)?)\b/i);
+        return match && match[1] ? match[1] : null;
+    }
+
+    /**
+     * Extract a version string from JSON release data or a plain version file.
+     */
+    public static extractClientVersionFromRemote(content: string): string | null {
+        const trimmed = content.trim();
+        if (!trimmed) return null;
+
+        if (trimmed.startsWith("{")) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                const fromVersion = this.extractVersionToken(typeof parsed.version === "string" ? parsed.version : null);
+                if (fromVersion) return fromVersion;
+
+                const fromReleaseName = this.extractVersionToken(typeof parsed.name === "string" ? parsed.name : null);
+                if (fromReleaseName) return fromReleaseName;
+
+                const fromTagName = this.extractVersionToken(typeof parsed.tag_name === "string" ? parsed.tag_name : null);
+                if (fromTagName) return fromTagName;
+            } catch {
+                // Fall through to plain text parsing
+            }
         }
-        
-        const version = (await response.text()).trim();
-        this.logger.info(`Latest version available: v${version}`);
-        return version;
+
+        for (const line of trimmed.split(/\r?\n/)) {
+            const l = line.trim();
+            if (!l || l.startsWith("#")) continue;
+            if (/^v?\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9._-]+)?$/.test(l)) {
+                return l.replace(/^v/i, "");
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Fetch the latest client release metadata (including patch notes and assets)
+     * from GitHub Releases, falling back to the raw version file.
+     */
+    public static async fetchLatestClientRelease(): Promise<LatestClientRelease | null> {
+        let bestCandidate: LatestClientRelease | null = null;
+        let releaseCandidate: LatestClientRelease | null = null;
+
+        try {
+            const response = await fetch(URLS.RELEASES_API, { cache: "no-store" });
+            if (response.ok) {
+                const data = await response.json();
+                if (data && !data.draft) {
+                    const version =
+                        this.extractVersionToken(typeof data.name === "string" ? data.name : null) ||
+                        this.extractVersionToken(typeof data.tag_name === "string" ? data.tag_name : null);
+                    if (version) {
+                        const releaseUrl =
+                            typeof data.html_url === "string" && data.html_url.trim()
+                                ? data.html_url.trim()
+                                : URLS.RELEASES_PAGE;
+                        releaseCandidate = {
+                            version,
+                            releaseUrl,
+                            tagName: typeof data.tag_name === "string" ? data.tag_name : undefined,
+                            releaseName: typeof data.name === "string" ? data.name : undefined,
+                            publishedAt: typeof data.published_at === "string" ? data.published_at : undefined,
+                            body: typeof data.body === "string" ? data.body : undefined,
+                            assets: Array.isArray(data.assets) ? data.assets : undefined,
+                        };
+                        bestCandidate = releaseCandidate;
+                    }
+                }
+            }
+        } catch (error) {
+            this.logger.warn(`Failed to fetch latest release from API: ${(error as Error).message}`);
+        }
+
+        try {
+            const response = await fetch(URLS.VERSION_CHECK, { cache: "no-store" });
+            if (response.ok) {
+                const text = await response.text();
+                const version = this.extractClientVersionFromRemote(text);
+                if (version && (!bestCandidate || Helpers.isNewerVersion(version, bestCandidate.version))) {
+                    bestCandidate = {
+                        version,
+                        releaseUrl: releaseCandidate?.releaseUrl || URLS.RELEASES_PAGE,
+                        tagName: releaseCandidate?.tagName,
+                        releaseName: releaseCandidate?.releaseName,
+                        publishedAt: releaseCandidate?.publishedAt,
+                        body: releaseCandidate?.body,
+                        assets: releaseCandidate?.assets,
+                    };
+                }
+            }
+        } catch (error) {
+            this.logger.warn(`Failed to fetch version file: ${(error as Error).message}`);
+        }
+
+        if (bestCandidate) {
+            this.latestReleaseCache = bestCandidate;
+            this.logger.info(`Latest version available: v${bestCandidate.version}`);
+        }
+        return bestCandidate;
     }
 
     /**
@@ -103,46 +159,39 @@ class Updater {
         }
     }
 
-    /**
-     * Fetch release notes from GitHub API
-     */
-    public static async getReleaseNotes(): Promise<string> {
-        try {
-            const response = await fetch(URLS.RELEASES_API);
-            
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            }
-            
-            const data = await response.json();
-            return data.body || "No release notes available.";
-        } catch (error) {
-            this.logger.error(`Failed to fetch release notes: ${(error as Error).message}`);
-            return "Could not load release notes.";
-        }
-    }
-
-    public static async downloadAndExecuteUpdate(btnElement: HTMLElement): Promise<void> {
+    public static async downloadAndExecuteUpdate(btnElement: HTMLElement, cachedAssets?: GitHubReleaseAsset[]): Promise<void> {
+        let filePath: string | null = null;
         try {
             btnElement.innerText = "Finding Download...";
             btnElement.style.pointerEvents = "none";
 
-            const asset = await this.getDownloadUrl();
+            const asset = await this.getDownloadUrl(cachedAssets);
             if (!asset) {
                 throw new Error("Could not find a valid download for your Operating System.");
             }
 
             this.logger.info(`Downloading update: ${asset.name}...`);
             btnElement.innerText = "Downloading...";
-            
+
             const downloadsPath = join(homedir(), 'Downloads');
-            const filePath = join(downloadsPath, asset.name);
+            filePath = join(downloadsPath, asset.name);
 
             const response = await fetch(asset.url);
             if (!response.ok) throw new Error(`Download failed: ${response.statusText}`);
-            
-            const buffer = Buffer.from(await response.arrayBuffer());
-            writeFileSync(filePath, buffer);
+
+            const contentLengthHeader = response.headers.get("content-length");
+            const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
+            const hasTotal = Number.isFinite(totalBytes) && totalBytes > 0;
+
+            await this.streamResponseToFile(response, filePath, (downloadedBytes) => {
+                if (hasTotal) {
+                    const pct = Math.min(100, Math.floor((downloadedBytes / totalBytes) * 100));
+                    btnElement.innerText = `Downloading... ${pct}%`;
+                } else {
+                    const mb = (downloadedBytes / (1024 * 1024)).toFixed(1);
+                    btnElement.innerText = `Downloading... ${mb} MB`;
+                }
+            });
 
             this.logger.info(`Download complete: ${filePath}`);
             btnElement.innerText = "Downloaded!";
@@ -151,48 +200,114 @@ class Updater {
 
             if (isSetupOrMac) {
                 this.logger.info("Installer or DMG detected. Executing/Mounting...");
-                shell.openPath(filePath); 
+                shell.openPath(filePath);
             } else {
                 this.logger.info("Non-setup file detected. Highlighting in file explorer...");
-                shell.showItemInFolder(filePath); 
+                shell.showItemInFolder(filePath);
             }
 
         } catch (error) {
+            if (filePath) {
+                try { unlinkSync(filePath); } catch { /* ignore cleanup errors */ }
+            }
             this.logger.error(`Update failed: ${(error as Error).message}`);
             btnElement.innerText = "Download Failed";
             btnElement.style.pointerEvents = "auto";
         }
     }
 
-    private static async getDownloadUrl(): Promise<{ url: string, name: string } | null> {
+    private static async streamResponseToFile(
+        response: Response,
+        filePath: string,
+        onProgress: (downloadedBytes: number) => void
+    ): Promise<void> {
+        const writeStream = createWriteStream(filePath);
+        const streamDone = new Promise<void>((resolve, reject) => {
+            writeStream.on("finish", resolve);
+            writeStream.on("error", reject);
+        });
+
         try {
-            const response = await fetch(URLS.RELEASES_API);
-            if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            
-            const data = await response.json();
-            const assets = data.assets;
-            
+            if (!response.body) {
+                const buffer = Buffer.from(await response.arrayBuffer());
+                writeStream.write(buffer);
+                onProgress(buffer.byteLength);
+                writeStream.end();
+                await streamDone;
+                return;
+            }
+
+            const reader = response.body.getReader();
+            let downloadedBytes = 0;
+            let lastUpdateAt = 0;
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value || value.byteLength === 0) continue;
+
+                if (!writeStream.write(value)) {
+                    await new Promise<void>((resolve) => writeStream.once("drain", resolve));
+                }
+
+                downloadedBytes += value.byteLength;
+                const now = Date.now();
+                if (now - lastUpdateAt >= 100) {
+                    lastUpdateAt = now;
+                    onProgress(downloadedBytes);
+                }
+            }
+
+            onProgress(downloadedBytes);
+            writeStream.end();
+            await streamDone;
+        } catch (error) {
+            writeStream.destroy();
+            throw error;
+        }
+    }
+
+    private static async getDownloadUrl(cachedAssets?: GitHubReleaseAsset[]): Promise<{ url: string, name: string } | null> {
+        try {
+            let assets: GitHubReleaseAsset[] = cachedAssets ?? [];
+            if (assets.length === 0) {
+                const response = await fetch(URLS.RELEASES_API);
+                if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+
+                const data = await response.json();
+                assets = Array.isArray(data.assets) ? data.assets : [];
+            }
+
             const currentPlatform = process.platform;
             const currentArch = process.arch;
-            
-            let targetAsset;
+
+            let targetAsset: GitHubReleaseAsset | undefined;
 
             if (currentPlatform === "win32") {
-                targetAsset = assets.find((a: any) => a.name.includes("Setup") && a.name.endsWith(".exe")) 
-                           || assets.find((a: any) => a.name.endsWith(".exe"));
-            } 
+                const isArm64 = (a: GitHubReleaseAsset) => a.name.toLowerCase().includes("arm64");
+                if (currentArch === "arm64") {
+                    targetAsset = assets.find((a) => isArm64(a) && a.name.includes("Setup") && a.name.endsWith(".exe"))
+                        || assets.find((a) => isArm64(a) && a.name.endsWith(".exe"))
+                        // Fall back to x64 installer on Windows ARM64 (emulated) when no native arm64 build exists
+                        || assets.find((a) => !isArm64(a) && a.name.includes("Setup") && a.name.endsWith(".exe"))
+                        || assets.find((a) => !isArm64(a) && a.name.endsWith(".exe"));
+                } else {
+                    targetAsset = assets.find((a) => !isArm64(a) && a.name.includes("Setup") && a.name.endsWith(".exe"))
+                        || assets.find((a) => !isArm64(a) && a.name.endsWith(".exe"));
+                }
+            }
             else if (currentPlatform === "darwin") {
                 if (currentArch === "arm64") {
-                    targetAsset = assets.find((a: any) => a.name.includes("arm64") && a.name.endsWith(".dmg"));
+                    targetAsset = assets.find((a) => a.name.includes("arm64") && a.name.endsWith(".dmg"));
                 } else {
-                    targetAsset = assets.find((a: any) => !a.name.includes("arm64") && a.name.endsWith(".dmg"));
+                    targetAsset = assets.find((a) => !a.name.includes("arm64") && a.name.endsWith(".dmg"));
                 }
-            } 
+            }
             else if (currentPlatform === "linux") {
                 if (currentArch === "arm64") {
-                    targetAsset = assets.find((a: any) => a.name.includes("arm64") && a.name.endsWith(".AppImage"));
+                    targetAsset = assets.find((a) => a.name.includes("arm64") && a.name.endsWith(".AppImage"));
                 } else {
-                    targetAsset = assets.find((a: any) => !a.name.includes("arm64") && a.name.endsWith(".AppImage"));
+                    targetAsset = assets.find((a) => !a.name.includes("arm64") && a.name.endsWith(".AppImage"));
                 }
             }
 

@@ -1,0 +1,138 @@
+<div data-focus-lock-disabled="false" class="addon-details-modal-container-aBFaQ modal-container-OuxEF modal-container" id="{{ modalId }}" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 999999; display: flex; justify-content: center; align-items: center; background-color: rgba(0, 0, 0, 0.75); box-sizing: border-box;">
+    <div class="modal-dialog-container-DZMKq" style="width: 92%; max-width: 920px; height: auto; max-height: 85vh; display: flex !important; flex-direction: column !important; background: #16152b; border-radius: 0.75rem; overflow: hidden !important; box-shadow: 0 10px 40px rgba(0,0,0,0.7); border: 1px solid rgba(255,255,255,0.15); box-sizing: border-box !important;">
+        <div class="modal-dialog-content-Xgv7Z" style="display: flex !important; flex-direction: column !important; max-height: 85vh !important; box-sizing: border-box !important; min-height: 0 !important; flex: 1 1 auto !important; overflow: hidden !important;">
+            <div class="title-container-v2mmF" style="padding: 20px 24px 14px 24px; font-size: 1.25rem; font-weight: bold; color: white; border-bottom: 1px solid rgba(255,255,255,0.08); flex-shrink: 0 !important; box-sizing: border-box !important;">{{ title }}</div>
+
+            <div class="body-container-H80dD modal-dialog-message-scroll" tabindex="0" style="padding: 18px 24px; overflow-y: auto !important; overflow-x: hidden !important; flex: 1 1 auto !important; min-height: 0 !important; max-height: 52vh !important; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.35) rgba(0,0,0,0.2); box-sizing: border-box !important; overscroll-behavior: contain; outline: none;">
+                <div class="addon-details-container-VdGrt" style="width: 100%; box-sizing: border-box;">
+                    <div class="section-container-N6QHW" style="width: 100%; line-height: 1.6; font-size: 0.95rem; color: #ddd; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text;">{{ message }}</div>
+                </div>
+            </div>
+
+            <div class="buttons-container-e_JoR" style="padding: 14px 24px 18px 24px; display: flex !important; justify-content: flex-end !important; align-items: center !important; gap: 10px !important; flex-wrap: wrap !important; border-top: 1px solid rgba(255,255,255,0.08); background: rgba(0,0,0,0.25); flex-shrink: 0 !important; box-sizing: border-box !important;">
+                {{ buttonsHtml }}
+            </div>
+        </div>
+    </div>
+    <style>
+        #{{ modalId }} .modal-dialog-message-scroll::-webkit-scrollbar {
+            width: 8px !important;
+        }
+        #{{ modalId }} .modal-dialog-message-scroll::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.25) !important;
+            border-radius: 4px;
+        }
+        #{{ modalId }} .modal-dialog-message-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.35) !important;
+            border-radius: 4px;
+        }
+        #{{ modalId }} .modal-dialog-message-scroll::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.6) !important;
+        }
+        #{{ modalId }} .enhanced-markdown {
+            font-size: 0.93rem;
+            line-height: 1.6;
+            color: #d4d4d8;
+            overflow: visible !important;
+        }
+        #{{ modalId }} .enhanced-markdown > :first-child { margin-top: 0; }
+        #{{ modalId }} .enhanced-markdown > :last-child { margin-bottom: 0; }
+        #{{ modalId }} .enhanced-markdown h1,
+        #{{ modalId }} .enhanced-markdown h2,
+        #{{ modalId }} .enhanced-markdown h3,
+        #{{ modalId }} .enhanced-markdown h4,
+        #{{ modalId }} .enhanced-markdown h5,
+        #{{ modalId }} .enhanced-markdown h6 {
+            color: #fff;
+            font-weight: 700;
+            line-height: 1.3;
+            margin: 14px 0 6px;
+            overflow: visible !important;
+        }
+        #{{ modalId }} .enhanced-markdown h1 { font-size: 1.25rem; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px; }
+        #{{ modalId }} .enhanced-markdown h2 { font-size: 1.1rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 3px; }
+        #{{ modalId }} .enhanced-markdown h3 { font-size: 1rem; }
+        #{{ modalId }} .enhanced-markdown h4 { font-size: 0.94rem; }
+        #{{ modalId }} .enhanced-markdown p { margin: 6px 0; overflow: visible !important; }
+        #{{ modalId }} .enhanced-markdown ul,
+        #{{ modalId }} .enhanced-markdown ol {
+            display: block !important;
+            overflow: visible !important;
+            margin: 6px 0 10px 0 !important;
+            padding: 0 0 0 1.5rem !important;
+        }
+        #{{ modalId }} .enhanced-markdown ul { list-style: disc outside !important; list-style-type: disc !important; }
+        #{{ modalId }} .enhanced-markdown ol { list-style: decimal outside !important; list-style-type: decimal !important; }
+        #{{ modalId }} .enhanced-markdown li {
+            display: list-item !important;
+            overflow: visible !important;
+            list-style: inherit !important;
+            list-style-type: inherit !important;
+            margin: 4px 0 !important;
+            color: #e4e4e7;
+        }
+        #{{ modalId }} .enhanced-markdown li::marker {
+            color: rgba(255, 255, 255, 0.72);
+        }
+        #{{ modalId }} .enhanced-markdown li > ul { list-style-type: circle !important; margin: 3px 0 3px 0 !important; }
+        #{{ modalId }} .enhanced-markdown li > ol { margin: 3px 0 3px 0 !important; }
+        #{{ modalId }} .enhanced-markdown a { color: #a78bfa; text-decoration: underline; }
+        #{{ modalId }} .enhanced-markdown code {
+            background: rgba(255,255,255,0.1);
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-size: 0.86em;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+        #{{ modalId }} .enhanced-markdown pre {
+            background: rgba(0,0,0,0.4);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 6px;
+            padding: 10px 12px;
+            overflow-x: auto;
+            white-space: pre;
+            margin: 8px 0;
+        }
+        #{{ modalId }} .enhanced-markdown pre code {
+            background: transparent;
+            padding: 0;
+            font-size: 0.85rem;
+        }
+        #{{ modalId }} .enhanced-markdown blockquote {
+            margin: 8px 0;
+            padding: 4px 12px;
+            border-left: 3px solid rgba(167,139,250,0.65);
+            color: rgba(255,255,255,0.72);
+            background: rgba(255,255,255,0.03);
+            border-radius: 0 4px 4px 0;
+        }
+        #{{ modalId }} .enhanced-markdown hr {
+            border: none;
+            border-top: 1px solid rgba(255,255,255,0.12);
+            margin: 12px 0;
+        }
+        #{{ modalId }} .enhanced-markdown table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 8px 0;
+            font-size: 0.88rem;
+        }
+        #{{ modalId }} .enhanced-markdown th,
+        #{{ modalId }} .enhanced-markdown td {
+            border: 1px solid rgba(255,255,255,0.12);
+            padding: 6px 10px;
+            text-align: left;
+        }
+        #{{ modalId }} .enhanced-markdown th {
+            background: rgba(255,255,255,0.06);
+            color: #fff;
+            font-weight: 600;
+        }
+        #{{ modalId }} .enhanced-markdown img {
+            max-width: 100%;
+            height: auto;
+            border-radius: 6px;
+            margin: 6px 0;
+        }
+    </style>
+</div>

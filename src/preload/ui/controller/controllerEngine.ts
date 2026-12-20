@@ -33,13 +33,13 @@ const PLAYER_DRAWER_SELECTOR = [
     '[class*="modal-dialog-container-"]',
     '#enhanced-shader-overlay',
     '#enhanced-controller-select-modal',
-    '#updateModalContainer',
+    '[id^="alert-modal-"]',
 ].join(", ");
 
 const MODAL_SELECTOR = [
     '#enhanced-controller-select-modal',
     '[class*="modal-dialog-container-"]',
-    '#updateModalContainer',
+    '[id^="alert-modal-"]',
     '[id$="-settings-modal"]',
     '[id^="enhanced-prompt-modal"]',
     '[class*="modals-container-"] > *',

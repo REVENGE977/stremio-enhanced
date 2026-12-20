@@ -3,7 +3,6 @@ import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer } from '../../interfaces/Ex
 
 export function getAboutCategoryTemplate(
     version: string,
-    checkForUpdatesOnStartup: boolean,
     discordRichPresence: boolean,
     enableTransparentThemes: boolean,
     autokillService: boolean = true,
@@ -18,7 +17,6 @@ export function getAboutCategoryTemplate(
 
     template = template
         .replace("{{ version }}", version)
-        .replace("{{ checkForUpdatesOnStartup }}", checkForUpdatesOnStartup ? "checked" : "")
         .replace("{{ discordrichpresence }}", discordRichPresence ? "checked" : "")
         .replace("{{ closeToTray }}", closeToTray ? "checked" : "")
         .replace("{{ enableTransparentThemes }}", enableTransparentThemes ? "checked" : "")

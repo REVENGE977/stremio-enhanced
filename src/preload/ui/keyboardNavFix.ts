@@ -36,19 +36,19 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     };
 
     const FOCUSABLE_SELECTOR = [
-        'a[href]',
-        'button:not([disabled])',
-        'input:not([disabled]):not([type="hidden"])',
-        'select:not([disabled])',
-        'textarea:not([disabled])',
-        '[tabindex]:not([tabindex="-1"])',
-        '[role="button"]:not([aria-disabled="true"])',
-        '[role="switch"]:not([aria-disabled="true"])'
+        'a[href]:not([tabindex="-1"]):not([data-gamepad-skip])',
+        'button:not([disabled]):not([tabindex="-1"]):not([data-gamepad-skip])',
+        'input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]):not([data-gamepad-skip])',
+        'select:not([disabled]):not([tabindex="-1"]):not([data-gamepad-skip])',
+        'textarea:not([disabled]):not([tabindex="-1"]):not([data-gamepad-skip])',
+        '[tabindex]:not([tabindex="-1"]):not([data-gamepad-skip])',
+        '[role="button"]:not([aria-disabled="true"]):not([tabindex="-1"]):not([data-gamepad-skip])',
+        '[role="switch"]:not([aria-disabled="true"]):not([tabindex="-1"]):not([data-gamepad-skip])'
     ].join(', ');
 
     const CARD_CONTAINER_SELECTOR = [
         '[class*="meta-item-container-"]',
-        '[class*="meta-item-"]',
+        '[class*="meta-item-"]:not([class*="meta-item-link-"])',
         '[class*="video-container-"]',
         '[class*="addon-container-"]',
         '.marketplace-item-card',
@@ -68,7 +68,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         '[class*="statistics-menu-container-"]',
         '[class*="side-drawer-"]',
         '[class*="modal-dialog-container-"]',
-        '#updateModalContainer',
+        '[id^="alert-modal-"]',
         '[id$="-settings-modal"]',
         '[id^="enhanced-prompt-modal"]',
         '[class*="modals-container-"] > *'
@@ -78,6 +78,8 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     let patchedFocus = false;
     let lastInputWasNav = false;
     let lastNavTimestamp = 0;
+    let lastNavDir = null;
+    let lastNavOrigin = null;
     let pendingSpatialTarget = null;
     let lastContentFocus = null;
 
@@ -86,9 +88,99 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         return hash.startsWith('#/player') || hash.includes('/player/');
     }
 
-    function markNavInput() {
+    function markNavInput(dir, origin) {
         lastInputWasNav = true;
         lastNavTimestamp = Date.now();
+        if (dir !== undefined) {
+            lastNavDir = dir;
+        }
+        if (origin !== undefined) {
+            lastNavOrigin = origin;
+        }
+    }
+
+    function getInterfaceScale() {
+        const raw = parseFloat(
+            window.getComputedStyle(document.documentElement).getPropertyValue('--interface-scale')
+        );
+        return Number.isFinite(raw) && raw > 0 ? raw : 1;
+    }
+
+    function toInterfaceRect(rect, scale) {
+        if (scale === 1) {
+            return {
+                left: rect.left,
+                right: rect.right,
+                top: rect.top,
+                bottom: rect.bottom,
+                width: rect.width,
+                height: rect.height
+            };
+        }
+        return {
+            left: rect.left / scale,
+            right: rect.right / scale,
+            top: rect.top / scale,
+            bottom: rect.bottom / scale,
+            width: rect.width / scale,
+            height: rect.height / scale
+        };
+    }
+
+    function getHorizontalRowContainer(el) {
+        if (!(el instanceof Element)) return null;
+        const items = el.closest('[class*="meta-items-container-"]');
+        if (!items) return null;
+        const style = window.getComputedStyle(items);
+        const isScrollableX =
+            style.overflowX === 'auto' ||
+            style.overflowX === 'scroll' ||
+            style.overflowX === 'overlay';
+        const isSingleRowFlex =
+            (style.display === 'flex' || style.display === 'inline-flex') &&
+            style.flexDirection === 'row' &&
+            style.flexWrap !== 'wrap';
+        return (isScrollableX || isSingleRowFlex) ? items : null;
+    }
+
+    function findHorizontalRowCandidate(origin, row, dir) {
+        if (!(origin instanceof Element) || !(row instanceof Element)) return null;
+        if (dir !== 'left' && dir !== 'right') return null;
+        const candidates = Array.from(row.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+            (el) => el !== origin && isCandidateVisibleForSpatialNav(el)
+        );
+        if (!candidates.length) return null;
+
+        const originRect = origin.getBoundingClientRect();
+        const originCx = originRect.left + originRect.width / 2;
+        const originCy = originRect.top + originRect.height / 2;
+
+        let best = null;
+        let bestScore = Infinity;
+
+        for (let i = 0; i < candidates.length; i++) {
+            const el = candidates[i];
+            const r = el.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+
+            let primary = 0;
+            if (dir === 'right') {
+                if (cx <= originCx + 2) continue;
+                primary = Math.max(0, r.left - originRect.right) + (cx - originCx) * 0.25;
+            } else {
+                if (cx >= originCx - 2) continue;
+                primary = Math.max(0, originRect.left - r.right) + (originCx - cx) * 0.25;
+            }
+
+            const score = primary + Math.abs(cy - originCy) * 2;
+            if (score < bestScore) {
+                bestScore = score;
+                best = el;
+            }
+        }
+
+        return best;
     }
 
     function isActiveRouteElement(el) {
@@ -391,14 +483,15 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         return null;
     }
 
-    function getTopOverlayBottom() {
+    function getTopOverlayBottom(scale) {
+        const s = scale || 1;
         let maxBottom = 0;
         const bars = document.querySelectorAll('[class*="horizontal-nav-bar"], #title-bar');
         for (let i = 0; i < bars.length; i++) {
             const bar = bars[i];
             if (!isCandidateVisibleForSpatialNav(bar)) continue;
-            const r = bar.getBoundingClientRect();
-            if (r.height > 0 && r.top <= 40 && r.bottom < window.innerHeight * 0.35) {
+            const r = toInterfaceRect(bar.getBoundingClientRect(), s);
+            if (r.height > 0 && r.top <= 40 && r.bottom < (window.innerHeight / s) * 0.35) {
                 if (r.bottom > maxBottom) {
                     maxBottom = r.bottom;
                 }
@@ -438,45 +531,42 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     function smoothScrollElementIntoView(el) {
         if (!(el instanceof Element) || !el.isConnected || isPlayerRoute()) return;
 
-        const card = el.closest(CARD_CONTAINER_SELECTOR);
-        const elRect = el.getBoundingClientRect();
-        let frameRect = {
-            left: elRect.left,
-            right: elRect.right,
-            top: elRect.top,
-            bottom: elRect.bottom,
-            width: elRect.width,
-            height: elRect.height
-        };
+        const scale = getInterfaceScale();
+        const vpWidth = window.innerWidth / scale;
+        const vpHeight = window.innerHeight / scale;
+
+        const originRow = lastNavOrigin ? getHorizontalRowContainer(lastNavOrigin) : null;
+        const targetRow = getHorizontalRowContainer(el);
+        const stayHorizontalOnly =
+            (lastNavDir === 'left' || lastNavDir === 'right') &&
+            Boolean(originRow && targetRow && originRow === targetRow);
+
+        const card = el.closest('[class*="meta-item-container-"]') || el.closest(CARD_CONTAINER_SELECTOR);
+        let frameRect = toInterfaceRect(el.getBoundingClientRect(), scale);
 
         if (card && isCandidateVisibleForSpatialNav(card)) {
-            const cRect = card.getBoundingClientRect();
-            if (cRect.height <= window.innerHeight * 0.78 && cRect.width <= window.innerWidth * 0.85) {
-                frameRect = {
-                    left: cRect.left,
-                    right: cRect.right,
-                    top: cRect.top,
-                    bottom: cRect.bottom,
-                    width: cRect.width,
-                    height: cRect.height
-                };
+            const cRect = toInterfaceRect(card.getBoundingClientRect(), scale);
+            if (cRect.height <= vpHeight * 0.78 && cRect.width <= vpWidth * 0.85) {
+                frameRect = cRect;
             }
         }
 
         let headerExtraTop = 0;
-        const metaRow = (card || el).closest('[class*="meta-row-container-"]');
-        if (metaRow) {
-            const header = metaRow.querySelector('[class*="header-container-"], h2, h3');
-            if (header && isCandidateVisibleForSpatialNav(header)) {
-                const hRect = header.getBoundingClientRect();
-                if (hRect.bottom <= frameRect.top + 16 && frameRect.top - hRect.top <= 90) {
-                    headerExtraTop = Math.min(84, Math.max(0, Math.ceil(frameRect.top - hRect.top) + 12));
+        if (!stayHorizontalOnly) {
+            const metaRow = (card || el).closest('[class*="meta-row-container-"]');
+            if (metaRow) {
+                const header = metaRow.querySelector('[class*="header-container-"], h2, h3');
+                if (header && isCandidateVisibleForSpatialNav(header)) {
+                    const hRect = toInterfaceRect(header.getBoundingClientRect(), scale);
+                    if (hRect.bottom <= frameRect.top + 16 && frameRect.top - hRect.top <= 90) {
+                        headerExtraTop = Math.min(84, Math.max(0, Math.ceil(frameRect.top - hRect.top) + 12));
+                    }
                 }
             }
         }
 
         const isInsideTopBar = Boolean(el.closest('[class*="horizontal-nav-bar"], #title-bar'));
-        const overlayBottom = isInsideTopBar ? 0 : getTopOverlayBottom();
+        const overlayBottom = (isInsideTopBar || stayHorizontalOnly) ? 0 : getTopOverlayBottom(scale);
         const prefersReduced =
             typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -489,17 +579,20 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         const scrollers = getScrollableAncestors(el);
         for (let i = 0; i < scrollers.length; i++) {
             const { el: scroller, canY, canX, isRoot } = scrollers[i];
+            const allowY = canY && !stayHorizontalOnly;
+            if (!allowY && !canX) continue;
+
             const sRect = isRoot
-                ? { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
-                : scroller.getBoundingClientRect();
+                ? { left: 0, right: vpWidth, top: 0, bottom: vpHeight }
+                : toInterfaceRect(scroller.getBoundingClientRect(), scale);
 
             const visTop = overlayBottom > 0 ? Math.max(sRect.top, overlayBottom + 8) : sRect.top;
-            const visBottom = isRoot ? window.innerHeight : sRect.bottom;
+            const visBottom = isRoot ? vpHeight : sRect.bottom;
             const visLeft = isRoot ? 0 : sRect.left;
-            const visRight = isRoot ? window.innerWidth : sRect.right;
+            const visRight = isRoot ? vpWidth : sRect.right;
 
             let deltaY = 0;
-            if (canY) {
+            if (allowY) {
                 const topBoundary = visTop + padTop;
                 const bottomBoundary = visBottom - padBottom;
                 if (frameRect.top < topBoundary) {
@@ -526,23 +619,28 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
             const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
 
             let targetTop = scroller.scrollTop + deltaY;
-            if (deltaY < 0 && targetTop <= 100) targetTop = 0;
+            if (allowY && deltaY < 0 && targetTop <= 100) targetTop = 0;
             targetTop = Math.max(0, Math.min(maxScrollTop, targetTop));
 
             let targetLeft = scroller.scrollLeft + deltaX;
             if (deltaX < 0 && targetLeft <= 48) targetLeft = 0;
             targetLeft = Math.max(0, Math.min(maxScrollLeft, targetLeft));
 
-            const appliedY = targetTop - scroller.scrollTop;
-            const appliedX = targetLeft - scroller.scrollLeft;
+            const appliedY = allowY ? (targetTop - scroller.scrollTop) : 0;
+            const appliedX = canX ? (targetLeft - scroller.scrollLeft) : 0;
 
-            if (Math.abs(appliedX) < 1 && Math.abs(appliedY) < 1) continue;
+            const shouldScrollY = Math.abs(appliedY) >= 1;
+            const shouldScrollX = Math.abs(appliedX) >= 1;
+            if (!shouldScrollX && !shouldScrollY) continue;
 
             if (typeof scroller.scrollTo === 'function') {
-                scroller.scrollTo({ left: targetLeft, top: targetTop, behavior });
+                const scrollOpts = { behavior };
+                if (shouldScrollX) scrollOpts.left = targetLeft;
+                if (shouldScrollY) scrollOpts.top = targetTop;
+                scroller.scrollTo(scrollOpts);
             } else {
-                scroller.scrollLeft = targetLeft;
-                scroller.scrollTop = targetTop;
+                if (shouldScrollX) scroller.scrollLeft = targetLeft;
+                if (shouldScrollY) scroller.scrollTop = targetTop;
             }
 
             frameRect.top -= appliedY;
@@ -675,24 +773,30 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
     window.addEventListener('keydown', (e) => {
         if (!e.ctrlKey && !e.altKey && !e.metaKey && NAV_KEYS.has(e.key)) {
-            markNavInput();
+            markNavInput(ARROW_TO_DIR[e.key] || null, document.activeElement);
         }
     }, true);
 
     window.addEventListener('pointerdown', () => {
         lastInputWasNav = false;
+        lastNavDir = null;
+        lastNavOrigin = null;
         pendingSpatialTarget = null;
         document.documentElement.classList.remove('enhanced-controller-nav');
     }, { capture: true, passive: true });
 
     window.addEventListener('mousedown', () => {
         lastInputWasNav = false;
+        lastNavDir = null;
+        lastNavOrigin = null;
         pendingSpatialTarget = null;
         document.documentElement.classList.remove('enhanced-controller-nav');
     }, { capture: true, passive: true });
 
     window.addEventListener('wheel', () => {
         lastInputWasNav = false;
+        lastNavDir = null;
+        lastNavOrigin = null;
         document.documentElement.classList.remove('enhanced-controller-nav');
     }, { capture: true, passive: true });
 
@@ -770,7 +874,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         const target = e.target;
         if (!(target instanceof HTMLElement)) return;
         if (/^(INPUT|TEXTAREA|SELECT|A|BUTTON)$/.test(target.tagName) || target.isContentEditable) return;
-        if (!target.closest('#enhanced, #updateModalContainer, [id$="-settings-modal"], [id^="enhanced-"]')) return;
+        if (!target.closest('#enhanced, [id$="-settings-modal"], [id^="enhanced-"]')) return;
 
         if (target.matches('.toggle-container-lZfHP, .enhanced-button, .modActionBtn, .button-container-zVLH6, [role="button"], [role="switch"]')) {
             e.preventDefault();
@@ -966,11 +1070,11 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     function navigateDirection(dir) {
         if (!dir) return false;
         injectSpatialNavStyle();
-        markNavInput();
         ensureNavBarsFocusable();
 
         const modal = getActiveModalContainer();
         const active = document.activeElement;
+        markNavInput(dir, active);
         const hasValidFocus = Boolean(
             active &&
             active !== document.body &&
@@ -999,6 +1103,26 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
         let next = null;
         const originInNav = isNavOrModalElement(active);
+        const originRow = (!modal && !originInNav) ? getHorizontalRowContainer(active) : null;
+
+        // Inside a horizontal Board row, keep left/right navigation strictly inside that row
+        // (including horizontally offscreen items) so focus never escapes to another row or "See All".
+        if (originRow && (dir === 'left' || dir === 'right')) {
+            next = findHorizontalRowCandidate(active, originRow, dir);
+            if (next instanceof HTMLElement) {
+                next.focus({ preventScroll: true });
+                return true;
+            }
+            if (dir === 'left') {
+                const sidebarFallback = findDirectionalFallback(active, 'left');
+                if (sidebarFallback instanceof HTMLElement) {
+                    sidebarFallback.focus({ preventScroll: true });
+                    return true;
+                }
+            }
+            return false;
+        }
+
         if (typeof active.spatialNavigationSearch === 'function') {
             next = active.spatialNavigationSearch(dir, modal ? { container: modal } : undefined);
         }
@@ -1049,7 +1173,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         const modal = getActiveModalContainer();
         if (!modal) return false;
         const closeBtn = modal.querySelector(
-            '[class*="close-button"], [aria-label*="Close" i], [title*="Close" i], .modal-close-btn, #updateModalCloseBtn'
+            '[class*="close-button"], [aria-label*="Close" i], [title*="Close" i], .modal-close-btn'
         );
         if (closeBtn instanceof HTMLElement && isCandidateVisibleForSpatialNav(closeBtn)) {
             closeBtn.click();

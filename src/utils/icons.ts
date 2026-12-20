@@ -35,6 +35,12 @@ export function getAboutIcon(): string {
         <path d="${ICONS.ABOUT}" style="fill:currentcolor"></path></g></svg>`;
 }
 
+export function getUpdateIcon(): string {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="icon">
+        <g><path fill="none" d="M0 0h24v24H0z"></path>
+        <path d="${ICONS.UPDATE}" style="fill:currentcolor"></path></g></svg>`;
+}
+
 export const TWO_COLUMNS_ICON = `<svg viewBox="0 0 24 24" style="width: 1.15rem; height: 1.15rem; fill: currentcolor;">
     <rect x="3" y="4" width="8" height="7" rx="1.5"></rect>
     <rect x="13" y="4" width="8" height="7" rx="1.5"></rect>

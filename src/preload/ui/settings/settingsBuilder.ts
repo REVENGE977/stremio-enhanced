@@ -16,6 +16,8 @@ import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../playe
 import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
 import { SUBTITLE_SIZE_STEP_PRESETS, setSubtitleSizeStepState } from "../player/subtitleSizeControl";
 import { buildControllerCategoryContent } from "./controllerSettings";
+import { buildUpdatesCategoryContent } from "./updatesSettings";
+import { settingsSearch } from "./settingsSearch";
 
 const logger = getLogger("SettingsBuilder");
 
@@ -483,7 +485,9 @@ function observeSettingsNav(content: Element): void {
             return;
         }
         settingsBuilder.syncNav();
+        settingsSearch.sync(observedSettingsContent);
     });
+    settingsSearch.attach(content);
     navObserver.observe(content, { childList: true, subtree: true });
 }
 
@@ -578,9 +582,11 @@ export const settingsBuilder = {
      */
     addNavGroup: (title: string, items: NavItem[]): void => {
         navGroupConfig = { title, items };
+        settingsSearch.setNavSummaries(items.map(({ id, label, summary }) => ({ id, label, summary })));
         Helpers.waitForElm(SELECTORS.SETTINGS_CONTENT).then((content) => {
             observeSettingsNav(content);
             settingsBuilder.syncNav();
+            settingsSearch.sync(content);
         }).catch(err => logger.error(`Failed to add nav group: ${err}`));
     },
 
@@ -678,6 +684,8 @@ export const settingsBuilder = {
                 buildPlayerCategoryContent(category);
             } else if (key === "controller") {
                 buildControllerCategoryContent(category);
+            } else if (key === "updates") {
+                buildUpdatesCategoryContent(category);
             }
 
             section.appendChild(category);
