@@ -25,6 +25,9 @@ jobs:
           - os: windows-latest
             target: win
             arch: x64
+          - os: windows-11-arm
+            target: win
+            arch: arm64
 
 
     steps:
@@ -164,7 +167,9 @@ jobs:
           }
 
           # Compress unpacked folder
-          if (Test-Path "release-builds/win-unpacked") {
+          if (Test-Path "release-builds/win-arm64-unpacked") {
+              Compress-Archive -Path "release-builds/win-arm64-unpacked/*" -DestinationPath "prepared-artifacts/win-unpacked-${{ matrix.arch }}.zip"
+          } elseif (Test-Path "release-builds/win-unpacked") {
               Compress-Archive -Path "release-builds/win-unpacked/*" -DestinationPath "prepared-artifacts/win-unpacked-${{ matrix.arch }}.zip"
           }
 
