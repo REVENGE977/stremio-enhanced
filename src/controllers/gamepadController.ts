@@ -1,3 +1,4 @@
+import * as path from "path";
 import { BrowserWindow, ipcMain } from "electron";
 import { IPC_CHANNELS } from "../constants";
 import {
@@ -472,9 +473,58 @@ function onJoystickRemoved(event: any): void {
     closeOpenedDevice(deviceKey(device, "joystick"), true);
 }
 
+const STALE_SDL_INSTANCE_ERROR = /SDL_(?:GameController|Joystick)FromInstanceID\(\d+\)/i;
+
+function isStaleSdlInstanceError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    return STALE_SDL_INSTANCE_ERROR.test(msg);
+}
+
+/**
+ * Work around @kmamal/sdl 0.11.x throwing uncaught exceptions from its internal
+ * `setInterval` poll loop when a controller disconnects while stale events remain
+ * in the same SDL_PollEvent batch (or when closing an already-invalidated handle).
+ * Because @kmamal/sdl's `poll()` has no try/finally, a single throw also leaves its
+ * `polling` flag stuck `true` forever, breaking subsequent disconnect/reconnect events.
+ */
+function patchSdlBindings(): void {
+    try {
+        const sdlEntry = require.resolve("@kmamal/sdl");
+        const bindingsPath = path.join(path.dirname(sdlEntry), "bindings.js");
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const bindings = require(bindingsPath);
+        if (!bindings || typeof bindings !== "object") return;
+
+        for (const method of ["events_poll", "controller_close", "joystick_close"] as const) {
+            const orig = bindings[method];
+            if (typeof orig !== "function" || orig.__stremioEnhancedPatched) continue;
+
+            const wrapped = function (this: unknown, ...args: unknown[]) {
+                try {
+                    return orig.apply(this, args);
+                } catch (err) {
+                    if (isStaleSdlInstanceError(err)) {
+                        logger.warn(`Ignored stale SDL instance error in ${method}: ${err}`);
+                        return undefined;
+                    }
+                    throw err;
+                }
+            };
+            (wrapped as any).__stremioEnhancedPatched = true;
+            bindings[method] = wrapped;
+        }
+    } catch (err) {
+        logger.warn(`Could not patch @kmamal/sdl bindings: ${err}`);
+    }
+}
+
 function ensureSdlLoaded(): boolean {
     if (sdlModule) return true;
     try {
+        // Patch @kmamal/sdl's native bindings BEFORE loading the module so its
+        // internal poll timer uses the guarded wrappers from the very first tick.
+        patchSdlBindings();
+
         // Lazy-load @kmamal/sdl only when Enhanced Controller Support is turned ON.
         // SDL2 automatically respects Steam's SDL_GAMECONTROLLERCONFIG and
         // SDL_GAMECONTROLLER_IGNORE_DEVICES env vars (critical for Gamescope / Steam Input).
