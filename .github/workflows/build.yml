@@ -77,9 +77,86 @@ jobs:
           echo "ELECTRON_LIBMPV_PATH=$OUT_DIR/libmpv.2.dylib" >> "$GITHUB_ENV"
 
       - name: Install dependencies
+        if: matrix.target != 'win' || matrix.arch != 'arm64'
+        run: npm install --no-optional
+
+      - name: Install dependencies (Windows arm64, skip SDL source build)
+        if: matrix.target == 'win' && matrix.arch == 'arm64'
+        run: npm install --no-optional --ignore-scripts
+
+      - name: Build @kmamal/sdl with prebuilt ARM64 SDL2 (Windows arm64)
+        if: matrix.target == 'win' && matrix.arch == 'arm64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm install --no-optional
-          npm install -g @electron/rebuild
+          $ErrorActionPreference = 'Stop'
+          $sdlDir = Join-Path $PWD "node_modules/@kmamal/sdl"
+          $distNode = Join-Path $sdlDir "dist/sdl.node"
+          $distDll = Join-Path $sdlDir "dist/SDL2.dll"
+
+          if ((Test-Path $distNode) -and (Test-Path $distDll)) {
+              Write-Host "Prebuilt @kmamal/sdl (win32-arm64) already present; skipping."
+              exit 0
+          }
+
+          $headers = @{ "User-Agent" = "stremio-enhanced-ci" }
+          if ($env:GH_TOKEN) {
+              $headers["Authorization"] = "Bearer $env:GH_TOKEN"
+          }
+
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/mmozeiko/build-sdl2/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '^SDL2-arm64-.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) {
+              throw "Could not find SDL2-arm64-*.zip in mmozeiko/build-sdl2 latest release."
+          }
+
+          $tmpDir = Join-Path $env:RUNNER_TEMP "sdl2-arm64"
+          $zipPath = Join-Path $tmpDir $asset.name
+          $extractDir = Join-Path $tmpDir "extracted"
+          New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+
+          try {
+              Write-Host "Downloading $($asset.name)..."
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+              Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+
+              $sdlHeader = Get-ChildItem -Path $extractDir -Recurse -Filter "SDL.h" | Select-Object -First 1
+              $sdlLib = Get-ChildItem -Path $extractDir -Recurse -Filter "SDL2.lib" | Select-Object -First 1
+              $sdlDll = Get-ChildItem -Path $extractDir -Recurse -Filter "SDL2.dll" | Select-Object -First 1
+              if (-not $sdlHeader -or -not $sdlLib -or -not $sdlDll) {
+                  throw "Missing SDL.h, SDL2.lib, or SDL2.dll in $($asset.name)."
+              }
+
+              $sdlIncDir = Join-Path $sdlDir "sdl/include"
+              $sdlLibDir = Join-Path $sdlDir "sdl/lib"
+              New-Item -ItemType Directory -Path $sdlIncDir, $sdlLibDir -Force | Out-Null
+
+              Copy-Item -Path (Join-Path $sdlHeader.DirectoryName "*") -Destination $sdlIncDir -Recurse -Force
+              Copy-Item -Path $sdlLib.FullName -Destination (Join-Path $sdlLibDir "SDL2.lib") -Force
+              Copy-Item -Path $sdlDll.FullName -Destination (Join-Path $sdlLibDir "SDL2.dll") -Force
+
+              Push-Location (Join-Path $sdlDir "scripts")
+              try {
+                  node build.mjs
+                  if ($LASTEXITCODE -ne 0) {
+                      exit $LASTEXITCODE
+                  }
+              } finally {
+                  Pop-Location
+              }
+
+              if (-not (Test-Path $distNode) -or -not (Test-Path $distDll)) {
+                  throw "@kmamal/sdl build did not produce dist/sdl.node and dist/SDL2.dll."
+              }
+
+              Remove-Item -Path (Join-Path $sdlDir "sdl"), (Join-Path $sdlDir "build") -Recurse -Force -ErrorAction SilentlyContinue
+          } finally {
+              Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Install @electron/rebuild
+        run: npm install -g @electron/rebuild
 
       - name: Manually install dmg-license (macOS only)
         if: matrix.target == 'mac'
