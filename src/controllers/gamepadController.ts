@@ -34,6 +34,13 @@ interface OpenedDevice {
     // Ignore any axis/button that is already active on open until it first returns to rest.
     saturatedInitialAxes: Set<number>;
     stuckInitialButtons: Set<number>;
+    // @kmamal/sdl maps GameController triggers through joystick::mapAxisValue using the raw
+    // joystick axis initial state. On Linux evdev (SteamOS / Steam Virtual Gamepad / Xbox / etc.),
+    // raw trigger axes have initial = -32768 while SDL_GameControllerGetAxis returns 0 at rest,
+    // yielding (0 - (-32768)) / 65535 = +0.5000076 at rest (which trips BUTTON_PRESS_THRESHOLD=0.5).
+    // Track each trigger's resting baseline and rescale [baseline..1] -> [0..1].
+    ltBaseline: number;
+    rtBaseline: number;
 }
 
 let getWindowFn: (() => BrowserWindow | null) | null = null;
@@ -119,17 +126,34 @@ function clampAxis(val: unknown): number {
     return Math.max(-1, Math.min(1, val));
 }
 
-function readSdlControllerState(inst: any): { buttons: ControllerButtonsState; axes: ControllerAxesState } {
+function clampTriggerRaw(val: unknown): number {
+    if (typeof val !== "number" || !Number.isFinite(val)) return 0;
+    return Math.max(0, Math.min(1, val));
+}
+
+function normalizeTrigger(raw: unknown, baseline: number): { value: number; nextBaseline: number } {
+    const clamped = clampTriggerRaw(raw);
+    const nextBaseline = clamped < baseline ? (clamped < 0.02 ? 0 : clamped) : baseline;
+    const span = 1 - nextBaseline;
+    if (span <= 0.05) {
+        return { value: 0, nextBaseline };
+    }
+    const value = Math.max(0, Math.min(1, (clamped - nextBaseline) / span));
+    return { value, nextBaseline };
+}
+
+function readSdlControllerState(
+    entry: OpenedDevice
+): { buttons: ControllerButtonsState; axes: ControllerAxesState } {
     // Read internal _buttons/_axes directly to avoid re-entrant Globals.events.poll()
     // inside SDL event callbacks (which causes stack overflow / dropped release events).
+    const inst = entry.instance;
     const b = inst?._buttons || {};
     const a = inst?._axes || {};
-    const ltVal = typeof a.leftTrigger === "number" && Number.isFinite(a.leftTrigger)
-        ? Math.max(0, Math.min(1, a.leftTrigger))
-        : 0;
-    const rtVal = typeof a.rightTrigger === "number" && Number.isFinite(a.rightTrigger)
-        ? Math.max(0, Math.min(1, a.rightTrigger))
-        : 0;
+    const ltNorm = normalizeTrigger(a.leftTrigger, entry.ltBaseline);
+    entry.ltBaseline = ltNorm.nextBaseline;
+    const rtNorm = normalizeTrigger(a.rightTrigger, entry.rtBaseline);
+    entry.rtBaseline = rtNorm.nextBaseline;
 
     const buttons: ControllerButtonsState = {
         a: b.a ? 1 : 0,
@@ -138,8 +162,8 @@ function readSdlControllerState(inst: any): { buttons: ControllerButtonsState; a
         y: b.y ? 1 : 0,
         lb: b.leftShoulder ? 1 : 0,
         rb: b.rightShoulder ? 1 : 0,
-        lt: ltVal,
-        rt: rtVal,
+        lt: ltNorm.value,
+        rt: rtNorm.value,
         select: b.back ? 1 : 0,
         start: b.start ? 1 : 0,
         l3: b.leftStick ? 1 : 0,
@@ -260,7 +284,7 @@ function emitDeviceState(entry: OpenedDevice, immediate = false): void {
 
     const now = Date.now();
     const { buttons, axes } = entry.kind === "controller"
-        ? readSdlControllerState(entry.instance)
+        ? readSdlControllerState(entry)
         : readSdlJoystickState(
             entry.instance,
             entry.info.glyphStyle,
@@ -341,10 +365,17 @@ function openSdlDevice(device: any, kind: "controller" | "joystick"): void {
 
         const saturatedInitialAxes = new Set<number>();
         const stuckInitialButtons = new Set<number>();
-        if (kind === "joystick") {
+        let ltBaseline = 0;
+        let rtBaseline = 0;
+        if (kind === "controller") {
+            const rawLt = clampTriggerRaw(instance?._axes?.leftTrigger);
+            const rawRt = clampTriggerRaw(instance?._axes?.rightTrigger);
+            ltBaseline = rawLt >= 0.02 ? rawLt : 0;
+            rtBaseline = rawRt >= 0.02 ? rawRt : 0;
+        } else if (kind === "joystick") {
             if (Array.isArray(instance?._axes)) {
                 for (let i = 0; i < Math.min(4, instance._axes.length); i++) {
-                    if (Math.abs(clampAxis(instance._axes[i])) > 0.85) {
+                    if (Math.abs(clampAxis(instance._axes[i])) > 0.45) {
                         saturatedInitialAxes.add(i);
                     }
                 }
@@ -368,6 +399,8 @@ function openSdlDevice(device: any, kind: "controller" | "joystick"): void {
             lastButtonsJson: "",
             saturatedInitialAxes,
             stuckInitialButtons,
+            ltBaseline,
+            rtBaseline,
         };
 
         openedDevices.set(key, entry);
@@ -568,6 +601,13 @@ function scanAndOpenExistingDevices(): void {
 
 function setEnabled(nextEnabled: boolean): { ok: boolean; error?: string } {
     if (nextEnabled === enabled) {
+        if (nextEnabled) {
+            scanAndOpenExistingDevices();
+            for (const entry of openedDevices.values()) {
+                sendEventToRenderer({ type: "connected", controller: entry.info });
+                emitDeviceState(entry, true);
+            }
+        }
         return { ok: true };
     }
 

@@ -680,6 +680,23 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         };
         wrappedFocus.__isEnhancedFocusPatched = true;
         proto.focus = wrappedFocus;
+
+        // Also suppress spatial-navigation-polyfill's raw element.scrollIntoView() (block: "start")
+        // on pendingSpatialTarget so it cannot slam a Board card behind the fixed top bar before
+        // smoothScrollElementIntoView runs on focusin.
+        const elProto = Element.prototype;
+        const origScrollIntoView = elProto.scrollIntoView;
+        if (typeof origScrollIntoView === 'function' && !origScrollIntoView.__isEnhancedScrollPatched) {
+            const wrappedScrollIntoView = function (...args) {
+                if (this === pendingSpatialTarget && !isPlayerRoute()) {
+                    return;
+                }
+                return origScrollIntoView.apply(this, args);
+            };
+            wrappedScrollIntoView.__isEnhancedScrollPatched = true;
+            elProto.scrollIntoView = wrappedScrollIntoView;
+        }
+
         patchedFocus = true;
         return true;
     }

@@ -241,7 +241,16 @@ export class ControllerEngine {
         }, true);
 
         if (this.config.enabled) {
-            this.applyEnabledState(true).catch(() => {});
+            this.applyEnabledState(true).then((res) => {
+                if (!res.ok) {
+                    this.config = { ...this.config, enabled: false };
+                    saveControllerConfig(this.config);
+                    this.setNativeSuppressedFn?.(false);
+                    this.notifyListeners();
+                }
+            }).catch(() => {
+                this.setNativeSuppressedFn?.(false);
+            });
         } else {
             this.setNativeSuppressedFn?.(false);
         }
@@ -615,10 +624,12 @@ export class ControllerEngine {
         if (this.matchesAny(justPressed, b.nextTab)) {
             dispatchNavCommand({ cmd: "cycleTab", delta: 1 });
         }
-        if (this.shouldFireRepeat(entry, "nav:pageUp", this.matchesAny(held, b.pageUp), now)) {
+        const pageUpHeld = this.matchesAny(held, b.pageUp);
+        const pageDownHeld = this.matchesAny(held, b.pageDown);
+        if (this.shouldFireRepeat(entry, "nav:pageUp", pageUpHeld && !pageDownHeld, now)) {
             this.scrollActiveContainer(-Math.round(window.innerHeight * 0.6));
         }
-        if (this.shouldFireRepeat(entry, "nav:pageDown", this.matchesAny(held, b.pageDown), now)) {
+        if (this.shouldFireRepeat(entry, "nav:pageDown", pageDownHeld && !pageUpHeld, now)) {
             this.scrollActiveContainer(Math.round(window.innerHeight * 0.6));
         }
         if (this.matchesAny(justPressed, b.focusSearch)) {

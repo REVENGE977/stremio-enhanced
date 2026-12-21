@@ -86,7 +86,6 @@ export function setupControllerShim(): void {
 }
 
 export function setNativeGamepadSuppressed(suppressed: boolean): void {
-    webFrame.executeJavaScript(
-        `window.__STREMIO_ENHANCED_GAMEPAD_SHIM__?.setSuppressed(${suppressed ? "true" : "false"});`
-    ).catch(() => {});
+    const script = buildMainWorldShimScript(Boolean(suppressed));
+    webFrame.executeJavaScript(script).catch(() => {});
 }
