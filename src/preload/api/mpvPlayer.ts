@@ -73,6 +73,12 @@ export const mpvPlayerAPI = {
     setSubSizeStep: (step: number): Promise<number> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_SIZE_STEP, step);
     },
+    setMpvConfigLocation: (location: string): Promise<string> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, location);
+    },
+    browseMpvConfigFile: (): Promise<string | null> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.BROWSE_MPV_CONFIG_FILE);
+    },
     requestThumbnail: (time: number, maxWidth?: number): void => {
         ipcRenderer.send(ENHANCED_API.MPV.REQUEST_THUMBNAIL, time, maxWidth);
     },

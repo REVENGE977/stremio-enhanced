@@ -309,6 +309,54 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
     `;
     category.appendChild(statsOption);
 
+    // Custom MPV config path
+    const mpvConfigOption = document.createElement("div");
+    mpvConfigOption.id = "mpvConfigLocationRow";
+    mpvConfigOption.className = "enhanced-option";
+    mpvConfigOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Custom MPV config</div>
+            <div class="enhanced-option-description">Path to custom mpv.conf file (takes effect after restarting the application).</div>
+        </div>
+        <div class="enhanced-option-input-group">
+            <input id="mpvConfigLocationInput" type="text" class="enhanced-text-input"
+                placeholder="Path to custom mpv.conf" spellcheck="false" autocomplete="off" />
+            <div id="mpvConfigLocationBrowseBtn" tabindex="0" role="button" title="Browse"
+                class="${CLASSES.BUTTON} ${CLASSES.BUTTON_CONTAINER} button">Browse</div>
+        </div>
+    `;
+    const mpvConfigInput = mpvConfigOption.querySelector<HTMLInputElement>("#mpvConfigLocationInput");
+    const mpvConfigBrowseBtn = mpvConfigOption.querySelector<HTMLElement>("#mpvConfigLocationBrowseBtn");
+    const commitMpvConfigPath = () => {
+        if (!mpvConfigInput) return;
+        const value = mpvConfigInput.value.trim();
+        mpvConfigInput.value = value;
+        mpvPlayerAPI.setMpvConfigLocation(value).catch(() => {});
+    };
+    mpvConfigInput?.addEventListener("change", commitMpvConfigPath);
+    mpvConfigInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            commitMpvConfigPath();
+            mpvConfigInput.blur();
+        }
+    });
+    const onBrowseMpvConfig = () => {
+        mpvPlayerAPI.browseMpvConfigFile().then((selected) => {
+            if (selected && mpvConfigInput) {
+                mpvConfigInput.value = selected;
+            }
+        }).catch(() => {});
+    };
+    mpvConfigBrowseBtn?.addEventListener("click", onBrowseMpvConfig);
+    mpvConfigBrowseBtn?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onBrowseMpvConfig();
+        }
+    });
+    category.appendChild(mpvConfigOption);
+
     // Upscaling & GLSL Shaders subsection
     category.appendChild(createSub("Upscaling & GLSL Shaders"));
     const shadersGrid = document.createElement("div");
@@ -323,6 +371,9 @@ function buildPlayerCategoryContent(category: HTMLElement): void {
         syncInterpUI(Boolean(prefs.frameInterpolation));
         if (aspectSelect && prefs.aspectRatio) {
             aspectSelect.value = prefs.aspectRatio;
+        }
+        if (mpvConfigInput && typeof prefs.mpvConfigLocation === "string") {
+            mpvConfigInput.value = prefs.mpvConfigLocation;
         }
         if (subStepSelect && typeof prefs.subSizeStep === "number") {
             setSubtitleSizeStepState(prefs.subSizeStep);

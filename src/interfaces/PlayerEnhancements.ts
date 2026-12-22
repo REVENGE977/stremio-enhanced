@@ -68,4 +68,5 @@ export interface PlayerEnhancementPrefs {
     aspectRatio: string;
     subScale: number | null;
     subSizeStep: number;
+    mpvConfigLocation: string;
 }

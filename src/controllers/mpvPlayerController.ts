@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain, powerSaveBlocker, screen, sharedTexture } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, screen, sharedTexture } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { homedir } from 'os';
+import { dirname, join } from 'path';
 import MPV from 'electron-libmpv';
 import { ENHANCED_API } from '../constants';
 import { mainWindow } from '../main';
@@ -245,6 +246,7 @@ class MpvPlayerController {
     private subScale: number | null = null;
     private subSizeStep = DEFAULT_SUB_SIZE_STEP;
     private lastStremioSubScale: number | null = null;
+    private mpvConfigLocation = '';
 
     public isAvailable(): boolean {
         return this.available && this.mpv !== null;
@@ -298,8 +300,7 @@ class MpvPlayerController {
         if (this.mpv) return this.available;
 
         try {
-            const mpvConfPath = join(userDataPath, 'mpv.conf');
-            const configPath = existsSync(mpvConfPath) ? mpvConfPath : '';
+            const configPath = this.resolveMpvConfigPath();
             const electronGpu = await this.detectElectronActiveGpu();
 
             const libmpvPath = resolveBundledLibmpvPath();
@@ -490,6 +491,29 @@ class MpvPlayerController {
         return join(this.userDataPath || app.getPath('userData'), 'shaders');
     }
 
+    private expandMpvConfigPath(raw: string): string {
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+        if (trimmed === '~') return homedir();
+        if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+            return join(homedir(), trimmed.slice(2));
+        }
+        return trimmed;
+    }
+
+    private resolveMpvConfigPath(): string {
+        const customPath = this.expandMpvConfigPath(this.mpvConfigLocation);
+        if (customPath) {
+            if (existsSync(customPath)) {
+                return customPath;
+            }
+            logger.warn(`Configured custom mpv.conf not found: ${customPath}`);
+            return '';
+        }
+        const defaultConfPath = join(this.userDataPath || app.getPath('userData'), 'mpv.conf');
+        return existsSync(defaultConfPath) ? defaultConfPath : '';
+    }
+
     private loadPlayerPrefs(): void {
         const prefsPath = this.getPlayerPrefsPath();
         if (!existsSync(prefsPath)) return;
@@ -517,6 +541,9 @@ class MpvPlayerController {
             if (parsed.subSizeStep !== undefined) {
                 this.subSizeStep = parseSubSizeStep(parsed.subSizeStep);
             }
+            if (typeof parsed.mpvConfigLocation === 'string') {
+                this.mpvConfigLocation = parsed.mpvConfigLocation.trim();
+            }
         } catch (err) {
             logger.warn(`Failed to read player-settings.json: ${err}`);
         }
@@ -535,6 +562,7 @@ class MpvPlayerController {
                         aspectRatio: this.aspectRatio,
                         subScale: this.subScale,
                         subSizeStep: this.subSizeStep,
+                        mpvConfigLocation: this.mpvConfigLocation,
                     },
                     null,
                     2
@@ -557,6 +585,7 @@ class MpvPlayerController {
             aspectRatio: this.aspectRatio,
             subScale: this.subScale,
             subSizeStep: this.subSizeStep,
+            mpvConfigLocation: this.mpvConfigLocation,
         };
     }
 
@@ -974,6 +1003,39 @@ class MpvPlayerController {
             this.subSizeStep = parseSubSizeStep(step);
             this.savePlayerPrefs();
             return this.subSizeStep;
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, (_event, location: unknown) => {
+            this.mpvConfigLocation = typeof location === 'string' ? location.trim() : '';
+            this.savePlayerPrefs();
+            return this.mpvConfigLocation;
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.BROWSE_MPV_CONFIG_FILE, async () => {
+            const expanded = this.expandMpvConfigPath(this.mpvConfigLocation);
+            const fallbackDir = this.userDataPath || app.getPath('userData');
+            const defaultPath = expanded && existsSync(dirname(expanded))
+                ? dirname(expanded)
+                : fallbackDir;
+            const options: Electron.OpenDialogOptions = {
+                title: 'Choose MPV Configuration File',
+                defaultPath,
+                properties: ['openFile'],
+                filters: [
+                    { name: 'MPV Config', extensions: ['conf'] },
+                    { name: 'All Files', extensions: ['*'] },
+                ],
+            };
+            const result = mainWindow && !mainWindow.isDestroyed()
+                ? await dialog.showOpenDialog(mainWindow, options)
+                : await dialog.showOpenDialog(options);
+            if (result.canceled || result.filePaths.length === 0) {
+                return null;
+            }
+            const selected = result.filePaths[0].trim();
+            this.mpvConfigLocation = selected;
+            this.savePlayerPrefs();
+            return this.mpvConfigLocation;
         });
 
         ipcMain.on(ENHANCED_API.MPV.REQUEST_THUMBNAIL, (_event, time: number, maxWidth?: number) => {

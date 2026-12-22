@@ -118,6 +118,29 @@ export const SETTINGS_STYLES = `
     line-height: 1.4;
 }
 .enhanced-option-content { flex: none; display: flex; align-items: center; gap: 0.5rem; }
+.enhanced-option-input-group {
+    flex: 0 1 24rem;
+    min-width: 14rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+.enhanced-text-input {
+    flex: 1;
+    min-width: 0;
+    height: 2.4rem;
+    padding: 0 0.85rem;
+    border-radius: 0.45rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+    font-size: 0.9rem;
+    outline: none;
+    box-sizing: border-box;
+}
+.enhanced-text-input:focus {
+    border-color: var(--accent-color, var(--primary-accent-color, #7b5bf5));
+}
 
 .enhanced-option-content .button,
 .enhanced-button {

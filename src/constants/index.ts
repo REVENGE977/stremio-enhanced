@@ -246,6 +246,8 @@ export const ENHANCED_API = {
         SET_ASPECT_RATIO: 'mpv-set-aspect-ratio',
         SET_SUB_SCALE: 'mpv-set-sub-scale',
         SET_SUB_SIZE_STEP: 'mpv-set-sub-size-step',
+        SET_MPV_CONFIG_LOCATION: 'mpv-set-config-location',
+        BROWSE_MPV_CONFIG_FILE: 'mpv-browse-config-file',
         REQUEST_THUMBNAIL: 'mpv-request-thumbnail',
         THUMBNAIL_READY: 'mpv-thumbnail-ready',
     }
