@@ -1,6 +1,6 @@
+import { webFrame } from 'electron';
 import Helpers from '../../../utils/Helpers';
 import { mpvPlayerAPI } from '../../api/mpvPlayer';
-import { sendShellMessageToMain } from '../mpvShellBridge';
 import { ChapterInfo } from '../../../interfaces/PlayerEnhancements';
 
 let chapters: ChapterInfo[] = [];
@@ -191,12 +191,11 @@ function jumpChapter(direction: -1 | 1): void {
     if (!target) return;
 
     try {
-        sendShellMessageToMain(
-            JSON.stringify({
-                type: 6,
-                args: ['mpv-command', ['seek', String(target.time), 'absolute']],
-            })
-        );
+        const msg = JSON.stringify({
+            type: 6,
+            args: ['mpv-command', ['seek', String(target.time), 'absolute']],
+        });
+        webFrame.executeJavaScript(`window.ipc?.postMessage(${JSON.stringify(msg)})`).catch(() => {});
         Helpers.createToast('chapter-jump', 'Chapter', target.title, 'info');
     } catch {
         // Ignore seek errors
