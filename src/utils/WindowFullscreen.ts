@@ -1,14 +1,24 @@
 import { BrowserWindow } from 'electron';
+import { getLogger } from './logger';
+
+const logger = getLogger('WindowFullscreen');
 
 type FullscreenListener = (isFullscreen: boolean) => void;
+type BeforeEnterFullscreenHook = (win: BrowserWindow) => void;
 
 interface WindowFullscreenTracker {
     listeners: Set<FullscreenListener>;
     lastState: boolean;
     focusTimers: Set<ReturnType<typeof setTimeout>>;
+    enteredSimpleViaHtml: boolean;
 }
 
 const windowTrackers = new WeakMap<BrowserWindow, WindowFullscreenTracker>();
+let beforeEnterFullscreenHook: BeforeEnterFullscreenHook | null = null;
+
+export function setBeforeEnterFullscreenHook(hook: BeforeEnterFullscreenHook | null): void {
+    beforeEnterFullscreenHook = hook;
+}
 
 function clearFocusTimers(tracker: WindowFullscreenTracker): void {
     for (const timer of tracker.focusTimers) {
@@ -24,6 +34,7 @@ function getOrCreateTracker(win: BrowserWindow): WindowFullscreenTracker {
             listeners: new Set(),
             lastState: isWindowFullscreen(win),
             focusTimers: new Set(),
+            enteredSimpleViaHtml: false,
         };
         windowTrackers.set(win, tracker);
 
@@ -40,20 +51,46 @@ function getOrCreateTracker(win: BrowserWindow): WindowFullscreenTracker {
             }
         });
         win.on('enter-html-full-screen', () => {
-            notifyListeners(win, true);
             if (process.platform === 'darwin') {
+                // NativeWindowMac::SetFullScreen bails out when fullscreenable is false (needed to
+                // avoid the macOS native Spaces crash from #145), so bridge HTML5 requestFullscreen()
+                // to simple fullscreen on macOS.
+                if (!win.isSimpleFullScreen()) {
+                    try {
+                        if (win.isMinimized()) win.restore();
+                        win.setSimpleFullScreen(true);
+                        tracker!.enteredSimpleViaHtml = win.isSimpleFullScreen();
+                    } catch (err) {
+                        logger.warn(`Failed to enter macOS simple fullscreen for HTML fullscreen: ${err}`);
+                    }
+                }
                 restoreDarwinFocus(win);
+                notifyListeners(win, isWindowFullscreen(win));
+                return;
             }
+            notifyListeners(win, true);
         });
         win.on('leave-html-full-screen', () => {
-            notifyListeners(win, isWindowFullscreen(win));
             if (process.platform === 'darwin') {
+                if (tracker!.enteredSimpleViaHtml) {
+                    tracker!.enteredSimpleViaHtml = false;
+                    if (win.isSimpleFullScreen()) {
+                        try {
+                            win.setSimpleFullScreen(false);
+                        } catch (err) {
+                            logger.warn(`Failed to leave macOS simple fullscreen after HTML fullscreen: ${err}`);
+                        }
+                    }
+                }
                 restoreDarwinFocus(win);
+                notifyListeners(win, isWindowFullscreen(win));
+                return;
             }
+            notifyListeners(win, isWindowFullscreen(win));
         });
         if (process.platform === 'darwin') {
             win.on('focus', () => {
-                if (!win.isDestroyed() && isWindowFullscreen(win) && !win.webContents.isDestroyed()) {
+                if (!win.isDestroyed() && win.isSimpleFullScreen() && !win.webContents.isDestroyed()) {
                     win.webContents.focus();
                 }
             });
@@ -72,8 +109,8 @@ function getOrCreateTracker(win: BrowserWindow): WindowFullscreenTracker {
 /**
  * On macOS, setSimpleFullScreen() mutates the NSWindow styleMask (titled <-> borderless),
  * which can cause AppKit to drop key window / first-responder focus from RenderWidgetHostViewCocoa.
- * Refocusing immediately and after the transition settles ensures plain keyDown events
- * (Space, F, Escape, etc.) continue reaching the renderer and before-input-event.
+ * Deferring focus restoration until after the current AppKit turn avoids re-entrant focus loops
+ * while ensuring plain keyDown events (Space, F, Escape, etc.) continue reaching the renderer.
  */
 function restoreDarwinFocus(win: BrowserWindow): void {
     if (process.platform !== 'darwin' || !win || win.isDestroyed()) return;
@@ -82,7 +119,9 @@ function restoreDarwinFocus(win: BrowserWindow): void {
 
     const applyFocus = () => {
         if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
-        win.focus();
+        if (!win.isFocused()) {
+            win.focus();
+        }
         if (!win.webContents.isDestroyed()) {
             win.webContents.focus();
             win.webContents
@@ -91,8 +130,7 @@ function restoreDarwinFocus(win: BrowserWindow): void {
         }
     };
 
-    applyFocus();
-    for (const delayMs of [50, 150]) {
+    for (const delayMs of [16, 80, 180]) {
         const timer = setTimeout(() => {
             tracker.focusTimers.delete(timer);
             applyFocus();
@@ -133,20 +171,41 @@ export function onWindowFullscreenChange(win: BrowserWindow, listener: Fullscree
 export function setWindowFullscreen(win: BrowserWindow, fullscreen: boolean): void {
     if (!win || win.isDestroyed()) return;
 
+    if (fullscreen && beforeEnterFullscreenHook) {
+        try {
+            beforeEnterFullscreenHook(win);
+        } catch {
+            // Ignore hook errors
+        }
+    }
+
+    if (fullscreen && win.isMinimized()) {
+        win.restore();
+    }
+
     if (process.platform === 'darwin') {
+        const tracker = getOrCreateTracker(win);
+        tracker.enteredSimpleViaHtml = false;
+
         if (!fullscreen && !win.webContents.isDestroyed()) {
             win.webContents
                 .executeJavaScript('if (document.fullscreenElement) document.exitFullscreen();')
                 .catch(() => {});
         }
-        if (win.isSimpleFullScreen() !== fullscreen) {
-            win.setSimpleFullScreen(fullscreen);
+
+        try {
+            if (win.isSimpleFullScreen() !== fullscreen) {
+                win.setSimpleFullScreen(fullscreen);
+            }
+            if (!fullscreen && win.isFullScreen()) {
+                win.setFullScreen(false);
+            }
+        } catch (err) {
+            logger.error(`Failed to toggle macOS simple fullscreen (${fullscreen}): ${err}`);
         }
-        if (!fullscreen && win.isFullScreen()) {
-            win.setFullScreen(false);
-        }
+
         restoreDarwinFocus(win);
-        notifyListeners(win, fullscreen);
+        notifyListeners(win, isWindowFullscreen(win));
         return;
     }
 

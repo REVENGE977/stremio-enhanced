@@ -58,7 +58,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
     const MODAL_SELECTOR = [
         '#enhanced-controller-select-modal',
-        '#enhanced-shader-overlay',
+        '#stremio-enhanced-shader-popover',
         '[class*="subtitles-menu-container-"]',
         '[class*="audio-menu-container-"]',
         '[class*="videos-menu-container-"]',
@@ -70,7 +70,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         '[class*="modal-dialog-container-"]',
         '[id^="alert-modal-"]',
         '[id$="-settings-modal"]',
-        '[id^="enhanced-prompt-modal"]',
+        '[id^="prompt-modal-"]',
         '[class*="modals-container-"] > *'
     ].join(', ');
 

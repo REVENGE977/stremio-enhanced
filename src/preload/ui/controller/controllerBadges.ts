@@ -153,9 +153,15 @@ function attachBadge(
         target.appendChild(badge);
     }
 
+    const sig = `${visual.text}|${visual.bg}|${visual.fg}|${visual.border}|${visual.round}|${inline}`;
+    if (badge.dataset.badgeSig === sig) return;
+    badge.dataset.badgeSig = sig;
+
     badge.classList.toggle("round", visual.round);
     badge.classList.toggle("inline", inline);
-    badge.textContent = visual.text;
+    if (badge.textContent !== visual.text) {
+        badge.textContent = visual.text;
+    }
     badge.style.background = visual.bg;
     badge.style.color = visual.fg;
     badge.style.border = `1.5px solid ${visual.border}`;
@@ -221,24 +227,72 @@ function scheduleSync(): void {
     }, 120);
 }
 
+function isBadgeNode(node: Node): boolean {
+    if (node instanceof HTMLElement) {
+        return node.classList.contains(BADGE_CLASS) || Boolean(node.closest(`.${BADGE_CLASS}`));
+    }
+    const parent = node.parentElement;
+    return Boolean(parent && (parent.classList.contains(BADGE_CLASS) || parent.closest(`.${BADGE_CLASS}`)));
+}
+
 export function setupControllerBadges(): void {
     if (initialized) return;
     initialized = true;
 
+    const observer = new MutationObserver((mutations) => {
+        if (!controllerEngine.getConfig().enabled) return;
+        let hasRelevantMutation = false;
+        for (const m of mutations) {
+            if (m.type !== "childList") continue;
+            if (isBadgeNode(m.target)) continue;
+            let batchRelevant = false;
+            for (const n of m.addedNodes) {
+                if (!isBadgeNode(n)) {
+                    batchRelevant = true;
+                    break;
+                }
+            }
+            if (!batchRelevant) {
+                for (const n of m.removedNodes) {
+                    if (!isBadgeNode(n)) {
+                        batchRelevant = true;
+                        break;
+                    }
+                }
+            }
+            if (batchRelevant) {
+                hasRelevantMutation = true;
+                break;
+            }
+        }
+        if (hasRelevantMutation) {
+            scheduleSync();
+        }
+    });
+
+    let observing = false;
+    const syncObserverState = () => {
+        const enabled = controllerEngine.getConfig().enabled;
+        if (enabled && !observing && document.body) {
+            observer.observe(document.body, { childList: true, subtree: true });
+            observing = true;
+        } else if (!enabled && observing) {
+            observer.disconnect();
+            observing = false;
+            if (syncTimer) {
+                clearTimeout(syncTimer);
+                syncTimer = null;
+            }
+        }
+    };
+
     controllerEngine.subscribe(() => {
+        syncObserverState();
         syncBadgesNow();
     });
 
     window.addEventListener("hashchange", scheduleSync);
 
-    const observer = new MutationObserver(() => {
-        if (controllerEngine.getConfig().enabled) {
-            scheduleSync();
-        }
-    });
-    if (document.body) {
-        observer.observe(document.body, { childList: true, subtree: true });
-    }
-
+    syncObserverState();
     syncBadgesNow();
 }

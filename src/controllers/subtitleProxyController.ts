@@ -3,9 +3,9 @@ import crypto from 'crypto';
 import type { Session } from 'electron';
 import logger from '../utils/logger';
 import {
+    decodeStrictUtf8,
     extractSubs5Info,
     isSubtitleRequestUrl,
-    isValidUtf8,
     repairUtf8Mojibake,
     rewriteLocalVttFrom,
 } from '../utils/SubtitleEncodingFix';
@@ -14,6 +14,7 @@ const FETCH_TIMEOUT_MS = 10_000;
 const RAW_PROBE_TIMEOUT_MS = 5_000;
 const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024; // 10 MB
 const UTF8_CACHE_MAX_ENTRIES = 200;
+const utf8Encoder = new TextEncoder();
 
 /**
  * Localhost-only HTTP proxy that fixes UTF-8-as-Windows-1252 subtitle encoding corruption:
@@ -181,14 +182,44 @@ class SubtitleProxyController {
                 signal: controller.signal,
                 redirect: 'follow',
             });
-            const arrayBuf = await response.arrayBuffer();
-            if (arrayBuf.byteLength > MAX_SUBTITLE_BYTES) {
+            const contentLength = Number(response.headers.get('content-length'));
+            if (Number.isFinite(contentLength) && contentLength > MAX_SUBTITLE_BYTES) {
+                controller.abort();
                 return null;
+            }
+            let bytes: Uint8Array;
+            if (response.body && typeof response.body.getReader === 'function') {
+                const reader = response.body.getReader();
+                const chunks: Uint8Array[] = [];
+                let totalBytes = 0;
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (!value) continue;
+                    totalBytes += value.byteLength;
+                    if (totalBytes > MAX_SUBTITLE_BYTES) {
+                        controller.abort();
+                        return null;
+                    }
+                    chunks.push(value);
+                }
+                bytes = new Uint8Array(totalBytes);
+                let offset = 0;
+                for (const chunk of chunks) {
+                    bytes.set(chunk, offset);
+                    offset += chunk.byteLength;
+                }
+            } else {
+                const arrayBuf = await response.arrayBuffer();
+                if (arrayBuf.byteLength > MAX_SUBTITLE_BYTES) {
+                    return null;
+                }
+                bytes = new Uint8Array(arrayBuf);
             }
             return {
                 status: response.status,
                 contentType: response.headers.get('content-type') || 'text/plain; charset=utf-8',
-                bytes: new Uint8Array(arrayBuf),
+                bytes,
             };
         } catch {
             return null;
@@ -261,7 +292,7 @@ class SubtitleProxyController {
             } else if (cached === undefined) {
                 const probe = await this.fetchBytes(subs5Info.rawSubs5Url, RAW_PROBE_TIMEOUT_MS);
                 if (probe && probe.status >= 200 && probe.status < 300) {
-                    const rawIsUtf8 = isValidUtf8(probe.bytes);
+                    const rawIsUtf8 = decodeStrictUtf8(probe.bytes) !== null;
                     this.cacheRawUtf8Result(subs5Info.rawSubs5Url, rawIsUtf8);
                     if (rawIsUtf8) {
                         if (subs5Info.isLocalVtt) {
@@ -295,14 +326,16 @@ class SubtitleProxyController {
         let contentType = upstream.contentType;
 
         // Option 2: Strict whole-file CP1252->UTF-8 mojibake repair fallback.
-        if (upstream.status >= 200 && upstream.status < 300 && isValidUtf8(bodyBytes)) {
-            const text = new TextDecoder('utf-8').decode(bodyBytes);
-            const repaired = repairUtf8Mojibake(text);
-            if (repaired !== text) {
-                bodyBytes = new TextEncoder().encode(repaired);
-                logger.info(`Repaired UTF-8 mojibake in subtitle: ${targetUrl}`);
-                if (!/charset=/i.test(contentType) && /^text\//i.test(contentType)) {
-                    contentType = `${contentType}; charset=utf-8`;
+        if (upstream.status >= 200 && upstream.status < 300) {
+            const text = decodeStrictUtf8(bodyBytes);
+            if (text !== null) {
+                const repaired = repairUtf8Mojibake(text);
+                if (repaired !== text) {
+                    bodyBytes = utf8Encoder.encode(repaired);
+                    logger.info(`Repaired UTF-8 mojibake in subtitle: ${targetUrl}`);
+                    if (!/charset=/i.test(contentType) && /^text\//i.test(contentType)) {
+                        contentType = `${contentType}; charset=utf-8`;
+                    }
                 }
             }
         }

@@ -4,6 +4,56 @@ import { getTitleBarTemplate } from "../../components/title-bar/titleBar";
 import logger from "../../utils/logger";
 
 let transparencyStatusCache: boolean | null = null;
+let globalListenersBound = false;
+let isWindowMaximized = false;
+let isWindowFullscreen = false;
+let isDragging = false;
+let mouseOffsetX = 0;
+let mouseOffsetY = 0;
+let lastMoveX = Number.NaN;
+let lastMoveY = Number.NaN;
+
+function updateAllMaximizeIcons(isMax: boolean): void {
+    const paths = document.querySelectorAll(".title-bar #maximizeApp-btn svg path");
+    paths.forEach((pathElement) => {
+        pathElement.setAttribute("d", isMax ? ICONS.RESTORE : ICONS.MAXIMIZE);
+    });
+}
+
+function ensureGlobalTitleBarListeners(): void {
+    if (globalListenersBound) return;
+    globalListenersBound = true;
+
+    ipcRenderer.on(IPC_CHANNELS.WINDOW_MAXIMIZED, (_, isMax: boolean) => {
+        isWindowMaximized = isMax;
+        updateAllMaximizeIcons(isMax);
+    });
+
+    ipcRenderer.on(IPC_CHANNELS.FULLSCREEN_CHANGED, (_, isFullscreen: boolean) => {
+        isWindowFullscreen = isFullscreen;
+        document.body.classList.toggle('is-fullscreen', isFullscreen);
+    });
+
+    document.addEventListener("mousemove", (e: MouseEvent) => {
+        if (!isDragging) return;
+
+        const moveX = Math.round(e.screenX - mouseOffsetX);
+        const moveY = Math.round(e.screenY - mouseOffsetY);
+        if (moveX === lastMoveX && moveY === lastMoveY) return;
+        lastMoveX = moveX;
+        lastMoveY = moveY;
+
+        ipcRenderer.send(IPC_CHANNELS.DRAG_WINDOW, moveX, moveY);
+    });
+
+    document.addEventListener("mouseup", () => {
+        isDragging = false;
+    });
+
+    window.addEventListener("blur", () => {
+        isDragging = false;
+    });
+}
 
 export async function getTransparencyStatus(): Promise<boolean> {
     if (transparencyStatusCache === null) {
@@ -15,45 +65,24 @@ export async function getTransparencyStatus(): Promise<boolean> {
 export function addTitleBar(): void {
     const activeRoute = document.querySelector(SELECTORS.ROUTE_CONTAINER);
     if (!activeRoute || activeRoute.querySelector(".title-bar")) return;
-    
+
+    ensureGlobalTitleBarListeners();
     logger.info("Adding title bar...");
     activeRoute.insertAdjacentHTML("afterbegin", getTitleBarTemplate());
-    
+
     const titleBar = activeRoute.querySelector(".title-bar") as HTMLElement;
     if (!titleBar) return;
-    
-    let isWindowMaximized = false;
-    let isWindowFullscreen = false;
-    let isDragging = false;
-    let mouseOffsetX = 0;
-    let mouseOffsetY = 0;
 
-    const updateMaximizeIcon = (isMax: boolean) => {
-        const pathElement = titleBar.querySelector("#maximizeApp-btn svg path");
-        if (!pathElement) return;
-        
-        pathElement.setAttribute("d", isMax ? ICONS.RESTORE : ICONS.MAXIMIZE);
-    };
-
+    updateAllMaximizeIcons(isWindowMaximized);
     ipcRenderer.invoke(IPC_CHANNELS.IS_MAXIMIZED).then((isMax: boolean) => {
         isWindowMaximized = isMax;
-        updateMaximizeIcon(isMax);
-    });
-
-    ipcRenderer.on(IPC_CHANNELS.WINDOW_MAXIMIZED, (_, isMax: boolean) => {
-        isWindowMaximized = isMax;
-        updateMaximizeIcon(isMax);
-    });
-
-    ipcRenderer.on(IPC_CHANNELS.FULLSCREEN_CHANGED, (_, isFullscreen: boolean) => {
-        isWindowFullscreen = isFullscreen;
-        document.body.classList.toggle('is-fullscreen', isFullscreen);
-    });
+        updateAllMaximizeIcons(isMax);
+    }).catch(() => {});
 
     titleBar.querySelector("#minimizeApp-btn")?.addEventListener("click", () => {
         ipcRenderer.send(IPC_CHANNELS.MINIMIZE_WINDOW);
     });
-    
+
     titleBar.querySelector("#maximizeApp-btn")?.addEventListener("click", () => {
         ipcRenderer.send(IPC_CHANNELS.MAXIMIZE_WINDOW);
     });
@@ -61,9 +90,6 @@ export function addTitleBar(): void {
     titleBar.querySelector("#closeApp-btn")?.addEventListener("click", () => {
         ipcRenderer.send(IPC_CHANNELS.CLOSE_WINDOW);
     });
-
-    let lastMoveX = Number.NaN;
-    let lastMoveY = Number.NaN;
 
     titleBar.addEventListener("mousedown", (e: MouseEvent) => {
         e.stopPropagation();
@@ -80,29 +106,9 @@ export function addTitleBar(): void {
         ipcRenderer.send(IPC_CHANNELS.DRAG_WINDOW_START);
     });
 
-    document.addEventListener("mousemove", (e: MouseEvent) => {
-        if (!isDragging) return;
-        
-        const moveX = Math.round(e.screenX - mouseOffsetX);
-        const moveY = Math.round(e.screenY - mouseOffsetY);
-        if (moveX === lastMoveX && moveY === lastMoveY) return;
-        lastMoveX = moveX;
-        lastMoveY = moveY;
-        
-        ipcRenderer.send(IPC_CHANNELS.DRAG_WINDOW, moveX, moveY);
-    });
-
-    document.addEventListener("mouseup", () => {
-        isDragging = false;
-    });
-
-    window.addEventListener("blur", () => {
-        isDragging = false;
-    });
-
     titleBar.addEventListener("dblclick", (e: MouseEvent) => {
         e.stopPropagation();
-        
+
         if ((e.target as HTMLElement).closest('.title-bar-buttons')) return;
         ipcRenderer.send(IPC_CHANNELS.MAXIMIZE_WINDOW);
     });

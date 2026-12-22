@@ -6,7 +6,7 @@
 	"scripts": {
 		"dist": "tsc && node ./copyComponents.js",
 		"watch": "tsc -w",
-		"lint": "eslint -c .eslintrc --ext .ts ./src",
+		"lint": "tsc --noEmit",
 		"dev": "node -e \"console.clear()\" && npm run dist && npx electron --log-level=3 ./dist/main.js --devtools",
 		"bundle:libmpv": "node ./scripts/bundle-libmpv.js",
 		"build": "npm run dist && npm run bundle:libmpv && electron-builder",

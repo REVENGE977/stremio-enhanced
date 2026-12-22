@@ -18,7 +18,7 @@
     </div>
 
     <style>
-		body > *:not(.title-bar) {
+		body > *:not(.title-bar):not(#stremio-mpv-canvas):not(#stremio-enhanced-virtual-cursor) {
 			padding-top: 40px; 
 		}
 
@@ -65,7 +65,7 @@
             display: none !important;
         }
 
-        body.is-fullscreen > *:not(.title-bar) {
+        body.is-fullscreen > *:not(.title-bar):not(#stremio-mpv-canvas):not(#stremio-enhanced-virtual-cursor) {
             padding-top: 0 !important;
         }
     </style>

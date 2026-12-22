@@ -10,7 +10,11 @@ class VolumePersistency {
             return;
         }
 
-        await Helpers.waitForElm('video');
+        try {
+            await Helpers.waitForElm('video');
+        } catch {
+            return;
+        }
         const video = document.querySelector("video") as HTMLVideoElement;
         if (!video) return;
 

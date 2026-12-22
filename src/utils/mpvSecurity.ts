@@ -157,6 +157,7 @@ const ALLOWED_HWDEC_VALUES = new Set([
     'mediacodec',
     'mediacodec-copy',
     'vaapi,vaapi-copy,auto-copy',
+    'vaapi,nvdec,vaapi-copy,nvdec-copy,auto-copy',
 ]);
 
 const ALLOWED_VIDEO_ROTATE_VALUES = new Set(['no', '0', '90', '180', '270']);

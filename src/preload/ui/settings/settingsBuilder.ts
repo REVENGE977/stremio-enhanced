@@ -1,3 +1,4 @@
+import { shell } from "electron";
 import Helpers from "../../../utils/Helpers";
 import { MetaData } from "../../../interfaces/MetaData";
 import { getPluginItemTemplate } from "../../../components/plugin-item/pluginItem";
@@ -5,6 +6,7 @@ import { getThemeItemTemplate } from "../../../components/theme-item/themeItem";
 import { getLogger } from "../../../utils/logger";
 import { SELECTORS, CLASSES, STORAGE_KEYS, FILE_EXTENSIONS, ENHANCED_ROUTE } from "../../../constants";
 import { settingsAPI } from "../../api/settings";
+import { applyThemeAPI } from "../../api/applyTheme";
 import { modController } from "../mod/modController";
 import { renderMarketplaceInline } from "../mod/modBrowser";
 import { SETTINGS_STYLES, SETTINGS_STYLE_ID } from "./settingsStyles";
@@ -16,6 +18,8 @@ import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../playe
 import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
 import { SUBTITLE_SIZE_STEP_PRESETS, setSubtitleSizeStepState } from "../player/subtitleSizeControl";
 import { buildControllerCategoryContent } from "./controllerSettings";
+import { buildGeneralCategoryContent } from "./generalSettings";
+import { buildServerCategoryContent } from "./serverSettings";
 import { buildUpdatesCategoryContent } from "./updatesSettings";
 import { settingsSearch } from "./settingsSearch";
 
@@ -413,6 +417,33 @@ let navGroupConfig: { title: string; items: NavItem[] } | null = null;
 let navObserver: MutationObserver | null = null;
 let observedSettingsContent: Element | null = null;
 
+function createDeveloperFooter(attrName: string, groupClass?: string, labelClass?: string): HTMLElement {
+    const group = document.createElement("div");
+    if (groupClass) {
+        group.className = groupClass;
+    }
+    group.setAttribute(attrName, "footer");
+
+    const label = document.createElement("div");
+    label.className = labelClass || "label-Wehn8";
+    label.appendChild(document.createTextNode("Developed by:"));
+
+    const link = document.createElement("a");
+    link.href = "https://github.com/REVENGE977";
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.className = "enhanced-nav-footer-link";
+    link.textContent = "REVENGE977";
+    link.addEventListener("click", (e) => {
+        e.preventDefault();
+        shell.openExternal("https://github.com/REVENGE977").catch(() => {});
+    });
+
+    label.appendChild(link);
+    group.appendChild(label);
+    return group;
+}
+
 function injectDesktopNav(title: string, items: NavItem[]): boolean {
     const nav = document.querySelector(SELECTORS.NAV_MENU);
     if (!nav || nav.querySelector("[data-enhanced-nav]")) return false;
@@ -449,6 +480,7 @@ function injectDesktopNav(title: string, items: NavItem[]): boolean {
     }
 
     nav.insertBefore(group, groups[groups.length - 1]);
+    nav.appendChild(createDeveloperFooter("data-enhanced-nav", classOf(sampleGroup), classOf(sampleGroup.firstElementChild)));
     return true;
 }
 
@@ -521,6 +553,7 @@ function injectHubNav(title: string, items: NavItem[]): boolean {
         hub.appendChild(label);
         hub.appendChild(card);
     }
+    hub.appendChild(createDeveloperFooter("data-enhanced-hub-nav", undefined, classOf(sampleLabel)));
     return true;
 }
 
@@ -682,7 +715,7 @@ export const settingsBuilder = {
     },
 
     /**
-     * Add a category (Themes, Plugins, Marketplace, About) to a page, styled like Stremio's own sections.
+     * Add a category (Themes, Plugins, Marketplace, Player, Controller, General, Streaming Server, Client Updates) to a page, styled like Stremio's own sections.
      * The category's icon is shown on its sidebar item instead.
      */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -710,6 +743,13 @@ export const settingsBuilder = {
             if (key === "themes") {
                 const themesList = document.createElement("div");
                 themesList.id = "enhanced-themes-list";
+                themesList.addEventListener("click", (e) => {
+                    const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-theme-file]");
+                    const fileName = target?.getAttribute("data-theme-file");
+                    if (fileName) {
+                        void applyThemeAPI.applyTheme(fileName);
+                    }
+                });
                 category.appendChild(themesList);
             } else if (key === "plugins") {
                 const pluginsList = document.createElement("div");
@@ -735,6 +775,10 @@ export const settingsBuilder = {
                 buildPlayerCategoryContent(category);
             } else if (key === "controller") {
                 buildControllerCategoryContent(category);
+            } else if (key === "general") {
+                buildGeneralCategoryContent(category);
+            } else if (key === "server") {
+                buildServerCategoryContent(category);
             } else if (key === "updates") {
                 buildUpdatesCategoryContent(category);
             }

@@ -1,15 +1,22 @@
+import { BrowserWindow } from 'electron';
 import { ipcMain } from 'electron';
 import { IPC_CHANNELS } from "../constants";
 import { mainWindow } from '../main';
 import { onWindowFullscreenChange } from '../utils/WindowFullscreen';
 
 const isWindows = process.platform === 'win32';
+let ipcInitialized = false;
+let dragWidth = 0;
+let dragHeight = 0;
 
-export function setupWindowControls() {
+export function initWindowControlsIPC() {
+    if (ipcInitialized) return;
+    ipcInitialized = true;
+
     ipcMain.on(IPC_CHANNELS.MINIMIZE_WINDOW, () => {
         mainWindow?.minimize();
     });
-    
+
     ipcMain.on(IPC_CHANNELS.MAXIMIZE_WINDOW, () => {
         if (mainWindow) {
             if (mainWindow.isMaximized()) {
@@ -23,36 +30,10 @@ export function setupWindowControls() {
     ipcMain.handle(IPC_CHANNELS.IS_MAXIMIZED, () => {
         return mainWindow?.isMaximized() ?? false;
     });
-    
+
     ipcMain.on(IPC_CHANNELS.CLOSE_WINDOW, () => {
         mainWindow?.close();
     });
-
-    mainWindow?.on('maximize', () => {
-        if (isWindows) mainWindow?.setResizable(false);
-        mainWindow?.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED, true);
-    });
-
-    mainWindow?.on('unmaximize', () => {
-        if (isWindows) mainWindow?.setResizable(true);
-        mainWindow?.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED, false);
-    });
-
-    if (mainWindow) {
-        onWindowFullscreenChange(mainWindow, (isFullscreen) => {
-            if (isWindows) {
-                if (isFullscreen) {
-                    mainWindow?.setResizable(false);
-                } else if (!mainWindow?.isMaximized()) {
-                    mainWindow?.setResizable(true);
-                }
-            }
-            mainWindow?.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, isFullscreen);
-        });
-    }
-
-    let dragWidth = 0;
-    let dragHeight = 0;
 
     ipcMain.on(IPC_CHANNELS.DRAG_WINDOW_START, () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -77,4 +58,34 @@ export function setupWindowControls() {
             height: dragHeight,
         });
     });
+}
+
+export function attachWindowControls(win: BrowserWindow) {
+    win.on('maximize', () => {
+        if (isWindows) win.setResizable(false);
+        win.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED, true);
+    });
+
+    win.on('unmaximize', () => {
+        if (isWindows) win.setResizable(true);
+        win.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED, false);
+    });
+
+    onWindowFullscreenChange(win, (isFullscreen) => {
+        if (isWindows) {
+            if (isFullscreen) {
+                win.setResizable(false);
+            } else if (!win.isMaximized()) {
+                win.setResizable(true);
+            }
+        }
+        win.webContents.send(IPC_CHANNELS.FULLSCREEN_CHANGED, isFullscreen);
+    });
+}
+
+export function setupWindowControls() {
+    initWindowControlsIPC();
+    if (mainWindow) {
+        attachWindowControls(mainWindow);
+    }
 }

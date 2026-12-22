@@ -1,9 +1,14 @@
-import { webFrame } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
+import { IPC_CHANNELS } from '../../constants';
 import { addShellMessageListener, sendShellMessageToMain } from './mpvShellBridge';
 import { enforcePlayerTransparency } from './transparencyBridge';
 
 let bridgeHost: HTMLDivElement | null = null;
 let bridgeVideo: HTMLVideoElement | null = null;
+let playerMountObserver: MutationObserver | null = null;
+let pipBridgeExposed = false;
+let pipStateCallback: ((enabled: boolean) => void) | null = null;
+let lastKnownPipState: boolean | null = null;
 
 let currentTimeVal = 0;
 let durationVal = 0;
@@ -16,6 +21,51 @@ let mutedVal = false;
 let srcVal = '';
 let videoWidthVal = 1920;
 let videoHeightVal = 1080;
+
+function isPlayerHash(): boolean {
+    const hash = window.location.hash || '';
+    return hash.startsWith('#/player') || hash.includes('/player/');
+}
+
+function stopPlayerMountObserver(): void {
+    if (playerMountObserver) {
+        playerMountObserver.disconnect();
+        playerMountObserver = null;
+    }
+}
+
+function ensureMountedIntoPlayerContainer(): void {
+    if (!bridgeHost) return;
+    if (!isPlayerHash()) {
+        stopPlayerMountObserver();
+        return;
+    }
+    const playerContainer = document.querySelector<HTMLElement>('[class*="player-container"]');
+    if (playerContainer && playerContainer !== (bridgeVideo as unknown as HTMLElement) && !bridgeHost.contains(playerContainer)) {
+        if (bridgeHost.parentElement !== playerContainer) {
+            playerContainer.appendChild(bridgeHost);
+        }
+        stopPlayerMountObserver();
+        return;
+    }
+    if (playerMountObserver) return;
+    const target = document.getElementById('app') || document.body;
+    if (!target) return;
+    playerMountObserver = new MutationObserver(() => {
+        if (!isPlayerHash()) {
+            stopPlayerMountObserver();
+            return;
+        }
+        const container = document.querySelector<HTMLElement>('[class*="player-container"]');
+        if (container && bridgeHost && container !== (bridgeVideo as unknown as HTMLElement) && !bridgeHost.contains(container)) {
+            if (bridgeHost.parentElement !== container) {
+                container.appendChild(bridgeHost);
+            }
+            stopPlayerMountObserver();
+        }
+    });
+    playerMountObserver.observe(target, { childList: true, subtree: true });
+}
 
 function createTimeRanges(start: number, end: number) {
     return {
@@ -45,10 +95,73 @@ function sendMpvCmd(args: unknown[]): void {
     }));
 }
 
+/**
+ * Exposes a minimal context-isolated Picture-in-Picture IPC bridge to the page's main world
+ * so the virtual <video> element and plugins can toggle, drag, and resize native PiP mode.
+ */
+export function exposePipBridge(): void {
+    if (pipBridgeExposed) return;
+    pipBridgeExposed = true;
+
+    ipcRenderer.on(IPC_CHANNELS.PIP_STATE_CHANGED, (_event, enabled: boolean) => {
+        const next = Boolean(enabled);
+        lastKnownPipState = next;
+        if (pipStateCallback) {
+            try {
+                pipStateCallback(next);
+            } catch {
+                // Ignore main-world callback errors
+            }
+        }
+    });
+
+    contextBridge.exposeInMainWorld('__stremioPipBridge', {
+        setPip: (enabled: boolean) => {
+            ipcRenderer.send(IPC_CHANNELS.PIP_SET, Boolean(enabled));
+        },
+        dragStart: () => {
+            ipcRenderer.send(IPC_CHANNELS.PIP_DRAG_START);
+        },
+        dragMove: () => {
+            ipcRenderer.send(IPC_CHANNELS.PIP_DRAG_MOVE);
+        },
+        dragEnd: () => {
+            ipcRenderer.send(IPC_CHANNELS.PIP_DRAG_END);
+        },
+        resizeStart: (direction: number) => {
+            if (typeof direction === 'number' && Number.isInteger(direction) && direction >= 10 && direction <= 17) {
+                ipcRenderer.send(IPC_CHANNELS.PIP_RESIZE_START, direction);
+            }
+        },
+        resizeMove: () => {
+            ipcRenderer.send(IPC_CHANNELS.PIP_RESIZE_MOVE);
+        },
+        resizeEnd: () => {
+            ipcRenderer.send(IPC_CHANNELS.PIP_RESIZE_END);
+        },
+        onStateChange: (cb: (enabled: boolean) => void) => {
+            if (typeof cb !== 'function') return;
+            pipStateCallback = cb;
+            if (lastKnownPipState !== null) {
+                try {
+                    cb(lastKnownPipState);
+                } catch {
+                    // Ignore initial sync errors
+                }
+            }
+        },
+    });
+}
+
 export function mountBridgeHost(): void {
     if (!bridgeHost) return;
-    const playerContainer = document.querySelector<HTMLElement>('[class*="player-container"]');
-    const targetParent = playerContainer || document.body;
+    if (isPlayerHash()) {
+        ensureMountedIntoPlayerContainer();
+        if (bridgeHost.parentElement) return;
+    } else {
+        stopPlayerMountObserver();
+    }
+    const targetParent = document.body;
     if (targetParent && bridgeHost.parentElement !== targetParent) {
         targetParent.appendChild(bridgeHost);
     }
@@ -65,9 +178,12 @@ export function ensureBridgeVideo(): void {
 
 /**
  * Provides a virtual <video> element synced with libmpv so Discord RPC, VolumePersistency,
- * and Stremio Enhanced plugins expecting document.querySelector('video') work seamlessly.
+ * and Stremio Enhanced plugins expecting document.querySelector('video') or native PiP APIs
+ * work seamlessly.
  */
 export function setupVideoBridge(): HTMLVideoElement {
+    exposePipBridge();
+
     bridgeHost = document.getElementById('stremio-enhanced-bridge-host') as HTMLDivElement | null;
     if (!bridgeHost) {
         bridgeHost = document.createElement('div');
@@ -119,10 +235,6 @@ export function setupVideoBridge(): HTMLVideoElement {
                 sendMpvCmd(['seek', String(targetTime), 'absolute']);
                 bridgeVideo!.dispatchEvent(new Event('seeking'));
                 bridgeVideo!.dispatchEvent(new Event('timeupdate'));
-                setTimeout(() => {
-                    bridgeVideo?.dispatchEvent(new Event('seeked'));
-                    bridgeVideo?.dispatchEvent(new Event('timeupdate'));
-                }, 50);
             },
             configurable: true,
         });
@@ -206,7 +318,7 @@ export function setupVideoBridge(): HTMLVideoElement {
 
         Object.defineProperty(bridgeVideo, 'readyState', {
             get() {
-                const inPlayer = window.location.hash.startsWith('#/player') || Boolean(document.querySelector('[class*="player-container"]'));
+                const inPlayer = isPlayerHash() || Boolean(document.querySelector('[class*="player-container"]'));
                 return (durationVal > 0 || srcVal !== '' || inPlayer) ? 4 : 0;
             },
             configurable: true,
@@ -292,6 +404,7 @@ export function setupVideoBridge(): HTMLVideoElement {
                         durationVal = 0;
                         seekingVal = false;
                         endedVal = false;
+                        mountBridgeHost();
                         bridgeVideo!.dispatchEvent(new Event('loadstart'));
                         bridgeVideo!.dispatchEvent(new Event('loadedmetadata'));
                         if (!pausedVal) bridgeVideo!.dispatchEvent(new Event('playing'));
@@ -340,15 +453,134 @@ export function setupVideoBridge(): HTMLVideoElement {
         window.addEventListener('load', mountBridgeHost, { once: true });
     }
 
-    // Mirror the bridge <video> properties into the main world so context-isolated plugins
-    // (AniSkip, playback speed, PiP, etc.) see accurate MPV state & seek/play/pause controls.
+    // Mirror the bridge <video> properties, querySelector hooks, and Picture-in-Picture API
+    // into the page's main world so context-isolated plugins (AniSkip, playback speed, PiP, etc.)
+    // see accurate MPV state, seek/play/pause controls, and native PiP window mode.
     webFrame.executeJavaScript(`
         (() => {
             if (window.__STREMIO_VIDEO_BRIDGE_MAIN_INSTALLED__) return;
             window.__STREMIO_VIDEO_BRIDGE_MAIN_INSTALLED__ = true;
 
+            const PIP_STYLE_ID = 'stremio-enhanced-pip-styles';
+            const PIP_CSS = \`
+                html.stremio-pip-mode [class*="player-container"] [class*="control-bar-container"] {
+                    zoom: 0.72;
+                    padding-left: 1rem !important;
+                    padding-right: 1rem !important;
+                }
+                html.stremio-pip-mode [class*="player-container"] [class*="nav-bar-container"] {
+                    zoom: 0.72;
+                }
+                html.stremio-pip-mode .pip-plugin-button {
+                    color: var(--accent-color, var(--primary-accent-color, #7b5bf5)) !important;
+                }
+                html.stremio-pip-mode .title-bar {
+                    display: none !important;
+                }
+                html.stremio-pip-mode body > *:not(.title-bar):not(#stremio-mpv-canvas):not(#stremio-enhanced-virtual-cursor) {
+                    padding-top: 0 !important;
+                }
+                html.stremio-pip-mode[data-pip-cursor="nwse-resize"],
+                html.stremio-pip-mode[data-pip-cursor="nwse-resize"] * {
+                    cursor: nwse-resize !important;
+                }
+                html.stremio-pip-mode[data-pip-cursor="nesw-resize"],
+                html.stremio-pip-mode[data-pip-cursor="nesw-resize"] * {
+                    cursor: nesw-resize !important;
+                }
+                html.stremio-pip-mode[data-pip-cursor="ew-resize"],
+                html.stremio-pip-mode[data-pip-cursor="ew-resize"] * {
+                    cursor: ew-resize !important;
+                }
+                html.stremio-pip-mode[data-pip-cursor="ns-resize"],
+                html.stremio-pip-mode[data-pip-cursor="ns-resize"] * {
+                    cursor: ns-resize !important;
+                }
+            \`;
+
             let curTime = 0, dur = 0, isPaused = false, isSeeking = false, isEnded = false;
             let rate = 1, vol = 1, isMuted = false, srcStr = '', vw = 1920, vh = 1080;
+            let pipActive = false;
+            let isDragging = false;
+            let isResizing = false;
+            let dragCandidate = false;
+            let dragStartX = 0;
+            let dragStartY = 0;
+            let suppressNextClick = false;
+            let moveRafId = null;
+
+            const isPlayerHash = () => {
+                const hash = window.location.hash || '';
+                return hash.startsWith('#/player') || hash.includes('/player/');
+            };
+
+            const setPipFallbackStyles = (active) => {
+                const existing = document.getElementById(PIP_STYLE_ID);
+                if (!active) {
+                    if (existing) existing.remove();
+                    return;
+                }
+                if (existing) return;
+                const style = document.createElement('style');
+                style.id = PIP_STYLE_ID;
+                style.textContent = PIP_CSS;
+                const target = document.head || document.documentElement || document.body;
+                if (target) {
+                    target.appendChild(style);
+                }
+            };
+
+            const endPipPointerSessions = () => {
+                dragCandidate = false;
+                if (moveRafId !== null) {
+                    cancelAnimationFrame(moveRafId);
+                    moveRafId = null;
+                }
+                if (isDragging) {
+                    isDragging = false;
+                    window.__stremioPipBridge?.dragEnd?.();
+                }
+                if (isResizing) {
+                    isResizing = false;
+                    window.__stremioPipBridge?.resizeEnd?.();
+                }
+            };
+
+            const setPipState = (enabled, notifyMain = true) => {
+                const next = Boolean(enabled);
+                if (pipActive === next && !notifyMain) return;
+                const changed = pipActive !== next;
+                pipActive = next;
+
+                if (pipActive) {
+                    document.documentElement.classList.add('stremio-pip-mode');
+                    setPipFallbackStyles(true);
+                } else {
+                    endPipPointerSessions();
+                    document.documentElement.classList.remove('stremio-pip-mode');
+                    setPipFallbackStyles(false);
+                    document.documentElement.style.cursor = '';
+                    delete document.documentElement.dataset.pipCursor;
+                }
+
+                if (notifyMain) {
+                    window.__stremioPipBridge?.setPip?.(pipActive);
+                }
+
+                if (changed) {
+                    const v = document.getElementById('stremio-shell-bridge-video');
+                    if (v) {
+                        v.dispatchEvent(new Event(pipActive ? 'enterpictureinpicture' : 'leavepictureinpicture', { bubbles: true }));
+                    }
+                }
+            };
+
+            window.__syncPipState = (enabled) => {
+                setPipState(Boolean(enabled), false);
+            };
+            window.__stremioPipBridge?.onStateChange?.((enabled) => {
+                setPipState(Boolean(enabled), false);
+            });
 
             const sendProp = (name, val) => {
                 window.ipc?.postMessage?.(JSON.stringify({ type: 6, args: ['mpv-set-prop', [name, val]] }));
@@ -361,6 +593,247 @@ export function setupVideoBridge(): HTMLVideoElement {
                 start(i) { if (i === 0 && e > s) return s; throw new DOMException('IndexSizeError'); },
                 end(i) { if (i === 0 && e > s) return e; throw new DOMException('IndexSizeError'); }
             });
+
+            // Bridge DOM query methods so plugins always discover #stremio-shell-bridge-video
+            try {
+                const origDocQS = Document.prototype.querySelector;
+                const origDocQSA = Document.prototype.querySelectorAll;
+                const origElemQS = Element.prototype.querySelector;
+
+                Document.prototype.querySelector = function (selectors) {
+                    const result = origDocQS.call(this, selectors);
+                    if (!result && typeof selectors === 'string' && isPlayerHash()) {
+                        const v = document.getElementById('stremio-shell-bridge-video');
+                        if (v) {
+                            const asksForVideoTag =
+                                selectors === 'video' ||
+                                selectors.endsWith(' video') ||
+                                (selectors.includes('player-container') && /(?:^|[\\s>+~])video(?=$|[\\s.#[:>+~,])/i.test(selectors));
+                            if (asksForVideoTag && (origDocQS.call(document, '[class*="player-container"]') || window.location.hash.includes('player'))) {
+                                return v;
+                            }
+                        }
+                    }
+                    return result;
+                };
+
+                Document.prototype.querySelectorAll = function (selectors) {
+                    return origDocQSA.call(this, selectors);
+                };
+
+                Element.prototype.querySelector = function (selectors) {
+                    const result = origElemQS.call(this, selectors);
+                    if (!result && typeof selectors === 'string' && isPlayerHash()) {
+                        const v = document.getElementById('stremio-shell-bridge-video');
+                        if (v && (selectors === 'video' || selectors.endsWith(' video'))) {
+                            if (this.matches?.('[class*="player-container"]') || this.closest?.('[class*="player-container"]')) {
+                                return v;
+                            }
+                        }
+                    }
+                    return result;
+                };
+            } catch (_) {}
+
+            // Bridge Picture-in-Picture API on Document
+            try {
+                const origPipElemDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'pictureInPictureElement') ||
+                    Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'pictureInPictureElement');
+                Object.defineProperty(Document.prototype, 'pictureInPictureElement', {
+                    get() {
+                        const v = document.getElementById('stremio-shell-bridge-video');
+                        if (pipActive && v) return v;
+                        return origPipElemDesc?.get ? origPipElemDesc.get.call(this) : null;
+                    },
+                    configurable: true,
+                });
+
+                Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {
+                    get() { return true; },
+                    configurable: true,
+                });
+
+                const origExitPip = Document.prototype.exitPictureInPicture;
+                Document.prototype.exitPictureInPicture = function () {
+                    if (pipActive) {
+                        setPipState(false, true);
+                        return Promise.resolve();
+                    }
+                    if (typeof origExitPip === 'function') {
+                        return origExitPip.call(this);
+                    }
+                    return Promise.resolve();
+                };
+            } catch (_) {}
+
+            // PiP window drag & edge-resize interactions
+            const RESIZE_BORDER = 8;
+            const INTERACTIVE_SELECTOR = 'input, select, textarea, button, a, .pip-plugin-button, [class*="slider"], [class*="seek"], [class*="thumb"], [class*="track"], [class*="button-container"], [class*="control-bar-button"], [class*="menu-container"], [class*="popup"]';
+
+            const getResizeDirection = (e) => {
+                const x = e.clientX;
+                const y = e.clientY;
+                const w = window.innerWidth;
+                const h = window.innerHeight;
+                const left = x < RESIZE_BORDER;
+                const right = x >= w - RESIZE_BORDER;
+                const top = y < RESIZE_BORDER;
+                const bottom = y >= h - RESIZE_BORDER;
+
+                if (top && left) return 13;     // HTTOPLEFT
+                if (top && right) return 14;    // HTTOPRIGHT
+                if (bottom && left) return 16;  // HTBOTTOMLEFT
+                if (bottom && right) return 17; // HTBOTTOMRIGHT
+                if (left) return 10;            // HTLEFT
+                if (right) return 11;           // HTRIGHT
+                if (top) return 12;             // HTTOP
+                if (bottom) return 15;          // HTBOTTOM
+                return 0;
+            };
+
+            const cursorForDirection = (dir) => {
+                switch (dir) {
+                    case 13:
+                    case 17:
+                        return 'nwse-resize';
+                    case 14:
+                    case 16:
+                        return 'nesw-resize';
+                    case 10:
+                    case 11:
+                        return 'ew-resize';
+                    case 12:
+                    case 15:
+                        return 'ns-resize';
+                    default:
+                        return '';
+                }
+            };
+
+            const schedulePointerMove = (kind) => {
+                if (moveRafId !== null) return;
+                moveRafId = requestAnimationFrame(() => {
+                    moveRafId = null;
+                    if (kind === 'resize' && isResizing) {
+                        window.__stremioPipBridge?.resizeMove?.();
+                    } else if (kind === 'drag' && isDragging) {
+                        window.__stremioPipBridge?.dragMove?.();
+                    }
+                });
+            };
+
+            window.addEventListener('pointerdown', (e) => {
+                if (!pipActive || e.button !== 0) return;
+
+                const resizeDir = getResizeDirection(e);
+                if (resizeDir !== 0) {
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    return;
+                }
+
+                const target = e.target;
+                if (target?.closest?.(INTERACTIVE_SELECTOR)) {
+                    return;
+                }
+
+                // Prevent hold-to-2x-speed and other pointerdown handlers on the video surface while in PiP
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+            }, true);
+
+            window.addEventListener('mousedown', (e) => {
+                if (!pipActive || e.button !== 0) return;
+
+                const resizeDir = getResizeDirection(e);
+                if (resizeDir !== 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    dragCandidate = false;
+                    isResizing = true;
+                    window.__stremioPipBridge?.resizeStart?.(resizeDir);
+                    return;
+                }
+
+                const target = e.target;
+                if (target?.closest?.(INTERACTIVE_SELECTOR)) {
+                    dragCandidate = false;
+                    return;
+                }
+
+                // Prevent hold-to-2x-speed and other mousedown handlers on the video surface while in PiP
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+
+                dragCandidate = true;
+                dragStartX = e.clientX;
+                dragStartY = e.clientY;
+                suppressNextClick = false;
+            }, true);
+
+            window.addEventListener('mousemove', (e) => {
+                if (!pipActive) return;
+
+                if (isResizing) {
+                    if ((e.buttons & 1) === 0) {
+                        endPipPointerSessions();
+                    } else {
+                        schedulePointerMove('resize');
+                    }
+                    return;
+                }
+
+                if (isDragging) {
+                    if ((e.buttons & 1) === 0) {
+                        endPipPointerSessions();
+                    } else {
+                        schedulePointerMove('drag');
+                    }
+                    return;
+                }
+
+                if (e.buttons === 0) {
+                    dragCandidate = false;
+                    const dir = getResizeDirection(e);
+                    const cursor = cursorForDirection(dir);
+                    document.documentElement.style.cursor = cursor;
+                    if (cursor) {
+                        document.documentElement.dataset.pipCursor = cursor;
+                    } else {
+                        delete document.documentElement.dataset.pipCursor;
+                    }
+                    return;
+                }
+
+                if ((e.buttons & 1) === 1 && dragCandidate) {
+                    const dist = Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY);
+                    if (dist > 4) {
+                        dragCandidate = false;
+                        isDragging = true;
+                        suppressNextClick = true;
+                        window.__stremioPipBridge?.dragStart?.();
+                        schedulePointerMove('drag');
+                    }
+                }
+            }, true);
+
+            window.addEventListener('mouseup', () => {
+                endPipPointerSessions();
+            }, true);
+
+            window.addEventListener('blur', () => {
+                endPipPointerSessions();
+            });
+
+            window.addEventListener('click', (e) => {
+                if (suppressNextClick) {
+                    suppressNextClick = false;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                }
+            }, true);
 
             const patchVideo = () => {
                 const v = document.getElementById('stremio-shell-bridge-video');
@@ -381,6 +854,38 @@ export function setupVideoBridge(): HTMLVideoElement {
                         if (pc) return pc.getBoundingClientRect();
                         return new DOMRect(0, 0, window.innerWidth || 1280, window.innerHeight || 720);
                     };
+
+                    v.requestPictureInPicture = function () {
+                        setPipState(true, true);
+                        return Promise.resolve({
+                            width: window.innerWidth || 480,
+                            height: window.innerHeight || 270,
+                            onresize: null,
+                            addEventListener() {},
+                            removeEventListener() {},
+                            dispatchEvent() { return true; },
+                        });
+                    };
+
+                    Object.defineProperty(v, 'disablePictureInPicture', {
+                        get: () => false,
+                        set: () => {},
+                        configurable: true,
+                    });
+
+                    Object.defineProperty(v, 'webkitPresentationMode', {
+                        get: () => (pipActive ? 'picture-in-picture' : 'inline'),
+                        configurable: true,
+                    });
+
+                    v.webkitSupportsPresentationMode = function (mode) {
+                        return mode === 'picture-in-picture' || mode === 'inline';
+                    };
+
+                    v.webkitSetPresentationMode = function (mode) {
+                        setPipState(mode === 'picture-in-picture', true);
+                    };
+
                     Object.defineProperties(v, {
                         currentTime: {
                             get: () => curTime,
@@ -422,7 +927,7 @@ export function setupVideoBridge(): HTMLVideoElement {
                         },
                         src: { get: () => srcStr, set: (val) => { srcStr = String(val || ''); }, configurable: true },
                         currentSrc: { get: () => srcStr, configurable: true },
-                        readyState: { get: () => (dur > 0 || srcStr !== '' || location.hash.startsWith('#/player')) ? 4 : 0, configurable: true },
+                        readyState: { get: () => (dur > 0 || srcStr !== '' || isPlayerHash()) ? 4 : 0, configurable: true },
                         videoWidth: { get: () => vw, configurable: true },
                         videoHeight: { get: () => vh, configurable: true },
                         buffered: { get: () => mkRanges(0, dur), configurable: true },
@@ -439,23 +944,17 @@ export function setupVideoBridge(): HTMLVideoElement {
                     const msg = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
                     if (!msg || !Array.isArray(msg.args)) return;
                     const [action, payload] = msg.args;
-                    const v = patchVideo();
+                    patchVideo();
                     if (action === 'mpv-prop-change' && payload) {
                         const { name, data } = payload;
                         if (name === 'time-pos' && Number.isFinite(Number(data))) {
                             curTime = Number(data);
-                            v?.dispatchEvent(new Event('timeupdate'));
                         } else if (name === 'duration' && Number.isFinite(Number(data)) && Number(data) > 0) {
                             dur = Number(data);
-                            v?.dispatchEvent(new Event('durationchange'));
-                            v?.dispatchEvent(new Event('loadedmetadata'));
                         } else if (name === 'pause') {
                             isPaused = Boolean(data);
-                            v?.dispatchEvent(new Event(isPaused ? 'pause' : 'play'));
-                            if (!isPaused) v?.dispatchEvent(new Event('playing'));
                         } else if (name === 'seeking') {
                             isSeeking = Boolean(data);
-                            v?.dispatchEvent(new Event(isSeeking ? 'seeking' : 'seeked'));
                         } else if (name === 'path') {
                             if (data) {
                                 srcStr = String(data);
@@ -463,8 +962,6 @@ export function setupVideoBridge(): HTMLVideoElement {
                                 dur = 0;
                                 isSeeking = false;
                                 isEnded = false;
-                                v?.dispatchEvent(new Event('loadstart'));
-                                v?.dispatchEvent(new Event('loadedmetadata'));
                             } else {
                                 srcStr = '';
                                 curTime = 0;
@@ -474,13 +971,10 @@ export function setupVideoBridge(): HTMLVideoElement {
                             }
                         } else if (name === 'speed') {
                             rate = Number(data) || 1;
-                            v?.dispatchEvent(new Event('ratechange'));
                         } else if (name === 'volume' && Number.isFinite(Number(data))) {
                             vol = Math.max(0, Math.min(1, Number(data) / 100));
-                            v?.dispatchEvent(new Event('volumechange'));
                         } else if (name === 'mute') {
                             isMuted = data === true || data === 'yes';
-                            v?.dispatchEvent(new Event('volumechange'));
                         } else if (name === 'video-params' && data && typeof data === 'object') {
                             if (data.w) vw = Number(data.w) || 1920;
                             if (data.h) vh = Number(data.h) || 1080;
@@ -491,13 +985,20 @@ export function setupVideoBridge(): HTMLVideoElement {
                         dur = 0;
                         srcStr = '';
                         isSeeking = false;
-                        v?.dispatchEvent(new Event('ended'));
                     }
                 } catch (_) {}
             });
 
+            const onRouteChange = () => {
+                patchVideo();
+                if (pipActive && !isPlayerHash()) {
+                    setPipState(false, true);
+                }
+            };
+
             patchVideo();
-            window.addEventListener('hashchange', patchVideo);
+            window.addEventListener('hashchange', onRouteChange);
+            window.addEventListener('popstate', onRouteChange);
         })();
     `).catch(() => {});
 

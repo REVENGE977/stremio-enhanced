@@ -7,7 +7,6 @@ import { getLogger } from "../../../utils/logger";
 import { STORAGE_KEYS, SELECTORS, CLASSES, FILE_EXTENSIONS } from "../../../constants";
 import { settingsAPI } from "../../api/settings";
 import { pluginOptionsModal } from "../../../components/plugin-settings-modal/pluginSettingsModal";
-import PluginSettingSchema from "../../../interfaces/PluginSettingSchema";
 
 const logger = getLogger("ModController");
 
@@ -22,6 +21,8 @@ export const modController = {
         }
 
         const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0];
+        const pluginBaseJson = JSON.stringify(pluginBaseName);
+        const pluginNameJson = JSON.stringify(pluginName);
 
         const scopedScript = `
         (function() {
@@ -69,14 +70,14 @@ export const modController = {
 
             const StremioEnhancedAPI = {
                 logger: {
-                    info: (message) => window.StremioEnhancedAPI.info('${pluginBaseName}', message),
-                    warn: (message) => window.StremioEnhancedAPI.warn('${pluginBaseName}', message),
-                    error: (message) => window.StremioEnhancedAPI.error('${pluginBaseName}', message)
+                    info: (message) => window.StremioEnhancedAPI.info(${pluginBaseJson}, message),
+                    warn: (message) => window.StremioEnhancedAPI.warn(${pluginBaseJson}, message),
+                    error: (message) => window.StremioEnhancedAPI.error(${pluginBaseJson}, message)
                 },
-                getSetting: (key) => window.StremioEnhancedAPI.getSetting('${pluginBaseName}', key),
-                saveSetting: (key, value) => window.StremioEnhancedAPI.saveSetting('${pluginBaseName}', key, value),
-                registerSettings: (schema) => window.StremioEnhancedAPI.registerSettings('${pluginBaseName}', schema),
-                onSettingsSaved: (callback) => window.StremioEnhancedAPI.onSettingsSaved('${pluginBaseName}', callback),
+                getSetting: (key) => window.StremioEnhancedAPI.getSetting(${pluginBaseJson}, key),
+                saveSetting: (key, value) => window.StremioEnhancedAPI.saveSetting(${pluginBaseJson}, key, value),
+                registerSettings: (schema) => window.StremioEnhancedAPI.registerSettings(${pluginBaseJson}, schema),
+                onSettingsSaved: (callback) => window.StremioEnhancedAPI.onSettingsSaved(${pluginBaseJson}, callback),
                 
                 showAlert: window.StremioEnhancedAPI.showAlert,
                 enqueueDownloads: window.StremioEnhancedAPI.enqueueDownloads,
@@ -97,13 +98,13 @@ export const modController = {
                 mpv: window.StremioEnhancedAPI.mpv,
                 shell: window.StremioEnhancedAPI.shell,
                 player: _scopedPlayer,
-                showPrompt: (title, message, defaultValue) => window.StremioEnhancedAPI.showPrompt('${pluginBaseName}', title, message, defaultValue)
+                showPrompt: (title, message, defaultValue) => window.StremioEnhancedAPI.showPrompt(${pluginBaseJson}, title, message, defaultValue)
             };
 
             try {
                 ${pluginContent}
             } catch (err) {
-                console.error('[ModController] Plugin crashed: ${pluginName}', err);
+                console.error('[ModController] Plugin crashed: ' + ${pluginNameJson}, err);
             }
         })();
         `;
@@ -186,7 +187,7 @@ export const modController = {
                     if (!btnId) return;
 
                     const pluginName = btnId.replace('-settings', '');
-                    const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]; 
+                    const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0];
 
                     const schema = await settingsAPI.getRegisteredSettings(pluginBaseName);
                     if (!schema) {
@@ -219,12 +220,12 @@ export const modController = {
                         });
                     });
 
-                    const handleCloseAndSave = () => {
-                        schema.forEach(async (setting: PluginSettingSchema) => {
+                    const handleCloseAndSave = async () => {
+                        const pendingValues: Array<{ key: string; value: any }> = [];
+                        for (const setting of schema) {
                             let value: any;
                             const element = modalElement.querySelector(`[data-key="${setting.key}"]`);
-                            
-                            if (!element) return;
+                            if (!element) continue;
 
                             if (setting.type === 'toggle') {
                                 value = element.classList.contains(CLASSES.CHECKED);
@@ -233,12 +234,22 @@ export const modController = {
                             }
 
                             if (value !== undefined) {
-                                let currentValue = await settingsAPI.getSetting(pluginBaseName, setting.key);
-                                if(currentValue != value) settingsAPI.saveSetting(pluginBaseName, setting.key, value);
+                                pendingValues.push({ key: setting.key, value });
                             }
-                        });
+                        }
 
                         modalElement.remove();
+
+                        for (const { key, value } of pendingValues) {
+                            try {
+                                const currentValue = await settingsAPI.getSetting(pluginBaseName, key);
+                                if (currentValue != value) {
+                                    await settingsAPI.saveSetting(pluginBaseName, key, value);
+                                }
+                            } catch (err) {
+                                logger.error(`Failed to save setting '${key}' for ${pluginBaseName}: ${err}`);
+                            }
+                        }
                     };
 
                     modalElement.querySelector('.close-button-container-cmxAp')?.addEventListener('click', handleCloseAndSave);
@@ -252,19 +263,25 @@ export const modController = {
         helpers.waitForElm("#openthemesfolderBtn").then(() => {
             document.getElementById("openthemesfolderBtn")?.addEventListener("click", () => 
                 ModManager.openFolder(Properties.themesPath));
-        });
+        }).catch(() => {});
 
         helpers.waitForElm("#openpluginsfolderBtn").then(() => {
             document.getElementById("openpluginsfolderBtn")?.addEventListener("click", () => 
                 ModManager.openFolder(Properties.pluginsPath));
-        });
+        }).catch(() => {});
     },
 
     bindToggleAllPluginsButton: (): void => {
         helpers.waitForElm("#toggleallpluginsBtn").then(() => {
             document.getElementById("toggleallpluginsBtn")?.addEventListener("click", () => {
                 const pluginCheckboxes = document.getElementsByClassName("plugin") as HTMLCollectionOf<HTMLElement>;
-                const enabledPlugins = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+                let enabledPlugins: string[] = [];
+                try {
+                    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+                    if (Array.isArray(parsed)) enabledPlugins = parsed;
+                } catch {
+                    enabledPlugins = [];
+                }
                 
                 const shouldEnableAll = enabledPlugins.length === 0;
                 
@@ -288,7 +305,7 @@ export const modController = {
                     modController._showReloadWarning();
                 }
             });
-        });
+        }).catch(() => {});
     },
         
     checkForItemUpdatesUI: async (itemFile: string): Promise<void> => {

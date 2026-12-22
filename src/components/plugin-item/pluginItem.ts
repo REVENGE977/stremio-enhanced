@@ -1,5 +1,6 @@
 import TemplateCache from '../../utils/templateCache';
 import { MetaData } from '../../interfaces/MetaData';
+import Helpers from '../../utils/Helpers';
 
 export function getPluginItemTemplate(
     filename: string, 
@@ -12,10 +13,12 @@ export function getPluginItemTemplate(
     const metaKeys = ['name', 'description', 'author', 'version'] as const;
     metaKeys.forEach(key => {
         const regex = new RegExp(`{{\\s*${key}\\s*}}`, 'g');
-        template = template.replace(regex, metaData[key] || '');
+        const escaped = Helpers.escapeHtml(metaData[key] || '');
+        template = template.replace(regex, () => escaped);
     });
 
+    const escapedFileName = Helpers.escapeHtml(filename);
     return template
-        .replace("{{ checked }}", checked ? "checked" : "")
-        .replace(/\{\{\s*fileName\s*\}\}/g, filename);
+        .replace("{{ checked }}", () => checked ? "checked" : "")
+        .replace(/\{\{\s*fileName\s*\}\}/g, () => escapedFileName);
 }

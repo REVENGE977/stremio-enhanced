@@ -31,7 +31,7 @@ const PLAYER_DRAWER_SELECTOR = [
     '[class*="statistics-menu-container-"]',
     '[class*="side-drawer-"]',
     '[class*="modal-dialog-container-"]',
-    '#enhanced-shader-overlay',
+    '#stremio-enhanced-shader-popover',
     '#enhanced-controller-select-modal',
     '[id^="alert-modal-"]',
 ].join(", ");
@@ -41,7 +41,7 @@ const MODAL_SELECTOR = [
     '[class*="modal-dialog-container-"]',
     '[id^="alert-modal-"]',
     '[id$="-settings-modal"]',
-    '[id^="enhanced-prompt-modal"]',
+    '[id^="prompt-modal-"]',
     '[class*="modals-container-"] > *',
 ].join(", ");
 
@@ -80,6 +80,17 @@ function applyRadialDeadzone(x: number, y: number, deadzone: number): { x: numbe
 
 function isElementVisible(el: Element | null): boolean {
     if (!el || !el.isConnected) return false;
+    if (el.getClientRects().length === 0) return false;
+    const style = window.getComputedStyle(el);
+    if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse" ||
+        parseFloat(style.opacity) <= 0.05 ||
+        style.pointerEvents === "none"
+    ) {
+        return false;
+    }
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
     // Reject off-screen slid-out drawers (e.g. transform: translateX(100%))
@@ -88,16 +99,6 @@ function isElementVisible(el: Element | null): boolean {
         rect.left >= window.innerWidth - 4 ||
         rect.bottom <= 4 ||
         rect.top >= window.innerHeight - 4
-    ) {
-        return false;
-    }
-    const style = window.getComputedStyle(el);
-    if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.visibility === "collapse" ||
-        parseFloat(style.opacity) <= 0.05 ||
-        style.pointerEvents === "none"
     ) {
         return false;
     }
@@ -131,7 +132,7 @@ function isPlayerDrawerOpen(): boolean {
         if (!isElementVisible(el)) continue;
         // Must contain actual interactive/menu content (ignores empty always-mounted wrapper divs)
         if (
-            el.id === "enhanced-shader-overlay" ||
+            el.id === "stremio-enhanced-shader-popover" ||
             el.id === "enhanced-controller-select-modal" ||
             el.querySelector('button, a[href], [tabindex], [role="button"], input, [class*="option-"], [class*="item-"]')
         ) {
@@ -207,6 +208,8 @@ export class ControllerEngine {
 
     // Player bottom control bar focus mode
     private playerControlsFocused = false;
+    private onWindowMouseMove: (() => void) | null = null;
+    private onWindowKeyDown: ((e: KeyboardEvent) => void) | null = null;
 
     public init(
         adapter: ControllerHostAdapter,
@@ -222,23 +225,25 @@ export class ControllerEngine {
         this.unsubHost = adapter.onEvent((ev) => this.handleHostEvent(ev));
 
         // Hide virtual cursor when real mouse moves
-        window.addEventListener("mousemove", () => {
+        this.onWindowMouseMove = () => {
             if (Date.now() < this.ignoreMouseHideUntil) return;
             if (this.cursorActive && this.config.cursorMode !== "always") {
                 this.setCursorActive(false, false);
             } else if (this.cursorEl && this.cursorEl.style.display !== "none") {
                 this.cursorEl.style.display = "none";
             }
-        }, { passive: true });
+        };
+        window.addEventListener("mousemove", this.onWindowMouseMove, { passive: true });
 
         // Escape cancels active remapping capture
-        window.addEventListener("keydown", (e) => {
+        this.onWindowKeyDown = (e: KeyboardEvent) => {
             if (e.key === "Escape" && this.captureResolve) {
                 e.preventDefault();
                 e.stopPropagation();
                 this.cancelCapture();
             }
-        }, true);
+        };
+        window.addEventListener("keydown", this.onWindowKeyDown, true);
 
         if (this.config.enabled) {
             this.applyEnabledState(true).then((res) => {
@@ -357,7 +362,9 @@ export class ControllerEngine {
             if (this.config.cursorMode === "always") {
                 this.setCursorActive(true, false);
             }
-            this.startLoop();
+            if (this.controllers.size > 0) {
+                this.startLoop();
+            }
         } else {
             this.stopLoop();
             this.cancelCapture();
@@ -382,6 +389,7 @@ export class ControllerEngine {
                 repeatStates: new Map(),
             });
             if (isNew && this.config.enabled) {
+                this.startLoop();
                 Helpers.createToast(
                     "controllerConnectedToast",
                     "Controller Connected",
@@ -394,6 +402,9 @@ export class ControllerEngine {
         } else if (event.type === "disconnected") {
             const existing = this.controllers.get(event.id);
             this.controllers.delete(event.id);
+            if (this.controllers.size === 0) {
+                this.stopLoop();
+            }
             if (existing && this.config.enabled) {
                 Helpers.createToast(
                     "controllerDisconnectedToast",
@@ -481,6 +492,15 @@ export class ControllerEngine {
             }
 
             entry.prevButtons = { ...entry.buttons };
+
+            const hasStickInput =
+                Math.abs(leftStick.x) > 0.01 || Math.abs(leftStick.y) > 0.01 ||
+                Math.abs(rightStick.x) > 0.01 || Math.abs(rightStick.y) > 0.01;
+            const hasButtonInput = justPressed.size > 0 || held.size > 0 || justReleased.size > 0;
+            if (!hasStickInput && !hasButtonInput && !this.cursorMouseDown) {
+                if (entry.repeatStates.size > 0) entry.repeatStates.clear();
+                continue;
+            }
 
             // Check Virtual Cursor toggle button
             if (this.config.cursorMode === "toggle" && this.matchesAny(justPressed, this.config.navBindings.toggleCursor)) {
@@ -667,7 +687,7 @@ export class ControllerEngine {
     }
 
     private closePlayerDrawers(): boolean {
-        const shaderOverlay = document.getElementById("enhanced-shader-overlay");
+        const shaderOverlay = document.getElementById("stremio-enhanced-shader-popover");
         if (shaderOverlay && isElementVisible(shaderOverlay)) {
             this.sendPlayerKey("Escape", "Escape");
             return true;
@@ -679,17 +699,20 @@ export class ControllerEngine {
         }
         // Send real Escape key first (closes Stremio's subtitles/audio/episodes/speed/info menus cleanly)
         this.sendPlayerKey("Escape", "Escape");
-        // Also click any visible close button inside an open player drawer as backup
-        const drawers = document.querySelectorAll(PLAYER_DRAWER_SELECTOR);
-        for (let i = drawers.length - 1; i >= 0; i--) {
-            const d = drawers[i];
-            if (!isElementVisible(d)) continue;
-            const closeBtn = d.querySelector<HTMLElement>('[class*="close-button"], [aria-label*="Close" i]');
-            if (closeBtn && isElementVisible(closeBtn)) {
-                closeBtn.click();
-                break;
+        // Only fall back to clicking a close button if a drawer is still open after Escape settles.
+        setTimeout(() => {
+            if (!isPlayerDrawerOpen()) return;
+            const drawers = document.querySelectorAll(PLAYER_DRAWER_SELECTOR);
+            for (let i = drawers.length - 1; i >= 0; i--) {
+                const d = drawers[i];
+                if (!isElementVisible(d)) continue;
+                const closeBtn = d.querySelector<HTMLElement>('[class*="close-button"], [aria-label*="Close" i]');
+                if (closeBtn && isElementVisible(closeBtn)) {
+                    closeBtn.click();
+                    break;
+                }
             }
-        }
+        }, 40);
         return true;
     }
 
@@ -976,6 +999,15 @@ export class ControllerEngine {
         this.cancelCapture();
         this.unsubHost?.();
         this.unsubHost = null;
+        if (this.onWindowMouseMove) {
+            window.removeEventListener("mousemove", this.onWindowMouseMove);
+            this.onWindowMouseMove = null;
+        }
+        if (this.onWindowKeyDown) {
+            window.removeEventListener("keydown", this.onWindowKeyDown, true);
+            this.onWindowKeyDown = null;
+        }
+        this.adapter = null;
         this.cursorEl?.remove();
         this.cursorEl = null;
     }

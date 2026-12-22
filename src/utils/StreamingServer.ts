@@ -1,14 +1,26 @@
-import { fork, execSync } from "child_process";
+import { fork, execFileSync, ChildProcess } from "child_process";
 import * as unzipper from "unzipper";
-import { createWriteStream, existsSync, mkdirSync, chmodSync, unlinkSync, readFileSync, writeFileSync } from "fs";
+import { createWriteStream, existsSync, mkdirSync, chmodSync, unlinkSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync } from "fs";
 import { join } from "path";
 import { getLogger } from "./logger";
 import Properties from "../core/Properties";
+import http from "http";
 import https from "https";
 import { homedir } from "os";
 import { shell } from "electron";
 import { FFMPEG_URLS, MACOS_FFPROBE_URLS } from "../constants";
 import Helpers from "./Helpers";
+
+export interface StreamingServerStatus {
+    exists: boolean;
+    running: boolean;
+    serverDir: string;
+    serverPath: string;
+    currentVersion: string | null;
+    skippedVersion: string | null;
+    ffmpegInstalled: boolean;
+    stremioServiceRunning: boolean;
+}
 
 class StreamingServer {
     private static logger = getLogger("StreamingServer");
@@ -18,6 +30,9 @@ class StreamingServer {
     private static streamingServerDir = join(Properties.enhancedPath, "streamingserver");
     private static serverScriptPath = join(this.streamingServerDir, "server.js");
     private static logFilePath = join(Properties.enhancedPath, "stremio-server.log");
+    private static serverProcess: ChildProcess | null = null;
+    private static serverLogStream: ReturnType<typeof createWriteStream> | null = null;
+    private static pendingServerJsVersion: string | null = null;
 
     private static getFFmpegUrl(): string {
         const platform =
@@ -53,10 +68,117 @@ class StreamingServer {
         shell.openPath(this.streamingServerDir);
     }
 
+    public static isManagedProcessRunning(): boolean {
+        return this.serverProcess !== null && !this.serverProcess.killed;
+    }
+
+    public static async isOnline(): Promise<boolean> {
+        return new Promise((resolve) => {
+            const req = http.get("http://127.0.0.1:11470/settings", { timeout: 1500 }, (res) => {
+                res.resume();
+                resolve((res.statusCode ?? 0) > 0 && (res.statusCode ?? 0) < 500);
+            });
+            req.on("timeout", () => {
+                req.destroy();
+                resolve(false);
+            });
+            req.on("error", () => {
+                resolve(false);
+            });
+        });
+    }
+
+    public static async getStatus(stremioServiceRunning: boolean): Promise<StreamingServerStatus> {
+        const exists = this.serverJsExists();
+        const online = await this.isOnline();
+        const running = online || this.isManagedProcessRunning() || stremioServiceRunning;
+
+        const currentVersionPath = join(this.streamingServerDir, "version.txt");
+        let currentVersion: string | null = null;
+        if (existsSync(currentVersionPath)) {
+            try {
+                const raw = readFileSync(currentVersionPath, "utf8").trim();
+                if (raw) currentVersion = raw;
+            } catch {
+                // ignore
+            }
+        }
+
+        const skipVersionPath = join(Properties.enhancedPath, "skip_server_version.txt");
+        let skippedVersion: string | null = null;
+        if (existsSync(skipVersionPath)) {
+            try {
+                const raw = readFileSync(skipVersionPath, "utf8").trim();
+                if (raw) skippedVersion = raw;
+            } catch {
+                // ignore
+            }
+        }
+
+        const ffmpegInstalled = existsSync(this.getFFmpegPath()) && existsSync(this.getFFprobePath());
+
+        return {
+            exists,
+            running,
+            serverDir: this.streamingServerDir,
+            serverPath: this.serverScriptPath,
+            currentVersion,
+            skippedVersion,
+            ffmpegInstalled,
+            stremioServiceRunning,
+        };
+    }
+
+    public static async fetchLatestServerVersion(): Promise<{ version: string; downloadUrl: string } | null> {
+        try {
+            const tomlContent = await this.fetchText("https://raw.githubusercontent.com/Stremio/stremio-service/refs/heads/master/Cargo.toml");
+            const match = tomlContent.match(/\[package\.metadata\.server\][\s\S]*?version\s*=\s*"([^"]+)"/);
+            if (!match || !match[1]) {
+                return null;
+            }
+            let version = match[1].trim();
+            if (!version.startsWith("v")) {
+                version = `v${version}`;
+            }
+            const downloadUrl = `https://dl.strem.io/server/${version}/desktop/server.js`;
+            this.latestServerJsUrl = downloadUrl;
+            return { version, downloadUrl };
+        } catch (error) {
+            this.logger.warn(`Failed to fetch latest server version: ${error}`);
+            return null;
+        }
+    }
+
+    public static prepareServerUpdate(version: string): void {
+        if (!existsSync(this.streamingServerDir)) {
+            mkdirSync(this.streamingServerDir, { recursive: true });
+        }
+        this.pendingServerJsVersion = version;
+        try {
+            writeFileSync(join(this.streamingServerDir, "version.txt"), version, "utf8");
+        } catch (err) {
+            this.logger.warn(`Failed to write pending server version: ${err}`);
+        }
+    }
+
+    public static skipServerVersion(version: string): void {
+        try {
+            if (!existsSync(Properties.enhancedPath)) {
+                mkdirSync(Properties.enhancedPath, { recursive: true });
+            }
+            writeFileSync(join(Properties.enhancedPath, "skip_server_version.txt"), version, "utf8");
+        } catch (err) {
+            this.logger.warn(`Failed to save skipped server version: ${err}`);
+        }
+    }
+
     // Check if system ffmpeg/ffprobe are available and working
     private static getSystemBinaryPath(binary: string): string | null {
+        if (process.platform === "win32") {
+            return null;
+        }
         try {
-            const result = execSync(`which ${binary}`, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+            const result = execFileSync("which", [binary], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
             const path = result.trim();
             if (path && existsSync(path)) {
                 this.logger.info(`Found system ${binary} at: ${path}`);
@@ -98,41 +220,57 @@ class StreamingServer {
         return downloadedPath;
     }
 
-    private static async downloadFile(url: string, dest: string): Promise<void> {
+    private static async downloadFile(url: string, dest: string, maxRedirects = 6): Promise<void> {
         return new Promise((resolve, reject) => {
+            let settled = false;
             const file = createWriteStream(dest);
 
-            const request = (downloadUrl: string) => {
+            const fail = (err: Error) => {
+                if (settled) return;
+                settled = true;
+                file.destroy();
+                try {
+                    if (existsSync(dest)) unlinkSync(dest);
+                } catch {
+                    // Ignore cleanup error
+                }
+                reject(err);
+            };
+
+            file.on("error", (err) => fail(err));
+
+            const request = (downloadUrl: string, redirectsLeft: number) => {
                 https.get(downloadUrl, { headers: { "User-Agent": "Stremio-Enhanced" } }, (res) => {
                     // Handle redirects (GitHub releases use redirects)
                     if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                        res.resume();
+                        if (redirectsLeft <= 0) {
+                            fail(new Error(`Too many redirects downloading ${url}`));
+                            return;
+                        }
                         const redirectUrl = new URL(res.headers.location, downloadUrl).toString();
                         this.logger.info(`Following redirect to: ${redirectUrl}`);
-                        request(redirectUrl);
+                        request(redirectUrl, redirectsLeft - 1);
                         return;
                     }
 
                     if (res.statusCode !== 200) {
-                        file.close();
-                        reject(new Error(`Failed to download ${url}: HTTP ${res.statusCode}`));
+                        res.resume();
+                        fail(new Error(`Failed to download ${url}: HTTP ${res.statusCode}`));
                         return;
                     }
 
                     res.pipe(file);
                     file.on("finish", () => {
+                        if (settled) return;
+                        settled = true;
                         file.close(() => resolve());
                     });
-                    res.on("error", (err) => {
-                        file.close();
-                        reject(err);
-                    });
-                }).on("error", (err) => {
-                    file.close();
-                    reject(err);
-                });
+                    res.on("error", (err) => fail(err));
+                }).on("error", (err) => fail(err));
             };
 
-            request(url);
+            request(url, maxRedirects);
         });
     }
 
@@ -153,32 +291,29 @@ class StreamingServer {
             this.logger.info("FFmpeg archive downloaded. Extracting...");
 
             if (process.platform === "linux") {
-                // Extract tar.xz archive
-                // First, list contents to find the directory name
-                const listOutput = execSync(`tar -tf "${archivePath}" | head -1`, { encoding: "utf8" });
-                const extractDir = listOutput.trim().split("/")[0];
+                const listOutput = execFileSync("tar", ["-tf", archivePath], { encoding: "utf8" });
+                const firstEntry = listOutput.trim().split("\n")[0] || "";
+                const extractDir = firstEntry.split("/")[0];
+                if (!extractDir || extractDir.includes("..") || extractDir.includes("/") || extractDir.includes("\\")) {
+                    throw new Error(`Invalid archive root directory: ${extractDir}`);
+                }
 
-                // Extract the archive
-                execSync(`tar -xf "${archivePath}" -C "${this.streamingServerDir}"`, { encoding: "utf8" });
+                execFileSync("tar", ["-xf", archivePath, "-C", this.streamingServerDir], { encoding: "utf8" });
 
-                // Move ffmpeg and ffprobe to the streamingserver directory
                 const extractedDir = join(this.streamingServerDir, extractDir);
-                execSync(`mv "${join(extractedDir, "ffmpeg")}" "${ffmpegPath}"`, { encoding: "utf8" });
-                execSync(`mv "${join(extractedDir, "ffprobe")}" "${ffprobePath}"`, { encoding: "utf8" });
+                renameSync(join(extractedDir, "ffmpeg"), ffmpegPath);
+                renameSync(join(extractedDir, "ffprobe"), ffprobePath);
 
-                // Set executable permissions
                 chmodSync(ffmpegPath, 0o755);
                 chmodSync(ffprobePath, 0o755);
 
-                // Cleanup: remove extracted directory and archive
-                execSync(`rm -rf "${extractedDir}"`, { encoding: "utf8" });
+                rmSync(extractedDir, { recursive: true, force: true });
                 unlinkSync(archivePath);
 
                 this.logger.info("FFmpeg and FFprobe extracted successfully.");
-                return true;
+                return existsSync(ffmpegPath) && existsSync(ffprobePath);
             } else if (process.platform === "darwin") {
-                // Handle macOS zip file
-                execSync(`unzip -o "${archivePath}" -d "${this.streamingServerDir}"`, { encoding: "utf8" });
+                execFileSync("unzip", ["-o", archivePath, "-d", this.streamingServerDir], { encoding: "utf8" });
                 chmodSync(ffmpegPath, 0o755);
                 unlinkSync(archivePath);
 
@@ -187,39 +322,42 @@ class StreamingServer {
                 const ffprobeArchivePath = join(this.streamingServerDir, "ffprobe-release.zip");
                 await this.downloadFile(this.getMacOSFFprobeUrl(), ffprobeArchivePath);
                 this.logger.info("FFprobe archive downloaded. Extracting...");
-                
-                // Extract ffprobe
-                execSync(`unzip -o "${ffprobeArchivePath}" -d "${this.streamingServerDir}"`, { encoding: "utf8" });
+
+                execFileSync("unzip", ["-o", ffprobeArchivePath, "-d", this.streamingServerDir], { encoding: "utf8" });
                 chmodSync(ffprobePath, 0o755);
                 unlinkSync(ffprobeArchivePath);
-                return true;
+                return existsSync(ffmpegPath) && existsSync(ffprobePath);
             } else if (process.platform === "win32") {
-                // Handle Windows zip file natively to avoid PowerShell module issues
-                const fs = require('fs');
+                const { createReadStream } = require('fs');
                 await new Promise<void>((resolve, reject) => {
-                    fs.createReadStream(archivePath)
+                    createReadStream(archivePath)
                         .pipe(unzipper.Extract({ path: this.streamingServerDir }))
                         .on('close', resolve)
                         .on('error', reject);
                 });
-                
-                const extDir = join(this.streamingServerDir, "ffmpeg-master-latest-win64-gpl");
+
+                const expectedDirName = process.arch === "arm64"
+                    ? "ffmpeg-master-latest-winarm64-gpl"
+                    : "ffmpeg-master-latest-win64-gpl";
+                const entries = readdirSync(this.streamingServerDir, { withFileTypes: true });
+                const matchedDir = entries.find(d => d.isDirectory() && d.name === expectedDirName)
+                    ?? entries.find(d => d.isDirectory() && d.name.startsWith("ffmpeg-") && !d.name.includes(".."));
+                const extDir = matchedDir ? join(this.streamingServerDir, matchedDir.name) : join(this.streamingServerDir, expectedDirName);
                 const ffmpegSource = join(extDir, "bin", "ffmpeg.exe");
                 const ffprobeSource = join(extDir, "bin", "ffprobe.exe");
-                
-                if (fs.existsSync(ffmpegSource)) {
-                    fs.renameSync(ffmpegSource, join(this.streamingServerDir, "ffmpeg.exe"));
+
+                if (existsSync(ffmpegSource)) {
+                    renameSync(ffmpegSource, ffmpegPath);
                 }
-                if (fs.existsSync(ffprobeSource)) {
-                    fs.renameSync(ffprobeSource, join(this.streamingServerDir, "ffprobe.exe"));
+                if (existsSync(ffprobeSource)) {
+                    renameSync(ffprobeSource, ffprobePath);
                 }
-                
-                if (fs.existsSync(extDir)) {
-                    fs.rmSync(extDir, { recursive: true, force: true });
+                if (existsSync(extDir)) {
+                    rmSync(extDir, { recursive: true, force: true });
                 }
 
-                unlinkSync(archivePath);
-                return true;
+                if (existsSync(archivePath)) unlinkSync(archivePath);
+                return existsSync(ffmpegPath) && existsSync(ffprobePath);
             }
 
             return false;
@@ -368,21 +506,10 @@ class StreamingServer {
             );
             
             if (response === 0) { // Yes
+                this.pendingServerJsVersion = latestVersion;
                 if (!isMissing) {
-                    this.logger.info(`Deleting old server.js to trigger update to ${latestVersion}...`);
-                    if (existsSync(this.serverScriptPath)) {
-                        unlinkSync(this.serverScriptPath);
-                    }
-                    if (existsSync(currentVersionPath)) {
-                        unlinkSync(currentVersionPath);
-                    }
+                    this.logger.info(`Server update to ${latestVersion} requested. Keeping existing server.js until replaced.`);
                 }
-                // Write the new version to version.txt so that when they manually download it, the version is tracked
-                if (!existsSync(this.streamingServerDir)) {
-                    mkdirSync(this.streamingServerDir, { recursive: true });
-                }
-                writeFileSync(currentVersionPath, latestVersion, "utf8");
-                
             } else if (response === 2) { // No and don't ask again
                 writeFileSync(skipVersionPath, latestVersion, "utf8");
                 this.logger.info(`Saved skip preference for version ${latestVersion}`);
@@ -479,7 +606,40 @@ class StreamingServer {
         }
     }
 
-    public static start() {
+    public static commitPendingServerVersion(): void {
+        if (!this.pendingServerJsVersion || !existsSync(this.serverScriptPath)) return;
+        try {
+            if (!existsSync(this.streamingServerDir)) {
+                mkdirSync(this.streamingServerDir, { recursive: true });
+            }
+            writeFileSync(join(this.streamingServerDir, "version.txt"), this.pendingServerJsVersion, "utf8");
+            this.pendingServerJsVersion = null;
+        } catch (err) {
+            this.logger.warn(`Failed to write server.js version.txt: ${err}`);
+        }
+    }
+
+    public static stop(): void {
+        if (this.serverProcess) {
+            this.logger.info("Shutting down streaming server...");
+            try {
+                if (!this.serverProcess.killed) this.serverProcess.kill("SIGINT");
+            } catch {
+                // Ignore kill errors
+            }
+            this.serverProcess = null;
+        }
+        if (this.serverLogStream) {
+            try {
+                this.serverLogStream.end();
+            } catch {
+                // Ignore stream close errors
+            }
+            this.serverLogStream = null;
+        }
+    }
+
+    public static start(): boolean {
         if (!existsSync(this.streamingServerDir)) {
             this.logger.warn(`Streaming server directory not found, creating: ${this.streamingServerDir}.`);
             mkdirSync(this.streamingServerDir, { recursive: true });
@@ -487,8 +647,10 @@ class StreamingServer {
 
         if (!existsSync(this.serverScriptPath)) {
             this.logger.error("Server script not found: " + this.serverScriptPath);
-            process.exit(1);
+            return false;
         }
+
+        this.commitPendingServerVersion();
 
         // Apply high-performance settings before launching server.js
         this.optimizeServerSettings();
@@ -507,7 +669,9 @@ class StreamingServer {
         this.logger.info(`Using FFmpeg: ${ffmpegPath}`);
         this.logger.info(`Using FFprobe: ${ffprobePath}`);
 
+        this.stop();
         const logStream = createWriteStream(this.logFilePath, { flags: "a" });
+        this.serverLogStream = logStream;
 
         setTimeout(() => {
             const serverEnv: NodeJS.ProcessEnv = {
@@ -523,18 +687,19 @@ class StreamingServer {
                 stdio: ["ignore", "pipe", "pipe", "ipc"],
                 env: serverEnv,
             });
+            this.serverProcess = child;
 
             if (child.stdout) child.stdout.pipe(logStream);
             if (child.stderr) child.stderr.pipe(logStream);
+            child.once("exit", () => {
+                if (this.serverProcess === child) {
+                    this.serverProcess = null;
+                }
+            });
 
             this.logger.info("Streaming server started with PID: " + child.pid);
-
-            process.on("exit", () => {
-                this.logger.info("Shutting down streaming server...");
-                logStream.end();
-                if (child && !child.killed) child.kill("SIGINT");
-            });
         }, 0);
+        return true;
     }
 }
 

@@ -17,8 +17,6 @@ import { checkSettings } from "./ui/settings/settingsInjector";
 import { checkClientUpdate } from "./ui/settings/updatesSettings";
 import { checkExternalPlayer, initExternalPlayerSync } from "./ui/externalPlayerInterceptor";
 import { applyThemeAPI } from "./api/applyTheme";
-import { gpuRendererAPI } from "./api/gpuRenderer";
-import { externalPlayerAPI } from "./api/externalPlayer";
 import { mpvPlayerAPI } from "./api/mpvPlayer";
 import { pluginPlayerAPI, setupPluginPlayerApi } from "./api/pluginPlayerApi";
 import { downloadsAPI } from "./api/downloads";
@@ -26,7 +24,7 @@ import { pluginLogger } from "./api/pluginLogger";
 import Helpers from "../utils/Helpers";
 import { setupMpvShellBridge, isEmbeddedMpvEnabled } from "./ui/mpvShellBridge";
 import { setupTransparencyBridge } from "./ui/transparencyBridge";
-import { setupVideoBridge, ensureBridgeVideo } from "./ui/videoBridge";
+import { setupVideoBridge, ensureBridgeVideo, exposePipBridge } from "./ui/videoBridge";
 import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/chapterMarkers";
 import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
 import { setupStatsOverlay } from "./ui/player/statsOverlay";
@@ -41,6 +39,7 @@ import { ControllerHostAdapter, HostControllerEvent } from "../interfaces/Contro
 // Install Stremio Native Shell IPC + Zero-Copy SharedTexture Canvas receiver BEFORE Stremio Web boots.
 const embeddedMpvActive = setupMpvShellBridge();
 if (embeddedMpvActive) {
+    exposePipBridge();
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => setupTransparencyBridge(), { once: true });
     } else {
@@ -53,9 +52,6 @@ export const stremioEnhancedAPI = {
     ...settingsAPI,
     ...pluginLogger,
     ...applyThemeAPI,
-    ...gpuRendererAPI,
-    ...externalPlayerAPI,
-    ...mpvPlayerAPI,
     ...pluginPlayerAPI,
     ...downloadsAPI,
 };
@@ -74,31 +70,6 @@ webFrame.executeJavaScript(`
 
 setupKeyboardNavigationFix();
 setupControllerShim();
-
-// For some reason with the new Stremio Web version they made it so window.core functions aren't available when the user watches a stream. This caches the functions permanently so we can still use them in our injected code.
-const PermanentCore = {
-    getState: null as Function | null,
-    dispatch: null as Function | null,
-};
-
-let originalServices: any = undefined;
-Object.defineProperty(window, 'services', {
-    get() {
-        return originalServices;
-    },
-    set(val) {
-        originalServices = val;
-        if (val && val.core) {
-            if (val.core.getState && !PermanentCore.getState) {
-                PermanentCore.getState = val.core.getState.bind(val.core);
-            }
-            if (val.core.dispatch && !PermanentCore.dispatch) {
-                PermanentCore.dispatch = val.core.dispatch.bind(val.core);
-            }
-        }
-    },
-    configurable: true
-});
 
 contextBridge.exposeInMainWorld('StremioEnhancedAPI', stremioEnhancedAPI);
 
@@ -287,8 +258,19 @@ window.addEventListener("load", () => {
     getTransparencyStatus().then((status) => {
         isTransparencyEnabled = status;
         if (isTransparencyEnabled) {
-            const observer = new MutationObserver(() => addTitleBar());
-            observer.observe(document.body, { childList: true, subtree: true });
+            let titleBarRaf: number | null = null;
+            const observer = new MutationObserver(() => {
+                if (location.hash.startsWith('#/player') && document.querySelector('.title-bar')) {
+                    return;
+                }
+                if (titleBarRaf !== null) return;
+                titleBarRaf = requestAnimationFrame(() => {
+                    titleBarRaf = null;
+                    addTitleBar();
+                });
+            });
+            const root = document.getElementById('app') || document.body;
+            observer.observe(root, { childList: true, subtree: true });
             addTitleBar();
         }
     }).catch(console.error);

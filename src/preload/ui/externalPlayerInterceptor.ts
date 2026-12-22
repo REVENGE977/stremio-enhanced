@@ -174,9 +174,6 @@ async function launchExternal(player: ExternalPlayer): Promise<void> {
         discordTracker.lastPlayerState = playerState;
         discordTracker._externalPlayerActive = true;
 
-        // Stop embedded MPV and navigate back before launching the external player
-        mpvPlayerAPI.stop();
-        history.back();
         const customPath = localStorage.getItem(PLAYER_PATH_STORAGE_KEY[player]);
 
         const result = await externalPlayerAPI.launchExternalPlayer(
@@ -188,6 +185,8 @@ async function launchExternal(player: ExternalPlayer): Promise<void> {
         );
 
         if (result.success) {
+            mpvPlayerAPI.stop();
+            history.back();
             const displayName = player === 'potplayer' ? 'PotPlayer' : player.toUpperCase();
             Helpers.createToast("extPlayerLaunch", "External Player", `Opening stream in ${displayName}...`, "success");
         } else {

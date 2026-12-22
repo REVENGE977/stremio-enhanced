@@ -57,6 +57,7 @@ export interface ThumbnailPayload {
     dataUrl: string;
     width: number;
     height: number;
+    maxWidth?: number;
 }
 
 export interface PlayerEnhancementPrefs {

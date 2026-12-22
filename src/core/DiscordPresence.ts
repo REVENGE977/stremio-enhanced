@@ -8,8 +8,8 @@ class DiscordPresence {
     private static logger = getLogger("DiscordPresence");
     private static rpc: DiscordClient | null = null;
     private static enabled = false;
-
     private static ready = false;
+    private static reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
     public static start(): void {
         if (this.enabled) return;
@@ -18,28 +18,55 @@ class DiscordPresence {
         this.connect();
     }
 
+    private static clearReconnectTimer(): void {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+    }
+
     private static connect(): void {
         if (!this.enabled) return;
+        this.clearReconnectTimer();
+
+        if (this.rpc) {
+            try {
+                this.rpc.destroy();
+            } catch {
+                // Ignore teardown errors
+            }
+            this.rpc = null;
+        }
 
         try {
-            this.rpc = new DiscordClient({ clientId: DISCORD.CLIENT_ID });
+            const client = new DiscordClient({ clientId: DISCORD.CLIENT_ID });
+            this.rpc = client;
+            let reconnectScheduled = false;
+            const scheduleOnce = () => {
+                if (this.rpc !== client || reconnectScheduled) return;
+                reconnectScheduled = true;
+                this.handleReconnect();
+            };
 
-            this.rpc.on('ready', () => {
+            client.on('ready', () => {
+                if (this.rpc !== client) return;
                 this.ready = true;
                 this.logger.info('Connected to DiscordRPC.');
 
                 window.dispatchEvent(new HashChangeEvent('hashchange'));
             });
 
-            this.rpc.on('disconnected', () => {
+            client.on('disconnected', () => {
+                if (this.rpc !== client) return;
                 this.ready = false;
                 this.logger.warn(`DiscordRPC Disconnected! Attempting to reconnect...`);
-                this.handleReconnect();
+                scheduleOnce();
             });
 
-            this.rpc.login().catch(() => {
+            client.login().catch(() => {
+                if (this.rpc !== client) return;
                 this.logger.error("Failed to connect to DiscordRPC.");
-                this.handleReconnect();
+                scheduleOnce();
             });
         } catch (error) {
             this.logger.error(`An unexpected error occurred: ${(error as Error).message}`);
@@ -49,7 +76,9 @@ class DiscordPresence {
 
     private static handleReconnect(): void {
         if (!this.enabled) return;
-        setTimeout(() => {
+        this.clearReconnectTimer();
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
             this.connect();
         }, DISCORD.RECONNECT_INTERVAL);
     }
@@ -58,6 +87,7 @@ class DiscordPresence {
         if (!this.enabled) return;
         this.enabled = false;
         this.ready = false;
+        this.clearReconnectTimer();
 
         if (this.rpc) {
             this.logger.info('Clearing DiscordRPC.');

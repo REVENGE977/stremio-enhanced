@@ -29,10 +29,16 @@ export function getControllerIcon(): string {
         <path d="${ICONS.CONTROLLER}" style="fill: currentcolor;"></path></g></svg>`;
 }
 
-export function getAboutIcon(): string {
+export function getGeneralIcon(): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="icon">
         <g><path fill="none" d="M0 0h24v24H0z"></path>
-        <path d="${ICONS.ABOUT}" style="fill:currentcolor"></path></g></svg>`;
+        <path d="${ICONS.GENERAL}" style="fill:currentcolor"></path></g></svg>`;
+}
+
+export function getServerIcon(): string {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="icon">
+        <g><path fill="none" d="M0 0h24v24H0z"></path>
+        <path d="${ICONS.SERVER}" style="fill:currentcolor"></path></g></svg>`;
 }
 
 export function getUpdateIcon(): string {

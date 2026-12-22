@@ -46,10 +46,23 @@ class ModManager {
 
     public static async fetchMods(): Promise<{ plugins: unknown[]; themes: unknown[] }> {
         const response = await fetch(URLS.REGISTRY);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
     }
 
+    private static isSafeHttpUrl(rawUrl: string): boolean {
+        try {
+            const parsed = new URL(rawUrl);
+            return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+        } catch {
+            return false;
+        }
+    }
+
     public static async downloadMod(modLink: string, type: "plugin" | "theme"): Promise<string> {
+        if (!this.isSafeHttpUrl(modLink)) {
+            throw new Error(`Disallowed mod download URL protocol: ${modLink}`);
+        }
         this.logger.info(`Downloading ${type} from: ${modLink}`);
         const response = await fetch(modLink);
         if (!response.ok) throw new Error(`Failed to download: ${response.status}`);
@@ -57,7 +70,11 @@ class ModManager {
         const saveDir = type === "plugin" ? Properties.pluginsPath : Properties.themesPath;
         if (!existsSync(saveDir)) mkdirSync(saveDir, { recursive: true });
         
-        const filename = basename(new URL(modLink).pathname) || `${type}-${Date.now()}`;
+        const expectedExt = type === "plugin" ? FILE_EXTENSIONS.PLUGIN : FILE_EXTENSIONS.THEME;
+        const filename = basename(new URL(modLink).pathname);
+        if (!filename || filename.includes('..') || !filename.endsWith(expectedExt)) {
+            throw new Error(`Invalid ${type} filename from URL: ${filename}`);
+        }
         const filePath = join(saveDir, filename);
 
         const buffer = Buffer.from(await response.arrayBuffer());
@@ -93,6 +110,10 @@ class ModManager {
         
         const installedMetaData = ExtractMetaData.extractMetadataFromFile(itemPath) as MetaData | null;
         if (!installedMetaData?.updateUrl || installedMetaData.updateUrl === "none") return null;
+        if (!this.isSafeHttpUrl(installedMetaData.updateUrl)) {
+            this.logger.warn(`Blocked unsafe updateUrl protocol for ${itemFile}: ${installedMetaData.updateUrl}`);
+            return null;
+        }
 
         try {
             const request = await fetch(installedMetaData.updateUrl);

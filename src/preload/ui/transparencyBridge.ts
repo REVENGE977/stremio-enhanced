@@ -6,6 +6,7 @@ let scheduledRaf: number | null = null;
 let bridgeInstalled = false;
 const modifiedElements = new Set<HTMLElement>();
 let observer: MutationObserver | null = null;
+let styleObserver: MutationObserver | null = null;
 let cachedPlayerContainer: HTMLElement | null = null;
 let cachedVideoContainer: HTMLElement | null = null;
 
@@ -130,32 +131,62 @@ export function setupTransparencyBridge(): void {
         scheduledRaf = window.requestAnimationFrame(() => {
             scheduledRaf = null;
             enforcePlayerTransparency();
+            syncObservers();
         });
     };
 
-    window.addEventListener('hashchange', () => enforcePlayerTransparency());
-    window.addEventListener('popstate', () => enforcePlayerTransparency());
-
-    const attachObserver = () => {
-        if (observer) return;
-        const target = document.documentElement || document.body;
-        if (!target) return;
-
-        observer = new MutationObserver(() => {
-            scheduleEnforce();
-        });
-
-        observer.observe(target, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['class', 'style'],
-        });
+    const syncObservers = () => {
+        const shouldObserve = isPlayerRoute() || isTransparent;
+        if (shouldObserve) {
+            if (!observer) {
+                const target = document.getElementById('app') || document.body;
+                if (target) {
+                    observer = new MutationObserver(() => {
+                        scheduleEnforce();
+                    });
+                    observer.observe(target, { childList: true, subtree: true });
+                }
+            }
+            if (!styleObserver) {
+                styleObserver = new MutationObserver(() => {
+                    scheduleEnforce();
+                });
+            }
+            styleObserver.disconnect();
+            const roots: Array<HTMLElement | null> = [
+                document.documentElement,
+                document.body,
+                document.getElementById('app'),
+                cachedPlayerContainer,
+            ];
+            for (const el of roots) {
+                if (el && el.isConnected) {
+                    styleObserver.observe(el, { attributes: true, attributeFilter: ['style'] });
+                }
+            }
+        } else {
+            if (observer) {
+                observer.disconnect();
+                observer = null;
+            }
+            if (styleObserver) {
+                styleObserver.disconnect();
+                styleObserver = null;
+            }
+        }
     };
+
+    const onRouteChange = () => {
+        enforcePlayerTransparency();
+        syncObservers();
+    };
+
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('popstate', onRouteChange);
 
     if (document.documentElement || document.body) {
-        attachObserver();
+        syncObservers();
     } else {
-        document.addEventListener('DOMContentLoaded', attachObserver, { once: true });
+        document.addEventListener('DOMContentLoaded', syncObservers, { once: true });
     }
 }

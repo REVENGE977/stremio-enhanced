@@ -74,16 +74,19 @@ export interface Subs5SubtitleInfo {
     rawSubs5Url: string;
 }
 
+export function decodeStrictUtf8(bytes: Uint8Array): string | null {
+    try {
+        return utf8FatalDecoder.decode(bytes);
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Returns true if `bytes` is strictly valid UTF-8.
  */
 export function isValidUtf8(bytes: Uint8Array): boolean {
-    try {
-        utf8FatalDecoder.decode(bytes);
-        return true;
-    } catch {
-        return false;
-    }
+    return decodeStrictUtf8(bytes) !== null;
 }
 
 /**

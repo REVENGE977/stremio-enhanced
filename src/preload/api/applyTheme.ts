@@ -1,5 +1,5 @@
 import { existsSync } from "fs";
-import { join } from "path";
+import { isAbsolute, relative, resolve } from "path";
 import { pathToFileURL } from "url";
 import Properties from "../../core/Properties";
 import { getLogger } from "../../utils/logger";
@@ -26,7 +26,25 @@ export const applyThemeAPI = {
 
         let themePath = "";
         if (theme !== "Default") {
-            themePath = join(Properties.themesPath, theme);
+            if (
+                typeof theme !== "string" ||
+                theme.length === 0 ||
+                theme.includes("\0") ||
+                theme.includes("/") ||
+                theme.includes("\\") ||
+                theme.includes("..") ||
+                !theme.endsWith(".theme.css")
+            ) {
+                logger.warn(`Rejected invalid theme filename: ${String(theme)}`);
+                return;
+            }
+            const base = resolve(Properties.themesPath);
+            themePath = resolve(base, theme);
+            const rel = relative(base, themePath);
+            if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+                logger.warn(`Rejected out-of-bounds theme path: ${String(theme)}`);
+                return;
+            }
             if (!existsSync(themePath)) {
                 logger.error(`Theme file not found: ${themePath}`);
                 return;

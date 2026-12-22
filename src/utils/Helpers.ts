@@ -150,8 +150,6 @@ class Helpers {
         script.textContent = `
             if (!window._patchedReactDomPage) {
                 var originalRemoveChild = Node.prototype.removeChild;
-                var originalInsertBefore = Node.prototype.insertBefore;
-                var originalReplaceChild = Node.prototype.replaceChild;
 
                 var isInPlayer = function() {
                     return location.href.includes('#/player');
@@ -182,32 +180,56 @@ class Helpers {
         }
     }
 
+    public static escapeHtml(text: unknown): string {
+        return String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     /**
      * Execute JavaScript in the context of Stremio's core services
      * @param js - JavaScript code to execute
      * @returns Promise with the result of the execution
      */
-    public static _eval(js: string): Promise<unknown> {
+    public static _eval(js: string, timeoutMs = 10000): Promise<unknown> {
         return new Promise((resolve, reject) => {
             try {
                 const uniqueId = `stremio-enhanced-${Math.random().toString(36).slice(2, 11)}`;
                 const script = document.createElement('script');
-                
-                const handler = (data: Event) => {
+                let settled = false;
+
+                const cleanup = () => {
+                    clearTimeout(timeoutId);
                     script.remove();
-                    window.removeEventListener(uniqueId, handler); 
+                    window.removeEventListener(uniqueId, handler);
+                };
+
+                const handler = (data: Event) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
                     resolve((data as CustomEvent).detail);
                 };
 
+                const timeoutId = setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve({ error: 'Core unavailable' });
+                }, timeoutMs);
+
                 window.addEventListener(uniqueId, handler);
-                
+
                 script.appendChild(
                     document.createTextNode(`
                         (() => {
                             if (!window.__permanentCore) {
                                 window.__permanentCore = { getState: null, dispatch: null };
                             }
-                            
+
                             var liveCore = window.core || window.services?.core;
                             if (liveCore) {
                                 if (liveCore.getState && !window.__permanentCore.getState) {
@@ -218,12 +240,17 @@ class Helpers {
                                 }
                             }
 
+                            var attempts = 0;
                             const executeQuery = () => {
                                 var currentCore = window.core || window.services?.core;
                                 var activeGetState = currentCore?.getState || window.__permanentCore?.getState;
                                 var activeDispatch = currentCore?.dispatch || window.__permanentCore?.dispatch;
 
                                 if (!activeGetState && !activeDispatch) {
+                                    if (attempts++ >= 300) {
+                                        window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: 'Core unavailable' } }));
+                                        return;
+                                    }
                                     setTimeout(executeQuery, 30);
                                     return;
                                 }
@@ -234,19 +261,19 @@ class Helpers {
                                         dispatch: activeDispatch
                                     };
 
-                                    var result = eval(\`${js.replace(/`/g, '\\`').replace(/\$/g, '\\$')}\`);
-                                
+                                    var result = eval(${JSON.stringify(js)});
+
                                     if (result instanceof Promise) {
                                         result.then((awaitedResult) => {
-                                            window.dispatchEvent(new CustomEvent("${uniqueId}", { detail: awaitedResult }));
+                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: awaitedResult }));
                                         }).catch((err) => {
-                                            window.dispatchEvent(new CustomEvent("${uniqueId}", { detail: { error: err.message } }));
+                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: err.message } }));
                                         });
                                     } else {
-                                        window.dispatchEvent(new CustomEvent("${uniqueId}", { detail: result }));
+                                        window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: result }));
                                     }
                                 } catch (evalError) {
-                                    window.dispatchEvent(new CustomEvent("${uniqueId}", { detail: { error: evalError.message } }));
+                                    window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: evalError.message } }));
                                 }
                             };
 
@@ -254,7 +281,7 @@ class Helpers {
                         })();
                     `),
                 );
-                    
+
                 document.head.appendChild(script);
             } catch (err) {
                 reject(err);

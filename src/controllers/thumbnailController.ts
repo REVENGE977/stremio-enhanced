@@ -1,3 +1,4 @@
+import { deflateSync } from 'zlib';
 import MPV from 'electron-libmpv';
 import { getLogger } from '../utils/logger';
 import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
@@ -19,6 +20,14 @@ interface CachedThumb {
     height: number;
 }
 
+interface BufferedFrame {
+    buffer: Buffer;
+    width: number;
+    height: number;
+    stride: number;
+    isBgr: boolean;
+}
+
 interface InFlightSeek {
     requestedTime: number;
     quantizedKey: number;
@@ -27,6 +36,7 @@ interface InFlightSeek {
     targetHeight: number;
     startedAt: number;
     seekSettled: boolean;
+    bufferedFrame: BufferedFrame | null;
     timer: ReturnType<typeof setTimeout>;
 }
 
@@ -55,66 +65,82 @@ function computeThumbnailDimensions(
     return { width, height };
 }
 
-function encodeFrameToBmp(
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) {
+            c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        table[i] = c >>> 0;
+    }
+    return table;
+})();
+
+function crc32(buf: Buffer): number {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+        c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+    const typeBuf = Buffer.from(type, 'ascii');
+    const lenBuf = Buffer.allocUnsafe(4);
+    lenBuf.writeUInt32BE(data.length, 0);
+    const crcBuf = Buffer.allocUnsafe(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+    return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function encodeFrameToPng(
     buf: Buffer | Uint8Array,
     stride: number,
     width: number,
     height: number,
     isBgr: boolean
 ): Buffer {
-    const rowBytes = width * 3;
-    const bmpStride = (rowBytes + 3) & ~3;
-    const pixelDataSize = bmpStride * height;
-    const fileSize = 54 + pixelDataSize;
-    const out = Buffer.allocUnsafe(fileSize);
-
-    // BITMAPFILEHEADER (14 bytes)
-    out.write('BM', 0, 'ascii');
-    out.writeUInt32LE(fileSize, 2);
-    out.writeUInt16LE(0, 6);
-    out.writeUInt16LE(0, 8);
-    out.writeUInt32LE(54, 10);
-
-    // BITMAPINFOHEADER (40 bytes)
-    out.writeUInt32LE(40, 14);
-    out.writeInt32LE(width, 18);
-    out.writeInt32LE(height, 22);
-    out.writeUInt16LE(1, 26);
-    out.writeUInt16LE(24, 28);
-    out.writeUInt32LE(0, 30);
-    out.writeUInt32LE(pixelDataSize, 34);
-    out.writeInt32LE(0, 38);
-    out.writeInt32LE(0, 42);
-    out.writeUInt32LE(0, 46);
-    out.writeUInt32LE(0, 50);
-
-    let dstOffset = 54;
-    const padBytes = bmpStride - rowBytes;
-
-    // Standard bottom-up BMP: write rows from bottom to top, BGR byte order.
-    for (let y = height - 1; y >= 0; y--) {
+    const rawRowLen = 1 + width * 3;
+    const raw = Buffer.allocUnsafe(rawRowLen * height);
+    let dst = 0;
+    for (let y = 0; y < height; y++) {
+        raw[dst++] = 0; // filter type None
         const rowStart = y * stride;
         if (isBgr) {
             for (let x = 0; x < width; x++) {
                 const px = rowStart + x * 4;
-                out[dstOffset++] = buf[px];
-                out[dstOffset++] = buf[px + 1];
-                out[dstOffset++] = buf[px + 2];
+                raw[dst++] = buf[px + 2];
+                raw[dst++] = buf[px + 1];
+                raw[dst++] = buf[px];
             }
         } else {
             for (let x = 0; x < width; x++) {
                 const px = rowStart + x * 4;
-                out[dstOffset++] = buf[px + 2];
-                out[dstOffset++] = buf[px + 1];
-                out[dstOffset++] = buf[px];
+                raw[dst++] = buf[px];
+                raw[dst++] = buf[px + 1];
+                raw[dst++] = buf[px + 2];
             }
-        }
-        for (let p = 0; p < padBytes; p++) {
-            out[dstOffset++] = 0;
         }
     }
 
-    return out;
+    const ihdr = Buffer.allocUnsafe(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // color type RGB
+    ihdr[10] = 0; // compression
+    ihdr[11] = 0; // filter
+    ihdr[12] = 0; // interlace
+
+    const idat = deflateSync(raw, { level: 1 });
+    return Buffer.concat([
+        PNG_SIGNATURE,
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', idat),
+        pngChunk('IEND', Buffer.alloc(0)),
+    ]);
 }
 
 /**
@@ -290,6 +316,8 @@ class ThumbnailController {
 
         this.loadTimer = setTimeout(() => {
             if (!this.fileReady) {
+                logger.warn('ThumbFast stream load timed out; destroying worker.');
+                this.resetState(true, true);
                 this.loadFailed = true;
             }
         }, STREAM_LOAD_TIMEOUT_MS);
@@ -318,8 +346,14 @@ class ThumbnailController {
                 break;
             }
             case 'playback-restart': {
-                if (this.inFlight) {
-                    this.inFlight.seekSettled = true;
+                const seek = this.inFlight;
+                if (seek) {
+                    seek.seekSettled = true;
+                    if (seek.bufferedFrame) {
+                        const bf = seek.bufferedFrame;
+                        seek.bufferedFrame = null;
+                        this.finalizeSeekFrame(seek, bf.buffer, bf.stride, bf.width, bf.height, bf.isBgr);
+                    }
                 }
                 break;
             }
@@ -337,21 +371,17 @@ class ThumbnailController {
         }
     }
 
-    private handleFrame(frame: MPV.MpvFrame): void {
-        if (!this.mpv) return;
-        const seek = this.inFlight;
-        if (!seek || !seek.seekSettled || frame.kind !== 'software' || !frame.buffer) {
-            this.mpv.releaseFrame(frame.slotId, frame.generation);
-            return;
-        }
-
+    private finalizeSeekFrame(
+        seek: InFlightSeek,
+        buf: Buffer | Uint8Array,
+        stride: number,
+        width: number,
+        height: number,
+        isBgr: boolean
+    ): void {
         try {
-            const width = frame.width;
-            const height = frame.height;
-            const stride = frame.stride ?? width * 4;
-            const isBgr = frame.pixelFormat === 'bgra';
-            const bmp = encodeFrameToBmp(frame.buffer, stride, width, height, isBgr);
-            const dataUrl = `data:image/bmp;base64,${bmp.toString('base64')}`;
+            const png = encodeFrameToPng(buf, stride, width, height, isBgr);
+            const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
 
             const cacheKey = `${seek.quantizedKey}|${seek.maxWidth}`;
             if (this.cache.size >= MAX_CACHE_ENTRIES && !this.cache.has(cacheKey)) {
@@ -365,13 +395,50 @@ class ThumbnailController {
                 dataUrl,
                 width,
                 height,
+                maxWidth: seek.maxWidth,
             });
         } catch (err) {
             logger.warn(`ThumbFast encode error: ${err}`);
         } finally {
-            this.mpv.releaseFrame(frame.slotId, frame.generation);
             this.clearInFlight();
             this.maybeStartNextRequest();
+        }
+    }
+
+    private handleFrame(frame: MPV.MpvFrame): void {
+        if (!this.mpv) return;
+        const seek = this.inFlight;
+        if (!seek || frame.kind !== 'software' || !frame.buffer) {
+            this.mpv.releaseFrame(frame.slotId, frame.generation);
+            return;
+        }
+
+        const width = frame.width;
+        const height = frame.height;
+        const stride = frame.stride ?? width * 4;
+        const isBgr = frame.pixelFormat === 'bgra';
+
+        if (!seek.seekSettled) {
+            // Buffer a copy of the latest frame in case onFrame beat playback-restart across native TSFNs.
+            const requiredBytes = (height - 1) * stride + width * 4;
+            if (width > 0 && height > 0 && frame.buffer.byteLength >= requiredBytes) {
+                seek.bufferedFrame = {
+                    buffer: Buffer.from(frame.buffer.subarray(0, requiredBytes)),
+                    width,
+                    height,
+                    stride,
+                    isBgr,
+                };
+            }
+            this.mpv.releaseFrame(frame.slotId, frame.generation);
+            return;
+        }
+
+        // Release the slot immediately after copying or encoding synchronously.
+        try {
+            this.finalizeSeekFrame(seek, frame.buffer, stride, width, height, isBgr);
+        } finally {
+            this.mpv.releaseFrame(frame.slotId, frame.generation);
         }
     }
 
@@ -410,6 +477,7 @@ class ThumbnailController {
                 dataUrl: hit.dataUrl,
                 width: hit.width,
                 height: hit.height,
+                maxWidth: req.maxWidth,
             });
             return;
         }
@@ -439,6 +507,7 @@ class ThumbnailController {
             targetHeight: dims.height,
             startedAt: Date.now(),
             seekSettled: false,
+            bufferedFrame: null,
             timer,
         };
 
@@ -486,6 +555,9 @@ class ThumbnailController {
         this.clearIdleTimer();
         this.idleTimer = setTimeout(() => {
             this.idleTimer = null;
+            if (this.loadFailed) {
+                this.pendingRequest = null;
+            }
             if (!this.inFlight && !this.pendingRequest && this.mpv) {
                 this.loadedUrl = null;
                 this.resetState(true, true);

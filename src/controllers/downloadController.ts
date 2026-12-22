@@ -152,10 +152,14 @@ function restore(): void {
     }
     saved.forEach(job => {
         const part = job.target ? `${job.target}.part` : null;
+        let received = 0;
+        if (part && existsSync(part)) {
+            try { received = statSync(part).size; } catch { received = 0; }
+        }
         jobs.set(job.id, {
             ...job,
             state: "queued",
-            received: part && existsSync(part) ? statSync(part).size : 0,
+            received,
             total: null,
         });
     });
@@ -199,7 +203,9 @@ function pump() {
         if (running >= CONCURRENCY) return;
         if (job.state !== "queued") continue;
         running++;
-        run(job).finally(() => {
+        run(job).catch((err) => {
+            logger.error(`Unexpected download runner error for ${job.id}: ${(err as Error).message}`);
+        }).finally(() => {
             running--;
             pump();
         });
@@ -277,12 +283,30 @@ async function run(job: DownloadJob): Promise<void> {
         let target = job.target || resolveTarget(job.relativePath, job.folder);
         mkdirSync(dirname(target), { recursive: true });
         let partPath = `${target}.part`;
-        const resumeFrom = job.target && existsSync(partPath) ? statSync(partPath).size : 0;
+        let resumeFrom = 0;
+        if (job.target && existsSync(partPath)) {
+            try { resumeFrom = statSync(partPath).size; } catch { resumeFrom = 0; }
+        }
 
-        const res = await fetch(job.url, {
+        let res = await fetch(job.url, {
             signal: controller.signal,
             headers: resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {},
         });
+        if (res.status === 416 && resumeFrom > 0) {
+            const contentRange = res.headers.get("content-range") || "";
+            const totalMatch = contentRange.match(/bytes\s+\*\/(\d+)/i);
+            const totalBytes = totalMatch ? Number(totalMatch[1]) : NaN;
+            if (Number.isFinite(totalBytes) && totalBytes > 0 && resumeFrom === totalBytes) {
+                renameSync(partPath, target);
+                savedFiles.add(target);
+                if (job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
+                logger.info(`Download ${job.id} already complete on disk, promoted ${target}`);
+                setState(job, "completed");
+                return;
+            }
+            resumeFrom = 0;
+            res = await fetch(job.url, { signal: controller.signal });
+        }
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
         if (!job.target) {
@@ -313,7 +337,13 @@ async function run(job: DownloadJob): Promise<void> {
     } catch (err) {
         if (controller.signal.aborted) {
             const partPath = job.target ? `${job.target}.part` : null;
-            if (partPath && existsSync(partPath)) unlinkSync(partPath);
+            if (partPath && existsSync(partPath)) {
+                try {
+                    unlinkSync(partPath);
+                } catch (unlinkErr) {
+                    logger.warn(`Could not remove cancelled partial file ${partPath}: ${(unlinkErr as Error).message}`);
+                }
+            }
             setState(job, "cancelled");
         } else {
             logger.error(`Download ${job.id} failed: ${(err as Error).message}`);
@@ -396,7 +426,8 @@ function scanImportable(folders: (string | null | undefined)[]): ImportCandidate
             if (!entry.isFile() || !VIDEO_EXT.test(entry.name) || known.has(full)) continue;
             const stem = entry.name.slice(0, -extname(entry.name).length);
             const ep = stem.match(/^(.*?)[\s._-]*S(\d{1,2})E(\d{1,3})/i);
-            const size = statSync(full).size;
+            let size = 0;
+            try { size = statSync(full).size; } catch { continue; }
             if (ep && trail.length) {
                 found.push({ path: full, size, type: "series", name: trail[0], season: Number(ep[2]), episode: Number(ep[3]) });
             } else if (!ep && trail.length === 1 && trail[0] === stem) {

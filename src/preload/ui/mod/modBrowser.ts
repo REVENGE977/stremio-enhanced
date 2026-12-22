@@ -50,6 +50,9 @@ export function syncMarketplaceInstalledState(): void {
     const modsList = document.getElementById("mods-list");
     if (!modsList) return;
 
+    const installedPlugins = new Set(ModManager.getInstalledPlugins());
+    const installedThemes = new Set(ModManager.getInstalledThemes());
+
     modsList.querySelectorAll<HTMLElement>(".modActionBtn").forEach((btn) => {
         const link = btn.getAttribute("data-link") || "";
         const type = btn.getAttribute("data-type");
@@ -57,8 +60,8 @@ export function syncMarketplaceInstalledState(): void {
 
         const fileName = Helpers.getFileNameFromUrl(link);
         const installed = type === "Plugin"
-            ? ModManager.isPluginInstalled(fileName)
-            : ModManager.isThemeInstalled(fileName);
+            ? installedPlugins.has(fileName)
+            : installedThemes.has(fileName);
         const label = btn.querySelector(".label-OnWh2") || btn;
 
         if (installed) {
@@ -168,15 +171,17 @@ export async function renderMarketplaceInline(forceReload = false): Promise<void
             }
         };
 
+        const installedPlugins = new Set(ModManager.getInstalledPlugins());
         for (const plugin of registry.plugins) {
             const fileName = Helpers.getFileNameFromUrl(plugin.download);
-            const installed = ModManager.isPluginInstalled(fileName);
+            const installed = installedPlugins.has(fileName);
             modsList.appendChild(createMarketplaceCard(plugin, "Plugin", installed, handleAction));
         }
 
+        const installedThemes = new Set(ModManager.getInstalledThemes());
         for (const theme of registry.themes) {
             const fileName = Helpers.getFileNameFromUrl(theme.download);
-            const installed = ModManager.isThemeInstalled(fileName);
+            const installed = installedThemes.has(fileName);
             modsList.appendChild(createMarketplaceCard(theme, "Theme", installed, handleAction));
         }
 
@@ -186,7 +191,7 @@ export async function renderMarketplaceInline(forceReload = false): Promise<void
         if (!document.body.contains(modsList)) return;
         modsList.innerHTML = `
             <div style="padding: 2.5rem; text-align: center; color: #ff6b6b; font-size: 1rem;">
-                Failed to load community marketplace: ${err?.message || err}<br><br>
+                Failed to load community marketplace: ${Helpers.escapeHtml(err?.message || err)}<br><br>
                 <button id="marketplace-retry-btn" style="padding: 0.5rem 1rem; border-radius: 4px; background: rgba(255,255,255,0.1); color: #fff; cursor: pointer; border: none;">
                     Retry
                 </button>

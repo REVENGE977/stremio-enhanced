@@ -33,7 +33,7 @@ function openExternalUrl(url: string): void {
 
 function showToast(id: string, title: string, message: string, status: "success" | "fail" | "info"): void {
     document.getElementById(id)?.remove();
-    void Helpers.createToast(id, escapeHtml(title), escapeHtml(message), status, 4000);
+    void Helpers.createToast(id, title, message, status, 4000);
 }
 
 function sanitizeUrl(raw?: string | null): string | null {

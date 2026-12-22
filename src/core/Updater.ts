@@ -1,6 +1,6 @@
 import { homedir } from "os";
 import { shell } from "electron"
-import { createWriteStream, readFileSync, unlinkSync } from "fs";
+import { createWriteStream, mkdirSync, readFileSync, unlinkSync } from "fs";
 import { getLogger } from "../utils/logger";
 import { join } from "path";
 import { URLS } from "../constants";
@@ -173,7 +173,19 @@ class Updater {
             this.logger.info(`Downloading update: ${asset.name}...`);
             btnElement.innerText = "Downloading...";
 
-            const downloadsPath = join(homedir(), 'Downloads');
+            let downloadsPath = join(homedir(), 'Downloads');
+            if (process.type === 'renderer') {
+                try {
+                    const { downloadsAPI } = require("../preload/api/downloads");
+                    const resolved = await downloadsAPI.getDownloadsPath();
+                    if (typeof resolved === 'string' && resolved.length > 0) {
+                        downloadsPath = resolved;
+                    }
+                } catch {
+                    // Fall back to ~/Downloads
+                }
+            }
+            mkdirSync(downloadsPath, { recursive: true });
             filePath = join(downloadsPath, asset.name);
 
             const response = await fetch(asset.url);
@@ -200,7 +212,11 @@ class Updater {
 
             if (isSetupOrMac) {
                 this.logger.info("Installer or DMG detected. Executing/Mounting...");
-                shell.openPath(filePath);
+                const openErr = await shell.openPath(filePath);
+                if (openErr) {
+                    this.logger.warn(`Failed to open installer (${openErr}). Highlighting in file explorer...`);
+                    shell.showItemInFolder(filePath);
+                }
             } else {
                 this.logger.info("Non-setup file detected. Highlighting in file explorer...");
                 shell.showItemInFolder(filePath);
@@ -247,7 +263,19 @@ class Updater {
                 if (!value || value.byteLength === 0) continue;
 
                 if (!writeStream.write(value)) {
-                    await new Promise<void>((resolve) => writeStream.once("drain", resolve));
+                    await new Promise<void>((resolve, reject) => {
+                        const onDrain = () => { cleanup(); resolve(); };
+                        const onError = (err: Error) => { cleanup(); reject(err); };
+                        const onClose = () => { cleanup(); reject(new Error("Write stream closed unexpectedly")); };
+                        const cleanup = () => {
+                            writeStream.removeListener("drain", onDrain);
+                            writeStream.removeListener("error", onError);
+                            writeStream.removeListener("close", onClose);
+                        };
+                        writeStream.once("drain", onDrain);
+                        writeStream.once("error", onError);
+                        writeStream.once("close", onClose);
+                    });
                 }
 
                 downloadedBytes += value.byteLength;
@@ -263,6 +291,9 @@ class Updater {
             await streamDone;
         } catch (error) {
             writeStream.destroy();
+            if (!writeStream.closed) {
+                await new Promise<void>((resolve) => writeStream.once("close", () => resolve()));
+            }
             throw error;
         }
     }

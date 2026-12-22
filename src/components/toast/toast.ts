@@ -1,4 +1,5 @@
 import TemplateCache from "../../utils/templateCache";
+import Helpers from "../../utils/Helpers";
 
 export async function getToastTemplate(id: string, title: string, message: string, status: "success" | "fail" | "info"): Promise<string> {
     let template = TemplateCache.load(__dirname, 'toast');
@@ -17,8 +18,8 @@ export async function getToastTemplate(id: string, title: string, message: strin
     }
     
     return template
-        .replace("{{ id }}", id)
-        .replace("{{ title }}", title)
-        .replace("{{ message }}", message)
+        .replace("{{ id }}", () => Helpers.escapeHtml(id))
+        .replace("{{ title }}", () => Helpers.escapeHtml(title))
+        .replace("{{ message }}", () => Helpers.escapeHtml(message))
         .replace("{{ status }}", toastStatus);
 }

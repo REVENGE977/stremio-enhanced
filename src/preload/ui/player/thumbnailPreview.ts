@@ -403,7 +403,7 @@ export function setupThumbnailPreview(): void {
 
         const duration = getDurationSeconds();
         const streamKey = ensureStreamCacheScope();
-        const widthKey = payload.width || lastPreviewWidth || NORMAL_PREVIEW_WIDTH;
+        const widthKey = payload.maxWidth || lastPreviewWidth || NORMAL_PREVIEW_WIDTH;
         const qTime = quantizeTime(payload.time, duration);
         const cacheKey = makeCacheKey(streamKey, qTime, widthKey);
 

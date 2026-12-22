@@ -5,16 +5,37 @@ const logger = getLogger("EmbeddedSubtitles");
 
 class EmbeddedSubtitles {
     private static extractedAlready = false;
+    private static activeBlobUrl: string | null = null;
+    private static activeAbortController: AbortController | null = null;
+
+    private static cleanupSession(): void {
+        if (this.activeAbortController) {
+            this.activeAbortController.abort();
+            this.activeAbortController = null;
+        }
+        if (this.activeBlobUrl) {
+            URL.revokeObjectURL(this.activeBlobUrl);
+            this.activeBlobUrl = null;
+        }
+    }
 
     public static async checkWatching() {
         if (!location.href.includes('#/player')) {
-            this.extractedAlready = false; 
+            this.extractedAlready = false;
+            this.cleanupSession();
             return;
         }
         
-        await Helpers.waitForElm('video');
+        try {
+            await Helpers.waitForElm('video');
+        } catch {
+            return;
+        }
         const video = document.querySelector("video") as HTMLVideoElement;
         if (!video) return;
+
+        if (video.dataset.enhancedSubsBound === "true") return;
+        video.dataset.enhancedSubsBound = "true";
         
         video.addEventListener("loadedmetadata", async () => {
             if (this.extractedAlready) return;
@@ -85,8 +106,12 @@ class EmbeddedSubtitles {
             return;
         }
 
+        this.cleanupSession();
+        const abortController = new AbortController();
+        this.activeAbortController = abortController;
         let tracksAdded = 0;
         const dummyBlobUrl = URL.createObjectURL(new Blob(["WEBVTT\n\n"], { type: "text/vtt" }));
+        this.activeBlobUrl = dummyBlobUrl;
         
         const fragment = document.createDocumentFragment();
         let isFullyInitialized = false;
@@ -179,7 +204,7 @@ class EmbeddedSubtitles {
                         await Promise.all(segmentPromises);
                         isFetching = false;
                     }
-                });
+                }, { signal: abortController.signal });
             }, 50);
         }
 

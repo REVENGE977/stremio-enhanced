@@ -22,10 +22,12 @@ export class WindowStateManager {
 	private stateFilePath: string;
 	private state: WindowStateData;
 	private saveTimer: NodeJS.Timeout | null = null;
+	private shouldIgnoreState?: () => boolean;
 	
-	constructor() {
+	constructor(shouldIgnoreState?: () => boolean) {
 		this.stateFilePath = join(app.getPath("userData"), "window-state.json");
 		this.state = this.loadState();
+		this.shouldIgnoreState = shouldIgnoreState;
 	}
 	
 	public getBounds(): Partial<WindowStateData> {
@@ -53,6 +55,7 @@ export class WindowStateManager {
 		
 		const updateState = () => {
 			if (window.isDestroyed()) return;
+			if (this.shouldIgnoreState?.()) return;
 			
 			const bounds: Rectangle = window.getBounds();
 			const fullScreen = isWindowFullscreen(window);
@@ -69,6 +72,7 @@ export class WindowStateManager {
 		};
 		
 		const triggerSave = () => {
+			if (this.shouldIgnoreState?.()) return;
 			updateState();
 			
 			if (this.saveTimer) {
@@ -86,7 +90,9 @@ export class WindowStateManager {
 		window.on("unmaximize", triggerSave);
 		onWindowFullscreenChange(window, triggerSave);
 		window.on("close", () => {
-			updateState();
+			if (!this.shouldIgnoreState?.()) {
+				updateState();
+			}
 			this.saveState();
 		});
 	}

@@ -12,7 +12,7 @@ import { isAllowedMpvReadProperty, validateMpvCommand, validateMpvSetProperty } 
 import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from '../utils/WindowFullscreen';
 import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
-import { openExternalUrlOrPlaylist } from './externalPlayerController';
+import { isSafeExternalUrl, openExternalUrlOrPlaylist } from './externalPlayerController';
 import { subtitleProxyController } from './subtitleProxyController';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
 
@@ -186,6 +186,18 @@ class VideoReadyState {
         return this.currentLoadId;
     }
 
+    public hasPendingLoads(): boolean {
+        return this.pendingLoadIds.length > 0;
+    }
+
+    public requeueCurrentForRedirect(): void {
+        if (this.currentLoadId !== null && this.pendingLoadIds.length === 0) {
+            this.pendingLoadIds.push(this.currentLoadId);
+            this.fileLoadedId = null;
+            this.readySentId = null;
+        }
+    }
+
     public reset(): void {
         this.currentLoadId = null;
         this.pendingLoadIds = [];
@@ -195,20 +207,45 @@ class VideoReadyState {
     }
 }
 
+const SDR_COLOR_SPACE: Electron.ColorSpace = {
+    primaries: 'bt709',
+    transfer: 'srgb',
+    matrix: 'rgb',
+    range: 'full',
+};
+const HDR_PQ_COLOR_SPACE: Electron.ColorSpace = {
+    primaries: 'bt2020',
+    transfer: 'pq',
+    matrix: 'rgb',
+    range: 'full',
+};
+const HDR_HLG_COLOR_SPACE: Electron.ColorSpace = {
+    primaries: 'bt2020',
+    transfer: 'hlg',
+    matrix: 'rgb',
+    range: 'full',
+};
+
+const MAX_SW_WIDTH = 1920;
+const MAX_SW_HEIGHT = 1080;
+
 class MpvPlayerController {
     private mpv: MPV | null = null;
     private available = false;
     private ipcInitialized = false;
     private rendererReady = false;
     private softwareFallbackTriggered = false;
+    private backendSharedTexture = false;
+    private backendHdrSupported = false;
     private consecutiveGpuErrors = 0;
     private inFlightSharedTransfers = 0;
     private softwareFrameInFlight = false;
     private softwareFrameAckTimer: ReturnType<typeof setTimeout> | null = null;
     private inFlightSubtleFrames = new Map<number, {
         imported: Electron.SharedTextureImported;
-        timer: ReturnType<typeof setTimeout>;
+        sentAt: number;
     }>();
+    private subtleFrameWatchdog: ReturnType<typeof setInterval> | null = null;
     private nextSubtleFrameId = 0;
 
     private viewportWidth = 1280;
@@ -219,10 +256,23 @@ class MpvPlayerController {
     private resizeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     private displaySupportsHdr = false;
     private displayRefreshRate = 0;
+    private lastDisplayId: number | null = null;
     private hasUserDisplayFpsOverride = false;
     private streamHdrGamma: 'pq' | 'hlg' | null = null;
     private activeHdrGamma: 'pq' | 'hlg' | null = null;
     private hdrOutputActive = false;
+
+    private windowVisible = true;
+    private windowMinimized = false;
+
+    private cachedVideoParams: Record<string, unknown> | null = null;
+    private cachedPath: string | null = null;
+    private cachedDuration: number | null = null;
+    private cachedTimePos: number | null = null;
+    private cachedSpeed: number | null = null;
+    private cachedVolume: number | null = null;
+    private cachedPausedForCache: boolean | null = null;
+    private cachedActiveShaders: string[] | null = null;
 
     private videoReadyState = new VideoReadyState();
     private observedProperties = new Set<string>();
@@ -234,6 +284,7 @@ class MpvPlayerController {
     private pendingSubCommands: Array<{ epoch: number; name: string; args: string[] }> = [];
     private subFlushTimer: ReturnType<typeof setTimeout> | null = null;
     private playbackActive = false;
+    private pendingMediaUrl: string | null = null;
     private powerSaveBlockerId: number | null = null;
     private pendingDeeplink: string | null = null;
     private windowHooksAttached = false;
@@ -307,6 +358,7 @@ class MpvPlayerController {
             this.mpv = new MPV({
                 libmpvPath,
                 configPath,
+                appName: 'Stremio Enhanced',
                 width: this.viewportWidth,
                 height: this.viewportHeight,
                 onEvent: (event) => this.handleMpvEvent(event),
@@ -343,10 +395,13 @@ class MpvPlayerController {
             }
 
             this.available = true;
+            this.backendSharedTexture = Boolean(res.sharedTexture);
+            this.backendHdrSupported = Boolean(res.hdrSupported);
             this.lastResizedWidth = this.viewportWidth;
             this.lastResizedHeight = this.viewportHeight;
             this.lastResizedHdr = false;
             this.displayRefreshRate = 0;
+            this.lastDisplayId = null;
             if (configPath) {
                 const existingFps = Number(this.mpv.getRawProperty('display-fps-override'));
                 this.hasUserDisplayFpsOverride = Number.isFinite(existingFps) && existingFps > 0;
@@ -354,16 +409,6 @@ class MpvPlayerController {
                 this.hasUserDisplayFpsOverride = false;
             }
             this.syncDisplayRefreshRate();
-            if (process.platform === 'linux' && !configPath) {
-                // On Linux, electron-libmpv's default hdr-compute-peak=yes + lanczos scaling
-                // heavily stalls integrated GPUs (e.g. Intel UHD) on 4K 10-bit HDR streams.
-                try {
-                    this.mpv.property('profile', 'fast');
-                    this.mpv.property('hdr-compute-peak', 'no');
-                } catch {
-                    // Ignore unsupported options on older libmpv builds
-                }
-            }
             if (this.shaderPreset && this.shaderPreset !== 'off') {
                 const shaderPaths = ShaderManager.resolvePresetPaths(this.userDataPath, this.shaderPreset);
                 if (shaderPaths.length > 0) {
@@ -409,36 +454,55 @@ class MpvPlayerController {
         }
     }
 
+    public syncWindowBounds(win: BrowserWindow): void {
+        if (!this.available || !this.mpv || !win || win.isDestroyed()) return;
+        const bounds = win.getContentBounds();
+        if (bounds.width > 0 && bounds.height > 0) {
+            const display = screen.getDisplayMatching(bounds);
+            const scaleFactor = display?.scaleFactor || 1;
+            this.updateSurfaceTarget(
+                Math.round(bounds.width * scaleFactor),
+                Math.round(bounds.height * scaleFactor),
+                this.displaySupportsHdr
+            );
+            const displayId = display?.id ?? null;
+            if (displayId !== this.lastDisplayId) {
+                this.lastDisplayId = displayId;
+                this.syncDisplayRefreshRate(win);
+            }
+        }
+    }
+
+    public scheduleWindowBoundsSync(win: BrowserWindow): void {
+        if (this.resizeDebounceTimer) clearTimeout(this.resizeDebounceTimer);
+        this.resizeDebounceTimer = setTimeout(() => {
+            this.resizeDebounceTimer = null;
+            this.syncWindowBounds(win);
+        }, RESIZE_DEBOUNCE_MS);
+    }
+
     public attachWindow(win: BrowserWindow): void {
         if (this.windowHooksAttached) return;
         this.windowHooksAttached = true;
 
+        this.windowVisible = win.isVisible();
+        this.windowMinimized = win.isMinimized();
+
         const syncBounds = () => {
-            if (!this.available || !this.mpv || win.isDestroyed()) return;
-            const bounds = win.getContentBounds();
-            if (bounds.width > 0 && bounds.height > 0) {
-                const scaleFactor = screen.getDisplayMatching(bounds)?.scaleFactor || 1;
-                this.updateSurfaceTarget(
-                    Math.round(bounds.width * scaleFactor),
-                    Math.round(bounds.height * scaleFactor),
-                    this.displaySupportsHdr
-                );
-            }
-            this.syncDisplayRefreshRate(win);
+            this.syncWindowBounds(win);
         };
 
         const scheduleResizeSync = () => {
-            if (this.resizeDebounceTimer) clearTimeout(this.resizeDebounceTimer);
-            this.resizeDebounceTimer = setTimeout(() => {
-                this.resizeDebounceTimer = null;
-                syncBounds();
-            }, RESIZE_DEBOUNCE_MS);
+            this.scheduleWindowBoundsSync(win);
         };
 
-        const onDisplayMetricsChanged = () => syncBounds();
+        const onDisplayMetricsChanged = () => {
+            this.lastDisplayId = null;
+            syncBounds();
+        };
         screen.on('display-metrics-changed', onDisplayMetricsChanged);
 
-        win.on('moved', syncBounds);
+        win.on('moved', scheduleResizeSync);
         win.on('resize', scheduleResizeSync);
         const unsubscribeFullscreen = onWindowFullscreenChange(win, (isFullscreen) => {
             syncBounds();
@@ -448,16 +512,28 @@ class MpvPlayerController {
                 isFullscreen,
             });
         });
-        win.on('show', () => this.sendShellEvent('win-visibility-changed', {
-            visible: true,
-            visibility: 1,
-            isFullscreen: isWindowFullscreen(win),
-        }));
-        win.on('hide', () => this.sendShellEvent('win-visibility-changed', {
-            visible: false,
-            visibility: 0,
-            isFullscreen: false,
-        }));
+        win.on('show', () => {
+            this.windowVisible = true;
+            this.sendShellEvent('win-visibility-changed', {
+                visible: true,
+                visibility: 1,
+                isFullscreen: isWindowFullscreen(win),
+            });
+        });
+        win.on('hide', () => {
+            this.windowVisible = false;
+            this.sendShellEvent('win-visibility-changed', {
+                visible: false,
+                visibility: 0,
+                isFullscreen: false,
+            });
+        });
+        win.on('minimize', () => {
+            this.windowMinimized = true;
+        });
+        win.on('restore', () => {
+            this.windowMinimized = false;
+        });
 
         win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
             if (isMainFrame && !isInPlace) {
@@ -474,6 +550,8 @@ class MpvPlayerController {
                 clearTimeout(this.resizeDebounceTimer);
                 this.resizeDebounceTimer = null;
             }
+            this.windowVisible = false;
+            this.windowMinimized = false;
             this.rendererReady = false;
             this.windowHooksAttached = false;
             this.resetSessionState();
@@ -626,8 +704,7 @@ class MpvPlayerController {
 
     private applyFrameInterpolation(): void {
         if (!this.mpv || !this.available) return;
-        const info = this.mpv.getBackendInfo();
-        const canInterpolate = this.frameInterpolationEnabled && info.sharedTexture && !this.softwareFallbackTriggered;
+        const canInterpolate = this.frameInterpolationEnabled && this.backendSharedTexture && !this.softwareFallbackTriggered;
         try {
             if (canInterpolate) {
                 this.syncDisplayRefreshRate();
@@ -683,6 +760,7 @@ class MpvPlayerController {
             if (rc < 0) {
                 this.mpv.property('glsl-shaders', '');
             }
+            this.cachedActiveShaders = [];
             return;
         }
         const sep = process.platform === 'win32' ? ';' : ':';
@@ -691,6 +769,7 @@ class MpvPlayerController {
         if (rc < 0) {
             this.mpv.property('glsl-shaders', joined);
         }
+        this.cachedActiveShaders = paths.slice();
     }
 
     public getChapters(): ChapterInfo[] {
@@ -745,24 +824,60 @@ class MpvPlayerController {
             const val = mpv.getRawProperty(prop);
             return val === true || val === 'yes' || val === 'true';
         };
+        const asStr = (val: unknown): string | null => {
+            if (typeof val !== 'string') return null;
+            const trimmed = val.trim();
+            return trimmed.length > 0 ? trimmed : null;
+        };
+        const asNum = (val: unknown): number | null => {
+            if (val === null || val === undefined || val === '') return null;
+            const num = Number(val);
+            return Number.isFinite(num) ? num : null;
+        };
+        const asInt = (val: unknown): number | null => {
+            const num = asNum(val);
+            return num !== null ? Math.round(num) : null;
+        };
 
-        const rawShaders = mpv.getRawProperty('glsl-shaders', 'node') ?? mpv.getRawProperty('glsl-shaders');
-        const activeShaders = ShaderManager.parseActiveShaderList(rawShaders);
+        let activeShaders = this.cachedActiveShaders;
+        if (activeShaders === null) {
+            const rawShaders = mpv.getRawProperty('glsl-shaders', 'node') ?? mpv.getRawProperty('glsl-shaders');
+            activeShaders = ShaderManager.parseActiveShaderList(rawShaders);
+            this.cachedActiveShaders = activeShaders;
+        }
 
-        const osdW = getInt('osd-width');
-        const osdH = getInt('osd-height');
-        const outputWidth = this.viewportWidth > 0 ? this.viewportWidth : (osdW && osdW > 0 ? osdW : null);
-        const outputHeight = this.viewportHeight > 0 ? this.viewportHeight : (osdH && osdH > 0 ? osdH : null);
+        let vp = this.cachedVideoParams;
+        if (!vp) {
+            const rawVp = mpv.getRawProperty('video-params', 'node');
+            if (rawVp && typeof rawVp === 'object' && !Array.isArray(rawVp)) {
+                vp = rawVp as Record<string, unknown>;
+                this.cachedVideoParams = vp;
+            }
+        }
+
+        const rawAudioParams = mpv.getRawProperty('audio-params', 'node');
+        const ap = rawAudioParams && typeof rawAudioParams === 'object' && !Array.isArray(rawAudioParams)
+            ? rawAudioParams as Record<string, unknown>
+            : null;
+
+        let outputWidth: number | null = this.viewportWidth > 0 ? this.viewportWidth : null;
+        let outputHeight: number | null = this.viewportHeight > 0 ? this.viewportHeight : null;
+        if (outputWidth === null || outputHeight === null) {
+            const osdW = getInt('osd-width');
+            const osdH = getInt('osd-height');
+            if (outputWidth === null && osdW && osdW > 0) outputWidth = osdW;
+            if (outputHeight === null && osdH && osdH > 0) outputHeight = osdH;
+        }
 
         return {
             mediaTitle: getStr('media-title'),
-            path: getStr('path'),
+            path: this.cachedPath ?? getStr('path'),
             videoCodec: getStr('video-codec'),
             videoFormat: getStr('video-format'),
-            width: getInt('width'),
-            height: getInt('height'),
-            dwidth: getInt('dwidth'),
-            dheight: getInt('dheight'),
+            width: asInt(vp?.w) ?? getInt('width'),
+            height: asInt(vp?.h) ?? getInt('height'),
+            dwidth: asInt(vp?.dw) ?? getInt('dwidth'),
+            dheight: asInt(vp?.dh) ?? getInt('dheight'),
             outputWidth,
             outputHeight,
             containerFps: getNum('container-fps'),
@@ -770,14 +885,14 @@ class MpvPlayerController {
             displayFps: getNum('display-fps'),
             hwdecCurrent: getStr('hwdec-current'),
             videoBitrate: getNum('video-bitrate'),
-            colorPrimaries: getStr('video-params/primaries'),
-            colorGamma: getStr('video-params/gamma'),
-            colorMatrix: getStr('video-params/colormatrix'),
-            sigPeak: getNum('video-params/sig-peak'),
-            pixelFormat: getStr('video-params/pixelformat'),
+            colorPrimaries: asStr(vp?.primaries),
+            colorGamma: asStr(vp?.gamma),
+            colorMatrix: asStr(vp?.colormatrix),
+            sigPeak: asNum(vp?.['sig-peak']),
+            pixelFormat: asStr(vp?.pixelformat),
             audioCodec: getStr('audio-codec-name'),
-            audioChannels: getStr('audio-params/hr-channels') ?? getStr('audio-params/channels'),
-            audioSampleRate: getInt('audio-params/samplerate'),
+            audioChannels: asStr(ap?.['hr-channels']) ?? asStr(ap?.channels),
+            audioSampleRate: asInt(ap?.samplerate),
             audioBitrate: getNum('audio-bitrate'),
             droppedFrames: getInt('frame-drop-count'),
             decoderDroppedFrames: getInt('decoder-frame-drop-count'),
@@ -785,11 +900,11 @@ class MpvPlayerController {
             avsync: getNum('avsync'),
             cacheDuration: getNum('demuxer-cache-duration'),
             cacheSpeed: getNum('cache-speed'),
-            pausedForCache: getBool('paused-for-cache'),
-            speed: getNum('speed'),
-            volume: getNum('volume'),
-            timePos: getNum('time-pos'),
-            duration: getNum('duration'),
+            pausedForCache: this.cachedPausedForCache ?? getBool('paused-for-cache'),
+            speed: this.cachedSpeed ?? getNum('speed'),
+            volume: this.cachedVolume ?? getNum('volume'),
+            timePos: this.cachedTimePos ?? getNum('time-pos'),
+            duration: this.cachedDuration ?? getNum('duration'),
             activeShaders,
         };
     }
@@ -810,8 +925,19 @@ class MpvPlayerController {
         }
     }
 
+    private clearCachedStreamStats(): void {
+        this.cachedVideoParams = null;
+        this.cachedPath = null;
+        this.cachedDuration = null;
+        this.cachedTimePos = null;
+        this.cachedPausedForCache = null;
+    }
+
     private resetSessionState(): void {
         this.mediaEpoch += 1;
+        this.pendingMediaUrl = null;
+        this.clearCachedStreamStats();
+        this.cachedActiveShaders = null;
         this.clearPendingSubCommands();
         this.clearInFlightSubtleFrames();
         this.clearSoftwareFrameInFlight();
@@ -841,6 +967,7 @@ class MpvPlayerController {
         this.clearPendingSubCommands();
         const loadId = this.videoReadyState.beginTransition(false);
         this.playbackActive = false;
+        this.pendingMediaUrl = null;
         this.streamHdrGamma = null;
         this.reconcileHdrMode();
         this.allowDisplaySleep();
@@ -897,7 +1024,26 @@ class MpvPlayerController {
 
         ipcMain.on(ENHANCED_API.MPV.RESIZE, (_event, width: number, height: number, displayHdr?: boolean) => {
             if (!this.available || !this.mpv) return;
-            this.updateSurfaceTarget(width, height, typeof displayHdr === 'boolean' ? displayHdr : this.displaySupportsHdr);
+            const nextHdr = typeof displayHdr === 'boolean' ? displayHdr : this.displaySupportsHdr;
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                const bounds = mainWindow.getContentBounds();
+                if (bounds.width > 0 && bounds.height > 0) {
+                    const display = screen.getDisplayMatching(bounds);
+                    const scaleFactor = display?.scaleFactor || 1;
+                    this.updateSurfaceTarget(
+                        Math.round(bounds.width * scaleFactor),
+                        Math.round(bounds.height * scaleFactor),
+                        nextHdr
+                    );
+                    const displayId = display?.id ?? null;
+                    if (displayId !== this.lastDisplayId) {
+                        this.lastDisplayId = displayId;
+                        this.syncDisplayRefreshRate(mainWindow);
+                    }
+                    return;
+                }
+            }
+            this.updateSurfaceTarget(width, height, nextHdr);
         });
 
         ipcMain.on(ENHANCED_API.MPV.SHELL_IPC_TO_MAIN, (_event, rawMessage: unknown) => {
@@ -1063,13 +1209,36 @@ class MpvPlayerController {
         for (const [frameId] of this.inFlightSubtleFrames) {
             this.completeSubtleFrameTransfer(frameId, null);
         }
+        if (this.subtleFrameWatchdog) {
+            clearInterval(this.subtleFrameWatchdog);
+            this.subtleFrameWatchdog = null;
+        }
+    }
+
+    private ensureSubtleFrameWatchdog(): void {
+        if (this.subtleFrameWatchdog) return;
+        this.subtleFrameWatchdog = setInterval(() => {
+            const now = Date.now();
+            for (const [frameId, entry] of this.inFlightSubtleFrames) {
+                if (now - entry.sentAt >= SHARED_TEXTURE_ACK_TIMEOUT_MS) {
+                    this.completeSubtleFrameTransfer(frameId, null);
+                }
+            }
+            if (this.inFlightSubtleFrames.size === 0 && this.subtleFrameWatchdog) {
+                clearInterval(this.subtleFrameWatchdog);
+                this.subtleFrameWatchdog = null;
+            }
+        }, 1000);
     }
 
     private completeSubtleFrameTransfer(frameId: number, syncToken?: Electron.SharedTextureSyncToken | null): void {
         const entry = this.inFlightSubtleFrames.get(frameId);
         if (!entry) return;
-        clearTimeout(entry.timer);
         this.inFlightSubtleFrames.delete(frameId);
+        if (this.inFlightSubtleFrames.size === 0 && this.subtleFrameWatchdog) {
+            clearInterval(this.subtleFrameWatchdog);
+            this.subtleFrameWatchdog = null;
+        }
         this.inFlightSharedTransfers = Math.max(0, this.inFlightSharedTransfers - 1);
         if (syncToken) {
             try {
@@ -1212,11 +1381,13 @@ class MpvPlayerController {
             }
 
             case 'play-external': {
-                if (typeof data === 'string' && data.length > 0) {
+                if (isSafeExternalUrl(data)) {
                     if (this.playbackActive) {
                         this.stopPlayback();
                     }
                     openExternalUrlOrPlaylist(data);
+                } else if (typeof data === 'string' && data.length > 0) {
+                    logger.warn(`Blocked unsafe play-external URL: '${data.slice(0, 120)}'`);
                 }
                 break;
             }
@@ -1233,6 +1404,7 @@ class MpvPlayerController {
                     if (data === 'path' && this.observedProperties.has('path')) {
                         this.mpv.unobserveAll();
                         this.observedProperties.clear();
+                        this.sendShellEvent('mpv-observers-reset', null);
                     }
                     this.observedProperties.add(data);
                     this.mpv.observeProperty(data, observeFormatForProperty(data));
@@ -1272,11 +1444,17 @@ class MpvPlayerController {
             return;
         }
 
+        if (cmdName === 'change-list' && cmdArgs[0] === 'glsl-shaders') {
+            this.cachedActiveShaders = null;
+        }
+
         if (cmdName === 'loadfile') {
             this.mediaEpoch += 1;
             this.clearPendingSubCommands();
+            this.clearCachedStreamStats();
             const loadId = this.videoReadyState.beginTransition(true);
             this.playbackActive = true;
+            this.pendingMediaUrl = cmdArgs[0] || null;
             this.streamHdrGamma = null;
             this.reconcileHdrMode();
             this.preventDisplaySleep();
@@ -1286,8 +1464,10 @@ class MpvPlayerController {
         } else if (cmdName === 'stop') {
             this.mediaEpoch += 1;
             this.clearPendingSubCommands();
+            this.clearCachedStreamStats();
             const loadId = this.videoReadyState.beginTransition(false);
             this.playbackActive = false;
+            this.pendingMediaUrl = null;
             this.streamHdrGamma = null;
             this.reconcileHdrMode();
             this.allowDisplaySleep();
@@ -1354,9 +1534,11 @@ class MpvPlayerController {
         if (name === 'hwdec' && typeof value === 'string') {
             if (value === 'no' || !app.isHardwareAccelerationEnabled()) {
                 this.mpv.property('hwdec', 'no');
+            } else if (!this.backendSharedTexture || this.softwareFallbackTriggered) {
+                this.mpv.property('hwdec', 'auto-copy');
             } else if (process.platform === 'linux') {
                 const target = (value === 'auto-copy' || value === 'auto' || value === 'yes')
-                    ? 'vaapi,vaapi-copy,auto-copy'
+                    ? 'vaapi,nvdec,vaapi-copy,nvdec-copy,auto-copy'
                     : value;
                 this.mpv.property('hwdec', target);
             } else {
@@ -1364,6 +1546,10 @@ class MpvPlayerController {
                 this.mpv.property('hwdec', target);
             }
             return;
+        }
+
+        if (name === 'glsl-shaders') {
+            this.cachedActiveShaders = null;
         }
 
         this.mpv.property(name, value);
@@ -1380,10 +1566,16 @@ class MpvPlayerController {
         switch (event.type) {
             case 'start-file':
                 this.videoReadyState.startFile();
+                this.playbackActive = true;
+                this.preventDisplaySleep();
+                if (this.pendingMediaUrl) {
+                    thumbnailController.setSource(this.pendingMediaUrl);
+                }
                 break;
 
             case 'file-loaded':
                 this.videoReadyState.fileLoaded();
+                this.playbackActive = true;
                 this.emitChaptersUpdate();
                 break;
 
@@ -1392,7 +1584,18 @@ class MpvPlayerController {
                 break;
 
             case 'end-file': {
+                if (event.reason === 'redirect') {
+                    this.videoReadyState.requeueCurrentForRedirect();
+                    break;
+                }
+                if (this.videoReadyState.hasPendingLoads()) {
+                    this.streamHdrGamma = null;
+                    this.reconcileHdrMode();
+                    break;
+                }
                 this.playbackActive = false;
+                this.pendingMediaUrl = null;
+                this.clearCachedStreamStats();
                 this.streamHdrGamma = null;
                 this.reconcileHdrMode();
                 this.allowDisplaySleep();
@@ -1425,6 +1628,7 @@ class MpvPlayerController {
                 // mpv clears time-pos as a file ends, before end-file; Stremio would read it as 0 and ignore the end.
                 if (event.name === 'time-pos' && data === null) break;
                 if (event.name === 'time-pos' && typeof data === 'number' && Number.isFinite(data)) {
+                    this.cachedTimePos = data;
                     const now = Date.now();
                     const isJump = this.lastTimePosSentVal < 0 || Math.abs(data - this.lastTimePosSentVal) > 1.0;
                     if (!isJump && now - this.lastTimePosSentAt < TIME_POS_THROTTLE_MS) {
@@ -1445,20 +1649,31 @@ class MpvPlayerController {
                     }
                     this.lastBufferingStateSentAt = now;
                 } else if (event.name === 'path') {
+                    this.cachedPath = typeof data === 'string' && data.trim().length > 0 ? data.trim() : null;
                     this.lastTimePosSentAt = 0;
                     this.lastTimePosSentVal = -1;
                     this.lastCacheTimeSentAt = 0;
                     this.lastBufferingStateSentAt = 0;
+                } else if (event.name === 'duration') {
+                    this.cachedDuration = typeof data === 'number' && Number.isFinite(data) ? data : null;
+                } else if (event.name === 'speed') {
+                    this.cachedSpeed = typeof data === 'number' && Number.isFinite(data) ? data : null;
+                } else if (event.name === 'volume') {
+                    this.cachedVolume = typeof data === 'number' && Number.isFinite(data) ? data : null;
+                } else if (event.name === 'paused-for-cache') {
+                    this.cachedPausedForCache = data === true || data === 'yes' || data === 'true';
                 } else if (event.name === 'seeking' || event.name === 'pause') {
                     // Force next time-pos update immediately after seek or pause toggle.
                     this.lastTimePosSentAt = 0;
                 } else if (event.name === 'video-params') {
-                    if (data && typeof data === 'object') {
+                    if (data && typeof data === 'object' && !Array.isArray(data)) {
+                        this.cachedVideoParams = data as Record<string, unknown>;
                         const gamma = typeof (data as Record<string, unknown>).gamma === 'string'
                             ? String((data as Record<string, unknown>).gamma).toLowerCase()
                             : null;
                         this.streamHdrGamma = (gamma === 'pq' || gamma === 'hlg') ? gamma : null;
                     } else {
+                        this.cachedVideoParams = null;
                         this.streamHdrGamma = null;
                     }
                     this.reconcileHdrMode();
@@ -1492,16 +1707,29 @@ class MpvPlayerController {
     private reconcileHdrMode(): void {
         if (!this.mpv || !this.available) return;
 
-        const info = this.mpv.getBackendInfo();
+        // Avoid reallocating full-resolution GPU surfaces while browsing outside playback.
+        if (!this.playbackActive) return;
+
         // True HDR extended-range WebGPU presentation works zero-copy on Windows.
         // On macOS (where Electron 45 fails to composite rgbaf16 IOSurfaces), SDR displays, or Linux
         // (where Electron SharedImage uses Raster/GLES2), mpv tone-maps HDR->SDR on GPU.
         const shouldUseHdrSurface =
             process.platform === 'win32' &&
-            info.sharedTexture &&
-            info.hdrSupported &&
+            this.backendSharedTexture &&
+            this.backendHdrSupported &&
+            !this.softwareFallbackTriggered &&
             this.displaySupportsHdr &&
             this.streamHdrGamma !== null;
+
+        let targetW = this.viewportWidth;
+        let targetH = this.viewportHeight;
+        if (!this.backendSharedTexture || this.softwareFallbackTriggered) {
+            const scale = Math.min(1, MAX_SW_WIDTH / targetW, MAX_SW_HEIGHT / targetH);
+            if (scale < 1) {
+                targetW = Math.max(16, Math.round(targetW * scale) & ~1);
+                targetH = Math.max(16, Math.round(targetH * scale) & ~1);
+            }
+        }
 
         const desiredGamma = shouldUseHdrSurface ? this.streamHdrGamma : null;
         if (shouldUseHdrSurface !== this.hdrOutputActive || desiredGamma !== this.activeHdrGamma) {
@@ -1509,9 +1737,9 @@ class MpvPlayerController {
             this.activeHdrGamma = desiredGamma;
             if (this.hdrOutputActive) {
                 // Resize to 16-bit float first so mpv switches target-trc alongside/after HDR surface creation.
-                this.mpv.resize(this.viewportWidth, this.viewportHeight, true);
-                this.lastResizedWidth = this.viewportWidth;
-                this.lastResizedHeight = this.viewportHeight;
+                this.mpv.resize(targetW, targetH, true);
+                this.lastResizedWidth = targetW;
+                this.lastResizedHeight = targetH;
                 this.lastResizedHdr = true;
                 this.mpv.property('target-prim', 'bt.2020');
                 this.mpv.property('target-trc', this.activeHdrGamma === 'hlg' ? 'hlg' : 'pq');
@@ -1524,14 +1752,14 @@ class MpvPlayerController {
         }
 
         if (
-            this.viewportWidth !== this.lastResizedWidth ||
-            this.viewportHeight !== this.lastResizedHeight ||
+            targetW !== this.lastResizedWidth ||
+            targetH !== this.lastResizedHeight ||
             this.hdrOutputActive !== this.lastResizedHdr
         ) {
-            this.lastResizedWidth = this.viewportWidth;
-            this.lastResizedHeight = this.viewportHeight;
+            this.lastResizedWidth = targetW;
+            this.lastResizedHeight = targetH;
             this.lastResizedHdr = this.hdrOutputActive;
-            this.mpv.resize(this.viewportWidth, this.viewportHeight, this.hdrOutputActive);
+            this.mpv.resize(targetW, targetH, this.hdrOutputActive);
         }
     }
 
@@ -1546,9 +1774,8 @@ class MpvPlayerController {
         if (frame.kind === 'software') {
             if (
                 frame.buffer &&
-                !mainWindow.isDestroyed() &&
-                !mainWindow.isMinimized() &&
-                mainWindow.isVisible() &&
+                !this.windowMinimized &&
+                this.windowVisible &&
                 !this.softwareFrameInFlight
             ) {
                 this.softwareFrameInFlight = true;
@@ -1573,24 +1800,14 @@ class MpvPlayerController {
         }
 
         // Prevent IPC transfer queue buildup if the renderer is paused/minimized/hidden.
-        if (this.inFlightSharedTransfers >= 2 || mainWindow.isMinimized() || !mainWindow.isVisible()) {
+        if (this.inFlightSharedTransfers >= 2 || this.windowMinimized || !this.windowVisible) {
             this.mpv.releaseFrame(frame.slotId, frame.generation);
             return;
         }
 
         const colorSpace: Electron.ColorSpace = frame.hdr
-            ? {
-                primaries: 'bt2020',
-                transfer: (this.activeHdrGamma ?? this.streamHdrGamma) === 'hlg' ? 'hlg' : 'pq',
-                matrix: 'rgb',
-                range: 'full',
-            }
-            : {
-                primaries: 'bt709',
-                transfer: 'srgb',
-                matrix: 'rgb',
-                range: 'full',
-            };
+            ? ((this.activeHdrGamma ?? this.streamHdrGamma) === 'hlg' ? HDR_HLG_COLOR_SPACE : HDR_PQ_COLOR_SPACE)
+            : SDR_COLOR_SPACE;
 
         let imported: Electron.SharedTextureImported;
         try {
@@ -1640,10 +1857,8 @@ class MpvPlayerController {
 
         const frameId = ++this.nextSubtleFrameId;
         this.inFlightSharedTransfers += 1;
-        const timer = setTimeout(() => {
-            this.completeSubtleFrameTransfer(frameId, null);
-        }, SHARED_TEXTURE_ACK_TIMEOUT_MS);
-        this.inFlightSubtleFrames.set(frameId, { imported, timer });
+        this.inFlightSubtleFrames.set(frameId, { imported, sentAt: Date.now() });
+        this.ensureSubtleFrameWatchdog();
         mainWindow.webContents.send(ENHANCED_API.MPV.SHARED_TEXTURE_FRAME, {
             frameId,
             transfer,
@@ -1662,16 +1877,25 @@ class MpvPlayerController {
     private triggerSoftwareFallback(reason: string): void {
         if (this.softwareFallbackTriggered || !this.mpv) return;
         this.softwareFallbackTriggered = true;
+        this.backendSharedTexture = false;
+        this.backendHdrSupported = false;
+        this.hdrOutputActive = false;
+        this.activeHdrGamma = null;
         logger.warn(`Switching embedded libmpv to software frame fallback: ${reason}`);
-        if (this.frameInterpolationEnabled) {
-            try {
+        try {
+            this.mpv.property('target-prim', 'auto');
+            this.mpv.property('target-trc', 'auto');
+            this.setGlslShaders([]);
+            this.mpv.property('hwdec', app.isHardwareAccelerationEnabled() ? 'auto-copy' : 'no');
+            if (this.frameInterpolationEnabled) {
                 this.mpv.property('interpolation', 'no');
                 this.mpv.property('video-sync', 'audio');
-            } catch {
-                // Ignore property errors during fallback transition
             }
+        } catch {
+            // Ignore property errors during fallback transition
         }
         this.mpv.enableSoftwareFallback();
+        this.reconcileHdrMode();
     }
 }
 

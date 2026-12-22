@@ -43,6 +43,7 @@ let cachedSwUint32: Uint32Array | null = null;
 let gpuState: WebGpuState | null = null;
 let gpuInitAttempted = false;
 let gpuInitPromise: Promise<WebGpuState | null> | null = null;
+let canvasEpoch = 0;
 let lastSentW = 0;
 let lastSentH = 0;
 let lastSentHdr: boolean | null = null;
@@ -331,6 +332,7 @@ function drawVideoFrame2D(canvas: HTMLCanvasElement, frame: VideoFrame): void {
 }
 
 function recreateCanvas(): HTMLCanvasElement | null {
+    canvasEpoch += 1;
     const old = canvasEl;
     if (gpuState) {
         try { gpuState.device?.destroy?.(); } catch { /* ignore */ }
@@ -352,6 +354,37 @@ function recreateCanvas(): HTMLCanvasElement | null {
     }
     canvasEl = null;
     return ensureCanvas();
+}
+
+function drawVideoFrameWebGpu(wg: WebGpuState, frame: VideoFrame): void {
+    if (wg.canvas.width !== frame.codedWidth || wg.canvas.height !== frame.codedHeight) {
+        wg.canvas.width = frame.codedWidth;
+        wg.canvas.height = frame.codedHeight;
+    }
+    const externalTex = wg.device.importExternalTexture({
+        source: frame,
+        colorSpace: wg.colorSpace,
+    });
+    const bindGroup = wg.device.createBindGroup({
+        layout: wg.bindGroupLayout,
+        entries: [
+            { binding: 0, resource: wg.sampler },
+            { binding: 1, resource: externalTex },
+        ],
+    });
+    const encoder = wg.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+        colorAttachments: [{
+            view: wg.context.getCurrentTexture().createView(),
+            loadOp: 'dont-care',
+            storeOp: 'store',
+        }],
+    });
+    pass.setPipeline(wg.pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3);
+    pass.end();
+    wg.device.queue.submit([encoder.finish()]);
 }
 
 async function renderSharedVideoFrame(frame: VideoFrame, meta?: SharedTextureMeta): Promise<void> {
@@ -380,40 +413,15 @@ async function renderSharedVideoFrame(frame: VideoFrame, meta?: SharedTextureMet
     }
 
     if (wantWebGpu) {
+        // Drop overlapping frames while initial WebGPU setup is already in flight.
+        if (gpuInitPromise) return;
+        const epochAtStart = canvasEpoch;
         const wg = await initWebGpuForHdr(canvas, true);
+        if (epochAtStart !== canvasEpoch) return;
         if (wg && wg.canvas === canvasEl) {
-            if (wg.canvas.width !== frame.codedWidth || wg.canvas.height !== frame.codedHeight) {
-                wg.canvas.width = frame.codedWidth;
-                wg.canvas.height = frame.codedHeight;
-            }
-            const externalTex = wg.device.importExternalTexture({
-                source: frame,
-                colorSpace: wg.colorSpace,
-            });
-            const bindGroup = wg.device.createBindGroup({
-                layout: wg.bindGroupLayout,
-                entries: [
-                    { binding: 0, resource: wg.sampler },
-                    { binding: 1, resource: externalTex },
-                ],
-            });
-            const encoder = wg.device.createCommandEncoder();
-            const pass = encoder.beginRenderPass({
-                colorAttachments: [{
-                    view: wg.context.getCurrentTexture().createView(),
-                    loadOp: 'dont-care',
-                    storeOp: 'store',
-                }],
-            });
-            pass.setPipeline(wg.pipeline);
-            pass.setBindGroup(0, bindGroup);
-            pass.draw(3);
-            pass.end();
-            wg.device.queue.submit([encoder.finish()]);
+            drawVideoFrameWebGpu(wg, frame);
             return;
         }
-        // Only fall back to 2D if WebGPU genuinely failed (not while a concurrent init is in progress).
-        if (gpuInitPromise) return;
         canvas = recreateCanvas();
         if (!canvas) return;
     }
@@ -444,12 +452,20 @@ function renderSoftwareFrame(payload: SoftwareFramePayload): void {
     if (!ctx2d) return;
 
     const { width, height, stride, buffer } = payload;
+    const expectedRowBytes = width * 4;
+    if (
+        !buffer ||
+        width <= 0 ||
+        height <= 0 ||
+        stride < expectedRowBytes ||
+        buffer.byteLength < (height - 1) * stride + expectedRowBytes
+    ) {
+        return;
+    }
     if (swCanvas.width !== width || swCanvas.height !== height) {
         swCanvas.width = width;
         swCanvas.height = height;
     }
-
-    const expectedRowBytes = width * 4;
     if (!cachedSwImageData || cachedSwImageData.width !== width || cachedSwImageData.height !== height) {
         cachedSwImageData = ctx2d.createImageData(width, height);
         cachedSwUint32 = new Uint32Array(cachedSwImageData.data.buffer);
@@ -654,49 +670,15 @@ export function setupMpvShellBridge(): boolean {
     `).catch(() => {});
 
     // Receive zero-copy shared texture transfers over standard IPC (avoids sendSharedTexture breaking webContents.send in Electron 45).
-    ipcRenderer.on(ENHANCED_API.MPV.SHARED_TEXTURE_FRAME, async (_event, payload: { frameId: number; transfer: any; meta?: SharedTextureMeta }) => {
-        let importedSubtle: any = null;
-        let syncToken: any = null;
-        let hadError = false;
-        try {
-            if (sharedTexture?.subtle && typeof sharedTexture.subtle.finishTransferSharedTexture === 'function' && payload?.transfer) {
-                importedSubtle = sharedTexture.subtle.finishTransferSharedTexture(payload.transfer);
-                const videoFrame = importedSubtle.getVideoFrame();
+    ipcRenderer.on(ENHANCED_API.MPV.SHARED_TEXTURE_FRAME, (_event, payload: { frameId: number; transfer: any; meta?: SharedTextureMeta }) => {
+        const finalize = (importedSubtle: any, videoFrame: VideoFrame | null, syncToken: any, err?: unknown) => {
+            if (videoFrame) {
                 try {
-                    syncToken = importedSubtle.getFrameCreationSyncToken();
-                } catch {
-                    // Sync token is optional on some GPU paths
-                }
-                try {
-                    if (isPlayerRoute()) {
-                        const wantWebGpu = Boolean(payload.meta?.hdr) && process.platform === 'win32';
-                        if (!wantWebGpu && !gpuState && !gpuInitPromise) {
-                            // Fast synchronous SDR path: avoids async Promise/microtask hop on every 60fps frame.
-                            const canvas = ensureCanvas();
-                            if (canvas) {
-                                activeStream = true;
-                                canvasVisible = true;
-                                if (canvas.style.display === 'none') {
-                                    canvas.style.display = 'block';
-                                }
-                                drawVideoFrame2D(canvas, videoFrame);
-                            }
-                        } else {
-                            await renderSharedVideoFrame(videoFrame, payload.meta);
-                        }
-                    }
-                } finally {
                     videoFrame.close();
+                } catch {
+                    // Already closed
                 }
-            } else {
-                hadError = true;
-                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ERROR, payload?.frameId, 'sharedTexture.subtle.finishTransferSharedTexture unavailable in renderer');
             }
-        } catch (err) {
-            hadError = true;
-            console.error('[MpvShellBridge] Shared texture receive error:', err);
-            ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ERROR, payload?.frameId, err instanceof Error ? err.message : String(err));
-        } finally {
             if (importedSubtle) {
                 try {
                     importedSubtle.release();
@@ -704,9 +686,71 @@ export function setupMpvShellBridge(): boolean {
                     // Already released
                 }
             }
-            if (!hadError) {
+            if (err !== undefined) {
+                console.error('[MpvShellBridge] Shared texture receive error:', err);
+                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ERROR, payload?.frameId, err instanceof Error ? err.message : String(err));
+            } else {
                 ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ACK, payload?.frameId, syncToken);
             }
+        };
+
+        if (!(sharedTexture?.subtle && typeof sharedTexture.subtle.finishTransferSharedTexture === 'function' && payload?.transfer)) {
+            ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ERROR, payload?.frameId, 'sharedTexture.subtle.finishTransferSharedTexture unavailable in renderer');
+            return;
+        }
+
+        let importedSubtle: any = null;
+        let videoFrame: VideoFrame | null = null;
+        let syncToken: any = null;
+        try {
+            importedSubtle = sharedTexture.subtle.finishTransferSharedTexture(payload.transfer);
+            videoFrame = importedSubtle.getVideoFrame();
+            try {
+                syncToken = importedSubtle.getFrameCreationSyncToken();
+            } catch {
+                // Sync token is optional on some GPU paths
+            }
+            if (!isPlayerRoute()) {
+                finalize(importedSubtle, videoFrame, syncToken);
+                return;
+            }
+            const wantWebGpu = Boolean(payload.meta?.hdr) && process.platform === 'win32';
+            if (!wantWebGpu && !gpuState && !gpuInitPromise) {
+                // Fast synchronous SDR path: avoids async Promise/microtask hop on every 60fps frame.
+                const canvas = ensureCanvas();
+                if (canvas) {
+                    activeStream = true;
+                    canvasVisible = true;
+                    if (canvas.style.display === 'none') {
+                        canvas.style.display = 'block';
+                    }
+                    drawVideoFrame2D(canvas, videoFrame!);
+                }
+                finalize(importedSubtle, videoFrame, syncToken);
+                return;
+            }
+            if (wantWebGpu && gpuState && gpuState.canvas === canvasEl && gpuState.hdr) {
+                // Fast synchronous Windows HDR path.
+                activeStream = true;
+                canvasVisible = true;
+                if (gpuState.canvas.style.display === 'none') {
+                    gpuState.canvas.style.display = 'block';
+                }
+                drawVideoFrameWebGpu(gpuState, videoFrame!);
+                finalize(importedSubtle, videoFrame, syncToken);
+                return;
+            }
+            if (wantWebGpu && gpuInitPromise) {
+                // Initial WebGPU init is already in flight; drop frame cleanly without stalling the 3-slot pool.
+                finalize(importedSubtle, videoFrame, syncToken);
+                return;
+            }
+            renderSharedVideoFrame(videoFrame!, payload.meta).then(
+                () => finalize(importedSubtle, videoFrame, syncToken),
+                (err) => finalize(importedSubtle, videoFrame, syncToken, err)
+            );
+        } catch (err) {
+            finalize(importedSubtle, videoFrame, syncToken, err);
         }
     });
 

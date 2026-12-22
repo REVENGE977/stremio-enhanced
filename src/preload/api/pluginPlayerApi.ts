@@ -211,6 +211,10 @@ export function setupPluginPlayerApi(): void {
                         });
                     }
                 }
+            } else if (action === 'mpv-observers-reset') {
+                observedInSession.clear();
+                needsReobserve = false;
+                reobserveActiveProps();
             } else if (action === 'mpv-event-ended') {
                 observedInSession.clear();
                 needsReobserve = true;

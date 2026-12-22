@@ -53,13 +53,24 @@ export function applyUserTheme(): void {
 }
 
 export function loadEnabledPlugins(): void {
-    const pluginsToLoad = readdirSync(properties.pluginsPath)
-        .filter(fileName => fileName.endsWith(FILE_EXTENSIONS.PLUGIN));
-    
-    const enabledPlugins: string[] = JSON.parse(
-        localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]"
-    );
-    
+    let pluginsToLoad: string[] = [];
+    if (existsSync(properties.pluginsPath)) {
+        try {
+            pluginsToLoad = readdirSync(properties.pluginsPath)
+                .filter(fileName => fileName.endsWith(FILE_EXTENSIONS.PLUGIN));
+        } catch {
+            pluginsToLoad = [];
+        }
+    }
+
+    let enabledPlugins: string[] = [];
+    try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+        if (Array.isArray(parsed)) enabledPlugins = parsed;
+    } catch {
+        enabledPlugins = [];
+    }
+
     pluginsToLoad.forEach(plugin => {
         if (enabledPlugins.includes(plugin)) {
             modController.loadPlugin(plugin);

@@ -1,7 +1,7 @@
 import { getLogger } from "./logger";
 import { basename, join, resolve } from "path";
 import { existsSync, createWriteStream, unlinkSync } from "fs";
-import { execFile, execSync, spawn } from "child_process";
+import { execFile, execFileSync, spawn } from "child_process";
 import { promisify } from "util";
 import * as process from 'process';
 import { homedir } from 'os';
@@ -151,23 +151,58 @@ class StremioService {
         return asset ? { url: asset.browser_download_url } : null;
     }
     
-    private static async downloadFile(url: string, dest: string): Promise<void> {
+    private static async downloadFile(url: string, dest: string, redirectsLeft = 6): Promise<void> {
         return new Promise((resolve, reject) => {
+            let settled = false;
             const file = createWriteStream(dest);
-            const req = https.get(
-                url,
-                { headers: { "User-Agent": "Electron-AutoInstaller" } },
-                (res) => {
-                    if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                        https.get(res.headers.location, (r2) => r2.pipe(file));
-                    } else {
-                        res.pipe(file);
-                    }
-                    file.on("finish", () => file.close(() => resolve()));
-                    res.on("error", reject);
+
+            const fail = (err: Error) => {
+                if (settled) return;
+                settled = true;
+                file.destroy();
+                try {
+                    if (existsSync(dest)) unlinkSync(dest);
+                } catch {
+                    // Ignore cleanup error
                 }
-            );
-            req.on("error", reject);
+                reject(err);
+            };
+
+            file.on("error", (err) => fail(err));
+
+            const request = (downloadUrl: string, remaining: number) => {
+                const req = https.get(
+                    downloadUrl,
+                    { headers: { "User-Agent": "Electron-AutoInstaller" } },
+                    (res) => {
+                        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                            res.resume();
+                            if (remaining <= 0) {
+                                fail(new Error(`Too many redirects downloading ${url}`));
+                                return;
+                            }
+                            const nextUrl = new URL(res.headers.location, downloadUrl).toString();
+                            request(nextUrl, remaining - 1);
+                            return;
+                        }
+                        if (res.statusCode !== 200) {
+                            res.resume();
+                            fail(new Error(`Failed to download ${url}: HTTP ${res.statusCode}`));
+                            return;
+                        }
+                        res.pipe(file);
+                        file.on("finish", () => {
+                            if (settled) return;
+                            settled = true;
+                            file.close(() => resolve());
+                        });
+                        res.on("error", (err) => fail(err));
+                    }
+                );
+                req.on("error", (err) => fail(err));
+            };
+
+            request(url, redirectsLeft);
         });
     }
     
@@ -235,9 +270,10 @@ class StremioService {
 
         this.logger.info(`Extracting Stremio Service zip to ${extractPath}...`);
 
-        const ps = `Expand-Archive -Path "${zipPath}" -DestinationPath "${extractPath}" -Force`;
+        const ps = `Expand-Archive -LiteralPath $env:STREMIO_SRC -DestinationPath $env:STREMIO_DST -Force`;
         await this.execFileAsync("powershell.exe", ["-ExecutionPolicy", "Bypass", "-NoProfile", "-Command", ps], {
             windowsHide: true,
+            env: { ...process.env, STREMIO_SRC: zipPath, STREMIO_DST: extractPath },
         });
         
         this.logger.info("Waiting for Stremio Service extraction to finish...");
@@ -251,9 +287,10 @@ class StremioService {
     }
 
     private static async installWindows(filePath: string) {
-        const ps = `Start-Process -FilePath "${filePath}" -ArgumentList '/S' -Verb RunAs`;
+        const ps = `Start-Process -FilePath $env:STREMIO_SRC -ArgumentList '/S' -Verb RunAs`;
         await this.execFileAsync("powershell.exe", ["-ExecutionPolicy", "Bypass", "-NoProfile", "-Command", ps], {
             windowsHide: true,
+            env: { ...process.env, STREMIO_SRC: filePath },
         });
         
         this.logger.info("Waiting for Stremio Service installation to finish...");
@@ -325,7 +362,7 @@ class StremioService {
 
             if (platform === "win32") {
                 try {
-                    execSync('taskkill /F /IM stremio-service.exe /T', { stdio: "ignore", windowsHide: true });
+                    execFileSync('taskkill', ['/F', '/IM', 'stremio-service.exe', '/T'], { stdio: "ignore", windowsHide: true });
                     this.logger.info("Stremio Service terminated on Windows.");
                     return 0;
                 } catch {
@@ -339,11 +376,11 @@ class StremioService {
             } else if (platform === "darwin") {
                 let killed = false;
                 try {
-                    execSync('pkill -f -i stremio-service', { stdio: "ignore" });
+                    execFileSync('pkill', ['-x', '-i', 'stremio-service'], { stdio: "ignore" });
                     killed = true;
                 } catch {}
                 try {
-                    execSync('pkill -f -i StremioService', { stdio: "ignore" });
+                    execFileSync('pkill', ['-x', '-i', 'StremioService'], { stdio: "ignore" });
                     killed = true;
                 } catch {}
 
@@ -361,11 +398,11 @@ class StremioService {
             } else if (platform === "linux") {
                 let killed = false;
                 try {
-                    execSync('flatpak kill com.stremio.Service', { stdio: "ignore" });
+                    execFileSync('flatpak', ['kill', 'com.stremio.Service'], { stdio: "ignore" });
                     killed = true;
                 } catch {}
                 try {
-                    execSync('pkill -f stremio-service', { stdio: "ignore" });
+                    execFileSync('pkill', ['-x', 'stremio-service'], { stdio: "ignore" });
                     killed = true;
                 } catch {}
 
@@ -405,7 +442,7 @@ class StremioService {
     
     private static getPidForWindows(): number | null {
         try {
-            const output = execSync('tasklist /FI "IMAGENAME eq stremio-service.exe"').toString();
+            const output = execFileSync('tasklist', ['/FI', 'IMAGENAME eq stremio-service.exe'], { windowsHide: true }).toString();
             const lines = output.split('\n');
             
             for (const line of lines) {
@@ -425,11 +462,14 @@ class StremioService {
     }
     
     private static getPidForUnix(): number | null {
-        try {
-            const output = execSync("pgrep -f stremio-service || pgrep -f StremioService").toString();
-            return parseInt(output.trim(), 10);
-        } catch (error) {
-            this.logger.error('Error retrieving PID for Stremio service on Unix: ' + error);
+        for (const name of ['stremio-service', 'StremioService']) {
+            try {
+                const output = execFileSync('pgrep', ['-x', name], { encoding: 'utf8' });
+                const pid = output.trim().split(/\s+/).map(v => parseInt(v, 10)).find(n => Number.isFinite(n) && n !== process.pid);
+                if (pid) return pid;
+            } catch {
+                // Not found
+            }
         }
         return null;
     }

@@ -4,56 +4,69 @@ import { ENHANCED_API, FILE_EXTENSIONS } from '../../constants';
 import Properties from '../../core/Properties';
 import logger from '../../utils/logger';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { relative, resolve, isAbsolute } from 'path';
 
 const registeredPluginSchemas: Record<string, PluginOption[]> = {};
 
+function resolveSafePluginPath(pluginFileName: unknown, ext: string): string | null {
+    if (typeof pluginFileName !== 'string' || pluginFileName.length === 0) return null;
+    if (pluginFileName.includes('\0') || pluginFileName.includes('/') || pluginFileName.includes('\\') || pluginFileName.includes('..')) {
+        return null;
+    }
+    const base = resolve(Properties.pluginsPath);
+    const candidate = resolve(base, `${pluginFileName}${ext}`);
+    const rel = relative(base, candidate);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
+    return candidate;
+}
+
+function readPluginConfig(configPath: string): Record<string, unknown> {
+    if (!existsSync(configPath)) return {};
+    try {
+        const raw = readFileSync(configPath, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+        }
+        return {};
+    } catch (err) {
+        logger.warn(`Failed to parse plugin config ${configPath}: ${err}`);
+        return {};
+    }
+}
+
 export function setupPluginSettingsAPI() {
     ipcMain.handle(ENHANCED_API.GET_SETTING, (_, pluginFileName, key) => {
-        let configFileExists = existsSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`);
-        if(!configFileExists) {
-            logger.warn(`No config found for plugin ${pluginFileName}`);
-            writeFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, JSON.stringify({}));
-            return Promise.reject(new Error(`No config found (${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG})!`));
+        const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
+        if (!configPath) {
+            return Promise.reject(new Error('Invalid plugin file name.'));
         }
-
-        let readConfig = readFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, 'utf-8');
-        let jsonConfig = JSON.parse(readConfig);
-
+        const jsonConfig = readPluginConfig(configPath);
         return jsonConfig[key] ?? null;
     });
 
     ipcMain.handle(ENHANCED_API.GET_SETTINGS, (_, pluginFileName) => {
-        let configFileExists = existsSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`);
-        if(!configFileExists) {
-            logger.warn(`No config found for plugin ${pluginFileName}`);
-            writeFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, JSON.stringify({}));
-            return Promise.reject(new Error(`No config found (${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG})!`));
+        const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
+        if (!configPath) {
+            return Promise.reject(new Error('Invalid plugin file name.'));
         }
-
-        let readConfig = readFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, 'utf-8');
-        let jsonConfig = JSON.parse(readConfig);
-        if(!jsonConfig) return {};
-
-        return jsonConfig ?? {};
+        return readPluginConfig(configPath);
     });
 
     ipcMain.handle(ENHANCED_API.SAVE_SETTING, (event, pluginFileName, key, value) => {
         if (typeof pluginFileName !== 'string' || typeof key !== 'string') return false;
+        const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
+        if (!configPath) return false;
 
-        let configFileExists = existsSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`);
-        if(!configFileExists) {
-            logger.info(`No config found for plugin ${pluginFileName}. Creating new config file with setting ${key}.`);
-            writeFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, JSON.stringify({}));
-        }
-
-        let readConfig = readFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, 'utf-8');
-
-        let jsonConfig = JSON.parse(readConfig);
-        if (!jsonConfig) jsonConfig = {};
-
+        const jsonConfig = readPluginConfig(configPath);
         jsonConfig[key] = value;
-        
-        writeFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, JSON.stringify(jsonConfig, null, 2));
+
+        try {
+            writeFileSync(configPath, JSON.stringify(jsonConfig, null, 2));
+        } catch (err) {
+            logger.error(`Failed to save plugin config ${configPath}: ${err}`);
+            return false;
+        }
 
         const channel = `${ENHANCED_API.ON_SETTINGS_SAVED}:${pluginFileName}`;
         event.sender.send(channel, jsonConfig);
@@ -66,17 +79,23 @@ export function setupPluginSettingsAPI() {
             logger.error("Invalid plugin options schema received. Expected an array of options.");
             return Promise.reject(new Error("Invalid plugin options schema. Ensure it follows the correct structure."));
         }
+        const pluginPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN);
+        const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
+        if (!pluginPath || !configPath) {
+            logger.error(`Invalid plugin file name received: ${pluginFileName}`);
+            return Promise.reject(new Error("Invalid plugin file name."));
+        }
 
-        let pluginFile = existsSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN}`);
+        let pluginFile = existsSync(pluginPath);
         if(!pluginFile) {
             logger.error(`Plugin file not found for registering options: ${pluginFileName}${FILE_EXTENSIONS.PLUGIN}`);
             return Promise.reject(new Error("Plugin file not found."));
         }
 
-        let configFileExists = existsSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`);
+        let configFileExists = existsSync(configPath);
         if(!configFileExists) {
             logger.info(`No config found for plugin ${pluginFileName}. Creating new config file.`);
-            writeFileSync(`${Properties.pluginsPath}//${pluginFileName}${FILE_EXTENSIONS.PLUGIN_CONFIG}`, JSON.stringify({}));
+            writeFileSync(configPath, JSON.stringify({}));
         }
         
         if(registeredPluginSchemas[pluginFileName]) {
@@ -90,6 +109,9 @@ export function setupPluginSettingsAPI() {
     });
 
     ipcMain.handle(ENHANCED_API.CLEAR_REGISTERED_SETTINGS, (_, pluginFileName) => {
+        if (!resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN)) {
+            return false;
+        }
         if(registeredPluginSchemas[pluginFileName]) {
             delete registeredPluginSchemas[pluginFileName];
             return true;
@@ -99,7 +121,7 @@ export function setupPluginSettingsAPI() {
     });
 
     ipcMain.handle(ENHANCED_API.GET_REGISTERED_SETTINGS, (_, pluginFileName) => {
-        if (typeof pluginFileName !== 'string') {
+        if (!resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN)) {
             logger.error("Invalid plugin file name received for getting options.");
             return Promise.reject("Invalid plugin file name.");
         }

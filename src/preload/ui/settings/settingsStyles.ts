@@ -74,6 +74,29 @@ export const SETTINGS_STYLES = `
     height: 1.25rem;
     flex-shrink: 0;
 }
+.enhanced-nav-footer-link {
+    display: inline !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 0 0 0.35em !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: inherit !important;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: none;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+.enhanced-nav-footer-link:hover {
+    color: var(--foreground-color-primary, #fff) !important;
+    text-decoration: underline;
+}
 [class*="settings-content-"]:not(:has(> nav)) .enhanced-back-link {
     display: inline-flex;
 }
@@ -83,7 +106,8 @@ export const SETTINGS_STYLES = `
 #enhanced[data-show="marketplace"] > .enhanced-category:not([data-category="marketplace"]),
 #enhanced[data-show="player"] > .enhanced-category:not([data-category="player"]),
 #enhanced[data-show="controller"] > .enhanced-category:not([data-category="controller"]),
-#enhanced[data-show="about"] > .enhanced-category:not([data-category="about"]),
+#enhanced[data-show="general"] > .enhanced-category:not([data-category="general"]),
+#enhanced[data-show="server"] > .enhanced-category:not([data-category="server"]),
 #enhanced[data-show="updates"] > .enhanced-category:not([data-category="updates"]) { display: none; }
 
 .enhanced-subsection-title {

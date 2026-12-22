@@ -68,7 +68,11 @@ class DownloadLibrary {
     }
 
     private save(): void {
-        writeFileSync(this.filePath, JSON.stringify(this.entries ?? [], null, 2));
+        try {
+            writeFileSync(this.filePath, JSON.stringify(this.entries ?? [], null, 2));
+        } catch (err) {
+            logger.error(`Could not save the downloads library: ${err}`);
+        }
     }
 
     /** Entries whose file is still on disk. */
@@ -120,7 +124,14 @@ class DownloadLibrary {
     public remove(videoId: string): boolean {
         const entry = this.load().find(e => e.videoId === videoId);
         if (!entry) return false;
-        if (existsSync(entry.path)) unlinkSync(entry.path);
+        if (existsSync(entry.path)) {
+            try {
+                unlinkSync(entry.path);
+            } catch (err) {
+                logger.error(`Could not delete downloaded file ${entry.path}: ${err}`);
+                return false;
+            }
+        }
         this.entries = this.load().filter(e => e !== entry);
         this.save();
         return true;
@@ -134,16 +145,42 @@ class DownloadLibrary {
         return `${base}/file/${e.token}/${encodeURIComponent(basename(e.path))}`;
     }
 
+    public stop(): void {
+        if (this.server) {
+            try {
+                this.server.close();
+            } catch {
+                // Ignore close errors
+            }
+            this.server = null;
+        }
+        this.baseUrl = null;
+    }
+
     public serverUrl(): Promise<string> {
         if (this.baseUrl) return this.baseUrl;
-        this.baseUrl = new Promise((resolve, reject) => {
-            this.server = http.createServer((req, res) => this.handle(req, res));
+        this.baseUrl = new Promise<string>((resolve, reject) => {
+            this.server = http.createServer((req, res) => {
+                this.handle(req, res).catch((err) => {
+                    logger.error(`DownloadLibrary request error: ${err}`);
+                    if (!res.headersSent) {
+                        res.writeHead(500);
+                        res.end("Internal Server Error");
+                    } else {
+                        res.destroy();
+                    }
+                });
+            });
             this.server.on("error", reject);
             this.server.listen(0, "127.0.0.1", () => {
                 const { port } = this.server!.address() as AddressInfo;
                 logger.info(`Serving downloads on http://127.0.0.1:${port}`);
                 resolve(`http://127.0.0.1:${port}`);
             });
+        }).catch((err) => {
+            this.baseUrl = null;
+            this.server = null;
+            throw err;
         });
         return this.baseUrl;
     }
@@ -171,7 +208,13 @@ class DownloadLibrary {
 
         const stream = url.pathname.match(/^\/stream\/([^/]+)\/([^/]+)\.json$/);
         if (stream) {
-            const videoId = decodeURIComponent(stream[2]);
+            let videoId: string;
+            try {
+                videoId = decodeURIComponent(stream[2]);
+            } catch {
+                res.writeHead(400);
+                return res.end("Invalid URL encoding");
+            }
             const streams = this.available()
                 .filter(e => e.videoId === videoId)
                 .map(e => ({
@@ -193,13 +236,37 @@ class DownloadLibrary {
     }
 
     private sendFile(req: http.IncomingMessage, res: http.ServerResponse, path: string) {
-        const size = statSync(path).size;
+        let size: number;
+        try {
+            size = statSync(path).size;
+        } catch {
+            res.writeHead(404);
+            res.end();
+            return;
+        }
         const type = CONTENT_TYPES[extname(path).toLowerCase()] || "application/octet-stream";
         const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+
+        if (size === 0) {
+            if (range) {
+                res.writeHead(416, { "Content-Range": "bytes */0" });
+                res.end();
+                return;
+            }
+            res.writeHead(200, { "Content-Type": type, "Content-Length": 0, "Accept-Ranges": "bytes" });
+            res.end();
+            return;
+        }
+
         let start = 0;
         let end = size - 1;
 
         if (range) {
+            if (!range[1] && !range[2]) {
+                res.writeHead(416, { "Content-Range": `bytes */${size}` });
+                res.end();
+                return;
+            }
             if (range[1]) {
                 start = parseInt(range[1], 10);
                 if (range[2]) end = Math.min(parseInt(range[2], 10), size - 1);

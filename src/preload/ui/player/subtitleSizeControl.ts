@@ -21,6 +21,7 @@ export function mpvSubScaleToPercent(scale: number): number {
 let initialized = false;
 let observer: MutationObserver | null = null;
 let enhanceScheduled = false;
+let applyHtmlSubtitlesScheduled = false;
 let currentSubScale: number | null = null;
 let currentPercent = 100;
 let subtitleSizeStep = DEFAULT_SUBTITLE_SIZE_STEP;
@@ -75,10 +76,20 @@ function percentToHtmlFontSize(percent: number): string {
 function isInsideExcludedUi(el: HTMLElement): boolean {
     return Boolean(
         el.closest(
-            '#stremio-enhanced-bridge-host, #stremio-enhanced-stats-overlay, #stremio-enhanced-shader-panel, ' +
+            '#stremio-enhanced-bridge-host, #stremio-enhanced-stats-hud, #stremio-enhanced-shader-popover, ' +
+            '#stremio-enhanced-shader-osd, #stremio-enhanced-thumb-preview, #stremio-enhanced-virtual-cursor, ' +
             '[class*="control-bar"], [class*="menu-container"], [class*="nav-bar"], [class*="buffering-loader"]'
         )
     );
+}
+
+function scheduleApplyHtmlSubtitlesSize(): void {
+    if (currentSubScale === null || applyHtmlSubtitlesScheduled || !isPlayerRoute()) return;
+    applyHtmlSubtitlesScheduled = true;
+    requestAnimationFrame(() => {
+        applyHtmlSubtitlesScheduled = false;
+        applyHtmlSubtitlesSize();
+    });
 }
 
 function applyHtmlSubtitlesSize(): void {
@@ -486,26 +497,29 @@ function syncObserver(): void {
             let sawNonStyleAttr = false;
             let sawVideoStyle = false;
             for (const m of mutations) {
+                const targetEl = m.target instanceof HTMLElement ? m.target : m.target.parentElement;
                 if (m.type === 'childList') {
+                    if (targetEl && isInsideExcludedUi(targetEl)) {
+                        continue;
+                    }
                     sawChildChange = true;
                 } else if (m.attributeName === 'style') {
-                    const el = m.target instanceof HTMLElement ? m.target : null;
-                    if (el && !isInsideExcludedUi(el) && el.closest('[class*="video-container"]')) {
+                    if (targetEl && !isInsideExcludedUi(targetEl) && targetEl.closest('[class*="video-container"]')) {
                         sawVideoStyle = true;
                     }
-                } else {
+                } else if (targetEl && targetEl.closest('[class*="subtitles-menu"]')) {
                     sawNonStyleAttr = true;
                 }
             }
             if (sawChildChange || sawVideoStyle) {
-                applyHtmlSubtitlesSize();
+                scheduleApplyHtmlSubtitlesSize();
             }
             if (sawChildChange || sawNonStyleAttr) {
                 scheduleEnhanceSubtitlesMenu();
             }
         });
         observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled', 'style'] });
-        applyHtmlSubtitlesSize();
+        scheduleApplyHtmlSubtitlesSize();
         scheduleEnhanceSubtitlesMenu();
     } else if (observer) {
         observer.disconnect();

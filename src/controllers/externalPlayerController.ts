@@ -1,7 +1,7 @@
 import * as net from 'net';
 import * as crypto from 'crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
-import { basename, join } from 'path';
+import { basename, isAbsolute, join, resolve } from 'path';
 import { execFile, spawn } from 'child_process';
 import { getLogger } from '../utils/logger';
 import { IPC_CHANNELS } from '../constants';
@@ -59,6 +59,7 @@ interface ActiveSession {
 const M3U_DATA_URI_PREFIX = 'data:application/octet-stream;charset=utf-8;base64,';
 
 let pollInterval: ReturnType<typeof setInterval> | null = null;
+let pollStartTimer: ReturnType<typeof setTimeout> | null = null;
 let activeChild: ReturnType<typeof spawn> | null = null;
 let activeSession: ActiveSession | null = null;
 
@@ -88,6 +89,52 @@ function resolveExecutablePath(rawPath: string): string {
     return rawPath;
 }
 
+const ALLOWED_STREAM_PROTOCOLS = new Set([
+    'http:', 'https:', 'rtsp:', 'rtsps:', 'rtmp:', 'rtmps:', 'rtp:', 'udp:',
+    'mms:', 'mmsh:', 'mmst:', 'ftp:', 'ftps:', 'ipfs:',
+]);
+const ALLOWED_SUBTITLE_PROTOCOLS = new Set(['http:', 'https:']);
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'stremio:', 'magnet:']);
+const ALLOWED_PLAYER_BINARIES = /^(vlc|mpv|potplayer(mini)?(64)?)(\.exe)?$/i;
+
+function isValidUrlWithProtocols(rawUrl: unknown, protocols: Set<string>): rawUrl is string {
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
+    if (/[\0\r\n]/.test(rawUrl) || rawUrl.startsWith('-')) return false;
+    try {
+        const parsed = new URL(rawUrl);
+        return protocols.has(parsed.protocol.toLowerCase());
+    } catch {
+        return false;
+    }
+}
+
+export function isSafeExternalUrl(rawUrl: unknown): rawUrl is string {
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
+    if (rawUrl.startsWith(M3U_DATA_URI_PREFIX)) return true;
+    return isValidUrlWithProtocols(rawUrl, ALLOWED_EXTERNAL_PROTOCOLS);
+}
+
+function isValidCustomPlayerPath(rawPath: string): boolean {
+    if (!rawPath || /[\0\r\n]/.test(rawPath) || !isAbsolute(rawPath)) return false;
+    const normalized = resolve(rawPath);
+    if (!existsSync(normalized)) return false;
+    if (process.platform === 'darwin' && normalized.toLowerCase().endsWith('.app')) {
+        try {
+            if (!statSync(normalized).isDirectory()) return false;
+            const appName = basename(normalized, '.app');
+            return ALLOWED_PLAYER_BINARIES.test(appName);
+        } catch {
+            return false;
+        }
+    }
+    try {
+        if (!statSync(normalized).isFile()) return false;
+        return ALLOWED_PLAYER_BINARIES.test(basename(normalized));
+    } catch {
+        return false;
+    }
+}
+
 export function openExternalUrlOrPlaylist(rawUrl: string): void {
     if (rawUrl.startsWith(M3U_DATA_URI_PREFIX)) {
         try {
@@ -107,6 +154,11 @@ export function openExternalUrlOrPlaylist(rawUrl: string): void {
         } catch (err) {
             logger.warn(`Failed to decode external M3U playlist: ${err}`);
         }
+        return;
+    }
+
+    if (!isValidUrlWithProtocols(rawUrl, ALLOWED_EXTERNAL_PROTOCOLS)) {
+        logger.warn(`Rejected unsafe external URL: '${String(rawUrl).slice(0, 120)}'`);
         return;
     }
 
@@ -290,8 +342,17 @@ async function getMpvStatus(): Promise<PlayerStatus | null> {
         let gotDuration = false;
         let buffer = '';
 
+        let timer: ReturnType<typeof setTimeout> | null = null;
         const done = (val: PlayerStatus | null) => {
-            if (!resolved) { resolved = true; resolve(val); socket.destroy(); }
+            if (!resolved) {
+                resolved = true;
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+                resolve(val);
+                socket.destroy();
+            }
         };
 
         const tryResolve = () => {
@@ -320,7 +381,7 @@ async function getMpvStatus(): Promise<PlayerStatus | null> {
             }
         });
         socket.on('error', () => done(null));
-        setTimeout(() => {
+        timer = setTimeout(() => {
             if (position !== null && paused !== null) {
                 done({ position, duration, state: paused ? 'paused' : 'playing' });
             } else {
@@ -334,7 +395,8 @@ async function getVlcStatus(): Promise<PlayerStatus | null> {
     try {
         const auth = Buffer.from(`:${VLC_HTTP_PASSWORD}`).toString('base64');
         const res = await fetch(`http://localhost:${VLC_HTTP_PORT}/requests/status.json`, {
-            headers: { Authorization: `Basic ${auth}` }
+            headers: { Authorization: `Basic ${auth}` },
+            signal: AbortSignal.timeout(1500),
         });
         if (!res.ok) return null;
         const data = await res.json() as any;
@@ -347,7 +409,11 @@ async function getVlcStatus(): Promise<PlayerStatus | null> {
 }
 
 function startPolling(player: LaunchablePlayer, child: ReturnType<typeof spawn>) {
-    if (pollInterval) clearInterval(pollInterval);
+    if (activeChild !== child) return;
+    if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+    }
     if (player === 'potplayer') return; // PotPlayer does not expose an HTTP/IPC status socket
 
     pollInterval = setInterval(async () => {
@@ -390,7 +456,7 @@ export const externalPlayerController = {
     initIPC: () => {
         ipcMain.handle(
             IPC_CHANNELS.LAUNCH_EXTERNAL_PLAYER,
-            (
+            async (
                 _,
                 player: string,
                 streamUrl: string,
@@ -403,7 +469,16 @@ export const externalPlayerController = {
                     return { success: false, error: `Invalid player: ${player}` };
                 }
 
+                if (!isValidUrlWithProtocols(streamUrl, ALLOWED_STREAM_PROTOCOLS)) {
+                    logger.warn(`Rejected invalid external player stream URL: '${String(streamUrl).slice(0, 120)}'`);
+                    return { success: false, error: 'Invalid stream URL protocol.' };
+                }
+
                 const launchPlayer = player as LaunchablePlayer;
+                if (customPath !== undefined && customPath !== '' && !isValidCustomPlayerPath(customPath)) {
+                    logger.warn(`Rejected disallowed custom external player path: '${String(customPath)}'`);
+                    return { success: false, error: 'Invalid custom player executable path. Must be an existing vlc, mpv, or PotPlayer binary.' };
+                }
                 const rawPlayerPath = customPath || findPlayerPath(launchPlayer);
                 const playerPath = rawPlayerPath ? resolveExecutablePath(rawPlayerPath) : null;
                 if (!playerPath) {
@@ -411,7 +486,15 @@ export const externalPlayerController = {
                     return { success: false, error: `${player} not found. Please install it or set a custom path in settings.` };
                 }
 
+                const safeSubtitles = Array.isArray(subtitles)
+                    ? subtitles.filter((sub) => sub && isValidUrlWithProtocols(sub.url, ALLOWED_SUBTITLE_PROTOCOLS))
+                    : [];
+
                 // kill previous player if still running
+                if (pollStartTimer) {
+                    clearTimeout(pollStartTimer);
+                    pollStartTimer = null;
+                }
                 if (activeChild) {
                     try {
                         activeChild.kill();
@@ -432,7 +515,6 @@ export const externalPlayerController = {
                 let args: string[];
                 if (launchPlayer === 'mpv') {
                     args = [
-                        streamUrl,
                         `--input-ipc-server=${MPV_SOCKET}`,
                         '--save-position-on-quit=yes',
                         `--watch-later-directory=${watchLaterDir}`,
@@ -441,11 +523,10 @@ export const externalPlayerController = {
                     if (resumeSec > 0) {
                         args.push(`--start=${resumeSec}`);
                     }
-                    if (subtitles && subtitles.length > 0) {
-                        for (const sub of subtitles) {
-                            args.push(`--sub-file=${sub.url}`);
-                        }
+                    for (const sub of safeSubtitles) {
+                        args.push(`--sub-file=${sub.url}`);
                     }
+                    args.push('--', streamUrl);
                 } else if (launchPlayer === 'vlc') {
                     args = [
                         streamUrl,
@@ -456,10 +537,8 @@ export const externalPlayerController = {
                     if (resumeSec > 0) {
                         args.push(`--start-time=${resumeSec}`);
                     }
-                    if (subtitles && subtitles.length > 0) {
-                        for (const sub of subtitles) {
-                            args.push(`--sub-file=${sub.url}`);
-                        }
+                    for (const sub of safeSubtitles) {
+                        args.push(`--sub-file=${sub.url}`);
                     }
                 } else {
                     // PotPlayer
@@ -467,8 +546,8 @@ export const externalPlayerController = {
                     if (resumeSec > 0) {
                         args.push(`/seek=${formatHms(resumeSec)}`);
                     }
-                    if (subtitles && subtitles.length > 0 && subtitles[0]?.url) {
-                        args.push(`/sub=${subtitles[0].url}`);
+                    if (safeSubtitles.length > 0) {
+                        args.push(`/sub=${safeSubtitles[0].url}`);
                     }
                 }
 
@@ -485,59 +564,102 @@ export const externalPlayerController = {
                 activeSession = session;
 
                 const child = spawn(playerPath, args, { stdio: 'ignore' });
-                child.on('error', (err) => {
-                    logger.error(`Failed to launch ${launchPlayer}: ${err.message}`);
-                });
-
                 activeChild = child;
 
-                child.on('exit', async () => {
-                    // only handle exit if this is still the active child
-                    if (activeChild !== child) return;
-                    activeChild = null;
-                    const finishedSession = activeSession;
-                    activeSession = null;
-                    if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+                return await new Promise<{ success: boolean; error?: string }>((resolveLaunch) => {
+                    let settled = false;
+                    const settle = (res: { success: boolean; error?: string }) => {
+                        if (!settled) {
+                            settled = true;
+                            resolveLaunch(res);
+                        }
+                    };
 
-                    let finalPosition: number | null = finishedSession?.lastPosition ?? null;
-                    const finalDuration: number | null = finishedSession?.lastDuration ?? null;
+                    child.once('spawn', () => {
+                        if (activeChild === child) {
+                            if (pollStartTimer) clearTimeout(pollStartTimer);
+                            pollStartTimer = setTimeout(() => {
+                                pollStartTimer = null;
+                                startPolling(launchPlayer, child);
+                            }, 2000);
+                        }
+                        settle({ success: true });
+                    });
 
-                    if (finishedSession) {
-                        if (finishedSession.player === 'mpv') {
-                            const watchLaterPos = readMpvWatchLaterPosition(
-                                finishedSession.watchLaterDir,
-                                finishedSession.streamUrl,
-                                finishedSession.launchedAt
-                            );
-                            if (watchLaterPos !== null) {
-                                finalPosition = watchLaterPos;
+                    child.on('error', (err) => {
+                        logger.error(`Failed to launch ${launchPlayer}: ${err.message}`);
+                        if (activeChild === child) {
+                            activeChild = null;
+                            activeSession = null;
+                            if (pollStartTimer) {
+                                clearTimeout(pollStartTimer);
+                                pollStartTimer = null;
                             }
-                        } else if (finishedSession.player === 'potplayer') {
-                            const potPos = await readPotPlayerPosition(finishedSession.streamUrl);
-                            if (potPos !== null) {
-                                finalPosition = potPos;
+                            if (pollInterval) {
+                                clearInterval(pollInterval);
+                                pollInterval = null;
+                            }
+                            const win = BrowserWindow.getAllWindows()[0];
+                            if (win && !win.isDestroyed()) {
+                                win.webContents.send(IPC_CHANNELS.EXTERNAL_PLAYER_CLOSED, {
+                                    player: launchPlayer,
+                                    position: null,
+                                    duration: null,
+                                });
                             }
                         }
-                    }
+                        settle({ success: false, error: err.message });
+                    });
 
-                    logger.info(
-                        `External player (${finishedSession?.player ?? launchPlayer}) closed. ` +
-                        `finalPosition=${finalPosition ?? 'unknown'}s, duration=${finalDuration ?? 'unknown'}s`
-                    );
+                    child.on('exit', async () => {
+                        settle({ success: true });
+                        // only handle exit if this is still the active child
+                        if (activeChild !== child) return;
+                        activeChild = null;
+                        const finishedSession = activeSession;
+                        activeSession = null;
+                        if (pollStartTimer) {
+                            clearTimeout(pollStartTimer);
+                            pollStartTimer = null;
+                        }
+                        if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
 
-                    const win = BrowserWindow.getAllWindows()[0];
-                    if (win && !win.isDestroyed()) {
-                        win.webContents.send(IPC_CHANNELS.EXTERNAL_PLAYER_CLOSED, {
-                            player: finishedSession?.player ?? launchPlayer,
-                            position: finalPosition,
-                            duration: finalDuration,
-                        });
-                    }
+                        let finalPosition: number | null = finishedSession?.lastPosition ?? null;
+                        const finalDuration: number | null = finishedSession?.lastDuration ?? null;
+
+                        if (finishedSession) {
+                            if (finishedSession.player === 'mpv') {
+                                const watchLaterPos = readMpvWatchLaterPosition(
+                                    finishedSession.watchLaterDir,
+                                    finishedSession.streamUrl,
+                                    finishedSession.launchedAt
+                                );
+                                if (watchLaterPos !== null) {
+                                    finalPosition = watchLaterPos;
+                                }
+                            } else if (finishedSession.player === 'potplayer') {
+                                const potPos = await readPotPlayerPosition(finishedSession.streamUrl);
+                                if (potPos !== null) {
+                                    finalPosition = potPos;
+                                }
+                            }
+                        }
+
+                        logger.info(
+                            `External player (${finishedSession?.player ?? launchPlayer}) closed. ` +
+                            `finalPosition=${finalPosition ?? 'unknown'}s, duration=${finalDuration ?? 'unknown'}s`
+                        );
+
+                        const win = BrowserWindow.getAllWindows()[0];
+                        if (win && !win.isDestroyed()) {
+                            win.webContents.send(IPC_CHANNELS.EXTERNAL_PLAYER_CLOSED, {
+                                player: finishedSession?.player ?? launchPlayer,
+                                position: finalPosition,
+                                duration: finalDuration,
+                            });
+                        }
+                    });
                 });
-
-                setTimeout(() => startPolling(launchPlayer, child), 2000);
-
-                return { success: true };
             }
         );
 

@@ -3,19 +3,30 @@ import PlaybackState from "../../utils/PlaybackState";
 import DiscordPresence from "../../core/DiscordPresence";
 import { SELECTORS } from "../../constants";
 
-export let lastPlayerState: any = null;
+let rpcWatcherTimer: ReturnType<typeof setInterval> | null = null;
+let activeVideoEl: HTMLVideoElement | null = null;
 
 export const discordTracker = {
     _externalPlayerActive: false,
     lastPlayerState: null as any,
 
     init: () => {
+        window.removeEventListener('hashchange', discordTracker.handleNavigation);
         window.addEventListener('hashchange', discordTracker.handleNavigation);
         discordTracker.handleNavigation();
     },
 
     stop: () => {
         window.removeEventListener('hashchange', discordTracker.handleNavigation);
+        if (rpcWatcherTimer) {
+            clearInterval(rpcWatcherTimer);
+            rpcWatcherTimer = null;
+        }
+        if (activeVideoEl) {
+            activeVideoEl.onplaying = null;
+            activeVideoEl.onpause = null;
+            activeVideoEl = null;
+        }
     },
 
     handleNavigation: () => {
@@ -49,13 +60,15 @@ export const discordTracker = {
             const handlePlaying = () => {
                 const startTimestamp =
                     Math.floor(Date.now() / 1000) -
-                    Math.floor(video.currentTime);
+                    Math.floor(video.currentTime || 0);
 
-                const endTimestamp =
-                    startTimestamp + Math.floor(video.duration);
+                const hasValidDuration = Number.isFinite(video.duration) && video.duration > 0;
+                const endTimestamp = hasValidDuration
+                    ? startTimestamp + Math.floor(video.duration)
+                    : undefined;
 
-                if (metaDetails.type === "series") {
-                    const { episode, season } = playerState.seriesInfoDetails!;
+                if (metaDetails.type === "series" && playerState.seriesInfoDetails) {
+                    const { episode, season } = playerState.seriesInfoDetails;
                     const isKitsu = metaDetails.id.startsWith("kitsu:");
                     const stateStr = `Watching ${!isKitsu ? `S${season} E${episode}` : `E${episode}`}`;
 
@@ -84,8 +97,8 @@ export const discordTracker = {
                 const pausedMeta = currentState.metaDetails;
                 const formattedTime = Helpers.formatTime(video.currentTime);
 
-                if (pausedMeta.type === "series") {
-                    const { episode, season } = currentState.seriesInfoDetails!;
+                if (pausedMeta.type === "series" && currentState.seriesInfoDetails) {
+                    const { episode, season } = currentState.seriesInfoDetails;
                     const isKitsu = pausedMeta.id.startsWith("kitsu:");
                     const stateStr = `Paused at ${formattedTime} in ${!isKitsu ? `S${season} E${episode}` : `E${episode}`}`;
 
@@ -103,6 +116,7 @@ export const discordTracker = {
                 }
             };
 
+            activeVideoEl = video;
             video.onplaying = handlePlaying;
             video.onpause = handlePausing;
 
@@ -120,8 +134,8 @@ export const discordTracker = {
                 handlePlaying();
             }
 
-            if (!(window as any).__rpc_watcher) {
-                (window as any).__rpc_watcher = setInterval(() => {
+            if (!rpcWatcherTimer) {
+                rpcWatcherTimer = setInterval(() => {
                     if (!location.href.includes('#/player')) return;
 
                     const v = document.querySelector('video') as HTMLVideoElement | null;

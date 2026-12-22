@@ -14,20 +14,31 @@ const MAX_SPEED_SAMPLES = 30;
 
 let statsVisible = false;
 let initialized = false;
+let pollInFlight = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let hudEl: HTMLDivElement | null = null;
 let lastStats: PlaybackStats | null = null;
 let lastServerStats: ServerStreamStats | null = null;
 const speedHistory: number[] = [];
 
-function escapeHtml(str: string): string {
-    return str
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+interface HudRefs {
+    badgeRes: HTMLSpanElement;
+    badgeHdr: HTMLSpanElement;
+    badgeCodec: HTMLSpanElement;
+    badgeHwdec: HTMLSpanElement;
+    rowVideo: HTMLDivElement;
+    rowColor: HTMLDivElement;
+    rowAudio: HTMLDivElement;
+    rowDrops: HTMLDivElement;
+    rowShaders: HTMLDivElement;
+    shaderLabel: HTMLSpanElement;
+    shaderBadge: HTMLSpanElement;
+    rowCache: HTMLDivElement;
+    cacheBuffering: HTMLSpanElement;
+    sparklineLine: SVGLineElement;
+    sparklinePoly: SVGPolylineElement;
 }
+let hudRefs: HudRefs | null = null;
 
 function isPlayerRoute(): boolean {
     const hash = window.location.hash || '';
@@ -72,27 +83,6 @@ function isHdrStream(stats: PlaybackStats): boolean {
     const gamma = (stats.colorGamma || '').toLowerCase();
     const primaries = (stats.colorPrimaries || '').toLowerCase();
     return gamma === 'pq' || gamma === 'hlg' || gamma.includes('2084') || primaries.includes('2020');
-}
-
-function buildSparklineSvg(samples: number[]): string {
-    const width = 260;
-    const height = 28;
-    if (samples.length < 2) {
-        return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;opacity:0.35;"><line x1="0" y1="${height - 4}" x2="${width}" y2="${height - 4}" stroke="rgba(255,255,255,0.25)" stroke-width="1"/></svg>`;
-    }
-
-    const maxVal = Math.max(1024, ...samples);
-    const points = samples.map((val, idx) => {
-        const x = (idx / (MAX_SPEED_SAMPLES - 1)) * width;
-        const y = height - 3 - ((Math.max(0, val) / maxVal) * (height - 6));
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
-
-    return `
-        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;">
-            <polyline fill="none" stroke="#8b74ff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" points="${points.join(' ')}" />
-        </svg>
-    `;
 }
 
 function computeVideoScaleFactor(stats: PlaybackStats): number | null {
@@ -196,8 +186,74 @@ function formatPlainDiagnostics(stats: PlaybackStats): string {
     ].join('\n');
 }
 
+function ensureHudRefs(bodyEl: HTMLElement): HudRefs {
+    if (hudRefs && bodyEl.contains(hudRefs.rowVideo)) return hudRefs;
+
+    const width = 260;
+    const height = 28;
+    bodyEl.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+            <span data-ref="badgeRes" style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:rgba(123,91,245,0.28);border:1px solid rgba(139,116,255,0.45);color:#d8cfff;"></span>
+            <span data-ref="badgeHdr" style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;"></span>
+            <span data-ref="badgeCodec" style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:rgba(255,255,255,0.09);color:#e4e4e7;"></span>
+            <span data-ref="badgeHwdec" style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;"></span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:88px 1fr;gap:4px 10px;font-size:0.79rem;line-height:1.45;font-variant-numeric:tabular-nums;">
+            <div style="color:rgba(255,255,255,0.52);">Video</div>
+            <div data-ref="rowVideo"></div>
+
+            <div style="color:rgba(255,255,255,0.52);">Color</div>
+            <div data-ref="rowColor"></div>
+
+            <div style="color:rgba(255,255,255,0.52);">Audio</div>
+            <div data-ref="rowAudio"></div>
+
+            <div style="color:rgba(255,255,255,0.52);">Drops / Sync</div>
+            <div data-ref="rowDrops"></div>
+
+            <div style="color:rgba(255,255,255,0.52);">Shaders</div>
+            <div data-ref="rowShaders" style="display:flex;align-items:center;min-width:0;"><span data-ref="shaderLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span><span data-ref="shaderBadge" style="margin-left:6px;padding:1px 6px;border-radius:999px;font-size:0.68rem;font-weight:700;white-space:nowrap;display:none;"></span></div>
+
+            <div style="color:rgba(255,255,255,0.52);">Cache</div>
+            <div><span data-ref="rowCache"></span><span data-ref="cacheBuffering" style="color:#fbbf24;display:none;"> (Buffering)</span></div>
+        </div>
+
+        <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="font-size:0.7rem;color:rgba(255,255,255,0.48);">Cache I/O</span>
+            <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;">
+                <line data-ref="sparklineLine" x1="0" y1="${height - 4}" x2="${width}" y2="${height - 4}" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+                <polyline data-ref="sparklinePoly" fill="none" stroke="#8b74ff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" points="" style="display:none;" />
+            </svg>
+        </div>
+    `;
+
+    hudRefs = {
+        badgeRes: bodyEl.querySelector('[data-ref="badgeRes"]')!,
+        badgeHdr: bodyEl.querySelector('[data-ref="badgeHdr"]')!,
+        badgeCodec: bodyEl.querySelector('[data-ref="badgeCodec"]')!,
+        badgeHwdec: bodyEl.querySelector('[data-ref="badgeHwdec"]')!,
+        rowVideo: bodyEl.querySelector('[data-ref="rowVideo"]')!,
+        rowColor: bodyEl.querySelector('[data-ref="rowColor"]')!,
+        rowAudio: bodyEl.querySelector('[data-ref="rowAudio"]')!,
+        rowDrops: bodyEl.querySelector('[data-ref="rowDrops"]')!,
+        rowShaders: bodyEl.querySelector('[data-ref="rowShaders"]')!,
+        shaderLabel: bodyEl.querySelector('[data-ref="shaderLabel"]')!,
+        shaderBadge: bodyEl.querySelector('[data-ref="shaderBadge"]')!,
+        rowCache: bodyEl.querySelector('[data-ref="rowCache"]')!,
+        cacheBuffering: bodyEl.querySelector('[data-ref="cacheBuffering"]')!,
+        sparklineLine: bodyEl.querySelector('[data-ref="sparklineLine"]')!,
+        sparklinePoly: bodyEl.querySelector('[data-ref="sparklinePoly"]')!,
+    };
+    return hudRefs;
+}
+
 function renderHud(stats: PlaybackStats): void {
     if (!hudEl || !statsVisible) return;
+
+    const bodyEl = hudEl.querySelector<HTMLElement>('#stremio-enhanced-stats-body');
+    if (!bodyEl) return;
+    const refs = ensureHudRefs(bodyEl);
 
     const hdr = isHdrStream(stats);
     const resBadge = getResolutionBadge(stats.width, stats.height);
@@ -213,9 +269,6 @@ function renderHud(stats: PlaybackStats): void {
             ? `${getActiveShaderPresetName()} (${stats.activeShaders.length})`
             : 'Off';
     const shaderStatus = getShaderActivityStatus(stats, scale);
-    const shaderBadgeHtml = shaderStatus
-        ? `<span style="margin-left:6px;padding:1px 6px;border-radius:999px;font-size:0.68rem;font-weight:700;background:${shaderStatus.badgeBg};color:${shaderStatus.badgeColor};white-space:nowrap;" title="${escapeHtml(shaderStatus.detail)}">${escapeHtml(shaderStatus.badgeText)}</span>`
-        : '';
 
     const cacheSec =
         stats.cacheDuration !== null && stats.cacheDuration !== undefined
@@ -232,42 +285,51 @@ function renderHud(stats: PlaybackStats): void {
             ? `${(stats.avsync * 1000).toFixed(1)} ms`
             : '—';
 
-    const bodyEl = hudEl.querySelector<HTMLElement>('#stremio-enhanced-stats-body');
-    if (!bodyEl) return;
+    refs.badgeRes.textContent = resBadge;
+    refs.badgeHdr.textContent = hdr ? 'HDR' : 'SDR';
+    refs.badgeHdr.style.background = hdr ? 'rgba(245,158,11,0.25)' : 'rgba(255,255,255,0.09)';
+    refs.badgeHdr.style.color = hdr ? '#fcd34d' : '#d4d4d8';
+    refs.badgeCodec.textContent = (stats.videoCodec || 'unknown').toUpperCase();
+    refs.badgeHwdec.textContent = `HWDEC: ${hwdec}`;
+    refs.badgeHwdec.style.background = stats.hwdecCurrent ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.09)';
+    refs.badgeHwdec.style.color = stats.hwdecCurrent ? '#86efac' : '#d4d4d8';
 
-    bodyEl.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-            <span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:rgba(123,91,245,0.28);border:1px solid rgba(139,116,255,0.45);color:#d8cfff;">${escapeHtml(resBadge)}</span>
-            <span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:${hdr ? 'rgba(245,158,11,0.25)' : 'rgba(255,255,255,0.09)'};color:${hdr ? '#fcd34d' : '#d4d4d8'};">${hdr ? 'HDR' : 'SDR'}</span>
-            <span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:rgba(255,255,255,0.09);color:#e4e4e7;">${escapeHtml((stats.videoCodec || 'unknown').toUpperCase())}</span>
-            <span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:${stats.hwdecCurrent ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.09)'};color:${stats.hwdecCurrent ? '#86efac' : '#d4d4d8'};">HWDEC: ${escapeHtml(hwdec)}</span>
-        </div>
+    refs.rowVideo.textContent = `${resText} → ${outText}${scaleText} • ${formatFps(stats.estimatedVfFps || stats.containerFps)}/${formatFps(stats.displayFps)} fps • ${formatBitrate(stats.videoBitrate)}`;
+    refs.rowColor.textContent = `${stats.colorPrimaries || '—'} / ${stats.colorGamma || '—'} / ${stats.pixelFormat || '—'}${stats.sigPeak ? ` (${stats.sigPeak.toFixed(1)}x)` : ''}`;
+    refs.rowAudio.textContent = `${stats.audioCodec || '—'} • ${stats.audioChannels || '—'}${stats.audioSampleRate ? ` • ${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : ''} • ${formatBitrate(stats.audioBitrate)}`;
+    refs.rowDrops.textContent = `VO: ${stats.droppedFrames ?? 0} • Dec: ${stats.decoderDroppedFrames ?? 0} • Mistimed: ${stats.mistimedFrames ?? 0} • A/V: ${avsync}`;
 
-        <div style="display:grid;grid-template-columns:88px 1fr;gap:4px 10px;font-size:0.79rem;line-height:1.45;font-variant-numeric:tabular-nums;">
-            <div style="color:rgba(255,255,255,0.52);">Video</div>
-            <div>${escapeHtml(resText)} &rarr; ${escapeHtml(outText)}${escapeHtml(scaleText)} &bull; ${formatFps(stats.estimatedVfFps || stats.containerFps)}/${formatFps(stats.displayFps)} fps &bull; ${escapeHtml(formatBitrate(stats.videoBitrate))}</div>
+    refs.rowShaders.title = ((stats.activeShaders || []).join(', ')) + (shaderStatus ? ` — ${shaderStatus.detail}` : '');
+    refs.shaderLabel.textContent = shaderLabel;
+    if (shaderStatus) {
+        refs.shaderBadge.style.display = 'inline';
+        refs.shaderBadge.style.background = shaderStatus.badgeBg;
+        refs.shaderBadge.style.color = shaderStatus.badgeColor;
+        refs.shaderBadge.title = shaderStatus.detail;
+        refs.shaderBadge.textContent = shaderStatus.badgeText;
+    } else {
+        refs.shaderBadge.style.display = 'none';
+    }
 
-            <div style="color:rgba(255,255,255,0.52);">Color</div>
-            <div>${escapeHtml(stats.colorPrimaries || '—')} / ${escapeHtml(stats.colorGamma || '—')} / ${escapeHtml(stats.pixelFormat || '—')}${stats.sigPeak ? ` (${stats.sigPeak.toFixed(1)}x)` : ''}</div>
+    refs.rowCache.textContent = `${cacheSec} • ${cacheRate}${peersInfo}`;
+    refs.cacheBuffering.style.display = stats.pausedForCache ? 'inline' : 'none';
 
-            <div style="color:rgba(255,255,255,0.52);">Audio</div>
-            <div>${escapeHtml(stats.audioCodec || '—')} &bull; ${escapeHtml(stats.audioChannels || '—')}${stats.audioSampleRate ? ` &bull; ${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : ''} &bull; ${escapeHtml(formatBitrate(stats.audioBitrate))}</div>
-
-            <div style="color:rgba(255,255,255,0.52);">Drops / Sync</div>
-            <div>VO: ${stats.droppedFrames ?? 0} &bull; Dec: ${stats.decoderDroppedFrames ?? 0} &bull; Mistimed: ${stats.mistimedFrames ?? 0} &bull; A/V: ${escapeHtml(avsync)}</div>
-
-            <div style="color:rgba(255,255,255,0.52);">Shaders</div>
-            <div style="display:flex;align-items:center;min-width:0;" title="${escapeHtml(((stats.activeShaders || []).join(', ')) + (shaderStatus ? ` — ${shaderStatus.detail}` : ''))}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(shaderLabel)}</span>${shaderBadgeHtml}</div>
-
-            <div style="color:rgba(255,255,255,0.52);">Cache</div>
-            <div>${escapeHtml(cacheSec)} &bull; ${escapeHtml(cacheRate)}${escapeHtml(peersInfo)}${stats.pausedForCache ? ' <span style="color:#fbbf24;">(Buffering)</span>' : ''}</div>
-        </div>
-
-        <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span style="font-size:0.7rem;color:rgba(255,255,255,0.48);">Cache I/O</span>
-            ${buildSparklineSvg(speedHistory)}
-        </div>
-    `;
+    const width = 260;
+    const height = 28;
+    if (speedHistory.length < 2) {
+        refs.sparklineLine.style.display = '';
+        refs.sparklinePoly.style.display = 'none';
+    } else {
+        const maxVal = Math.max(1024, ...speedHistory);
+        const points = speedHistory.map((val, idx) => {
+            const x = (idx / (MAX_SPEED_SAMPLES - 1)) * width;
+            const y = height - 3 - ((Math.max(0, val) / maxVal) * (height - 6));
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+        refs.sparklineLine.style.display = 'none';
+        refs.sparklinePoly.style.display = '';
+        refs.sparklinePoly.setAttribute('points', points.join(' '));
+    }
 }
 
 export async function requestPlaybackStats(): Promise<PlaybackStats | null> {
@@ -279,43 +341,49 @@ export async function requestPlaybackStats(): Promise<PlaybackStats | null> {
 }
 
 async function pollOnce(): Promise<void> {
+    if (pollInFlight) return;
     if (!statsVisible || !isPlayerRoute()) {
         toggleStatsOverlay(false);
         return;
     }
 
-    const stats = await requestPlaybackStats();
-    if (!stats || !statsVisible) return;
-    lastStats = stats;
+    pollInFlight = true;
+    try {
+        const stats = await requestPlaybackStats();
+        if (!stats || !statsVisible) return;
+        lastStats = stats;
 
-    // Opportunistically query local streaming server stats when playing a local torrent/stream URL
-    const path = stats.path || '';
-    const match = path.match(/^(https?:\/\/(?:127\.0\.0\.1|localhost):11470\/[^/]+\/\d+)/);
-    if (match) {
-        try {
-            const ctrl = new AbortController();
-            const abortId = setTimeout(() => ctrl.abort(), 700);
-            const res = await fetch(`${match[1]}/stats.json`, { signal: ctrl.signal });
-            clearTimeout(abortId);
-            if (res.ok) {
-                lastServerStats = await res.json();
+        // Opportunistically query local streaming server stats when playing a local torrent/stream URL
+        const path = stats.path || '';
+        const match = path.match(/^(https?:\/\/(?:127\.0\.0\.1|localhost):11470\/[^/]+\/\d+)/);
+        if (match) {
+            try {
+                const ctrl = new AbortController();
+                const abortId = setTimeout(() => ctrl.abort(), 700);
+                const res = await fetch(`${match[1]}/stats.json`, { signal: ctrl.signal });
+                clearTimeout(abortId);
+                if (res.ok) {
+                    lastServerStats = await res.json();
+                }
+            } catch {
+                lastServerStats = null;
             }
-        } catch {
+        } else {
             lastServerStats = null;
         }
-    } else {
-        lastServerStats = null;
-    }
 
-    const rateVal = Number(lastServerStats?.downloadSpeed ?? stats.cacheSpeed ?? 0);
-    if (Number.isFinite(rateVal) && rateVal >= 0) {
-        speedHistory.push(rateVal);
-        if (speedHistory.length > MAX_SPEED_SAMPLES) {
-            speedHistory.shift();
+        const rateVal = Number(lastServerStats?.downloadSpeed ?? stats.cacheSpeed ?? 0);
+        if (Number.isFinite(rateVal) && rateVal >= 0) {
+            speedHistory.push(rateVal);
+            if (speedHistory.length > MAX_SPEED_SAMPLES) {
+                speedHistory.shift();
+            }
         }
-    }
 
-    renderHud(stats);
+        renderHud(stats);
+    } finally {
+        pollInFlight = false;
+    }
 }
 
 function ensureHudElement(): void {

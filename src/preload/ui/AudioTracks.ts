@@ -16,9 +16,16 @@ class AudioTracks {
             return;
         }
 
-        await Helpers.waitForElm('video');
+        try {
+            await Helpers.waitForElm('video');
+        } catch {
+            return;
+        }
         const video = document.querySelector("video") as HTMLVideoElement;
         if (!video) return;
+
+        if (video.dataset.enhancedAudioBound === "true") return;
+        video.dataset.enhancedAudioBound = "true";
 
         video.addEventListener("loadedmetadata", () => {
             if (this.detectedAlready) return;
@@ -69,6 +76,9 @@ class AudioTracks {
 
         audioButton.className = audioButton.className.replace(/\bdisabled\b/g, '').trim();
         logger.info("Audio track button enabled.");
+
+        if ((audioButton as HTMLElement).dataset.enhancedAudioBtnBound === "true") return;
+        (audioButton as HTMLElement).dataset.enhancedAudioBtnBound = "true";
 
         audioButton.addEventListener('click', (e) => {
             e.stopPropagation();
