@@ -109,6 +109,15 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
       <sub><b>Discord Rich Presence</b> — Toggleable status showing what you're watching.</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <a href="https://github.com/t6fb3m59/stremiosync-plugin">
+        <img src="./images/stremiosync_room.png" alt="StremioSync plugin screenshot" width="50%">
+      </a>
+      <br>
+      <sub><b>StremioSync</b> — Watch together with friends, in sync, via <a href="https://github.com/t6fb3m59/stremiosync-plugin">StremioSync</a>.</sub>
+    </td>
+  </tr>
 </table>
 
 ## 📥 Downloads
