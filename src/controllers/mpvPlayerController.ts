@@ -8,7 +8,12 @@ import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
 import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
 import { ShaderManager } from '../utils/ShaderManager';
-import { isAllowedMpvReadProperty, validateMpvCommand, validateMpvSetProperty } from '../utils/mpvSecurity';
+import {
+    isAllowedMpvReadProperty,
+    supportsLoadfileIndexArg,
+    validateMpvCommand,
+    validateMpvSetProperty,
+} from '../utils/mpvSecurity';
 import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from '../utils/WindowFullscreen';
 import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
@@ -298,6 +303,7 @@ class MpvPlayerController {
     private subSizeStep = DEFAULT_SUB_SIZE_STEP;
     private lastStremioSubScale: number | null = null;
     private mpvConfigLocation = '';
+    private loadfileHasIndexArg = true;
 
     public isAvailable(): boolean {
         return this.available && this.mpv !== null;
@@ -402,6 +408,19 @@ class MpvPlayerController {
             this.lastResizedHdr = false;
             this.displayRefreshRate = 0;
             this.lastDisplayId = null;
+
+            let mpvVersion: string | null = null;
+            try {
+                const rawVersion = this.mpv.getRawProperty('mpv-version');
+                mpvVersion = typeof rawVersion === 'string' && rawVersion.trim().length > 0
+                    ? rawVersion.trim()
+                    : null;
+                const commandList = this.mpv.getRawProperty('command-list', 'node');
+                this.loadfileHasIndexArg = supportsLoadfileIndexArg(commandList, mpvVersion);
+            } catch (err) {
+                logger.warn(`Failed to detect libmpv loadfile syntax capability: ${err}`);
+                this.loadfileHasIndexArg = true;
+            }
             if (configPath) {
                 const existingFps = Number(this.mpv.getRawProperty('display-fps-override'));
                 this.hasUserDisplayFpsOverride = Number.isFinite(existingFps) && existingFps > 0;
@@ -422,7 +441,7 @@ class MpvPlayerController {
                 ? `, adapter=${res.adapterDescription || 'unknown'} (0x${res.adapterVendorId.toString(16)}:0x${(res.adapterDeviceId ?? 0).toString(16)}), crossAdapterBridge=${Boolean(res.crossAdapterBridge)}`
                 : '';
             logger.info(
-                `Embedded libmpv initialized (backend=${res.backend}, sharedTexture=${res.sharedTexture}, hdrSupported=${res.hdrSupported}${adapterSummary}, lib=${res.libmpvPath})`
+                `Embedded libmpv initialized (backend=${res.backend}, sharedTexture=${res.sharedTexture}, hdrSupported=${res.hdrSupported}${adapterSummary}, mpvVersion=${mpvVersion || 'unknown'}, loadfileIndexArg=${this.loadfileHasIndexArg}, lib=${res.libmpvPath})`
             );
             if (res.gpuError) {
                 logger.warn(`GPU backend init error (fell back to ${res.backend}): ${res.gpuError}`);
@@ -1004,6 +1023,7 @@ class MpvPlayerController {
             this.mpv = null;
         }
         this.available = false;
+        this.loadfileHasIndexArg = true;
     }
 
     public initIPC(): void {
@@ -1431,7 +1451,9 @@ class MpvPlayerController {
     private executeValidatedCommand(rawName: unknown, rawArgs: unknown[]): void {
         if (!this.mpv) return;
 
-        const validated = validateMpvCommand(rawName, rawArgs, this.getShadersDir());
+        const validated = validateMpvCommand(rawName, rawArgs, this.getShadersDir(), {
+            loadfileHasIndexArg: this.loadfileHasIndexArg,
+        });
         if (!validated.ok) {
             logger.warn(`Blocked disallowed mpv command '${String(rawName)}': ${validated.reason}`);
             return;

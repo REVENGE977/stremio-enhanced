@@ -37,11 +37,17 @@
 <summary><b>📌 Table of Contents</b></summary>
 
 - [❓ What is Stremio Enhanced?](#-what-is-stremio-enhanced)
-	- [🛠 How It Works](#-how-it-works)
-	- [✨ Features](#-features)
+  - [🛠 How It Works](#-how-it-works)
+  - [✨ Features](#-features)
+    - [Playback \& Video](#playback--video)
+    - [Customization](#customization)
+    - [Controls \& Integrations](#controls--integrations)
 - [📥 Downloads](#-downloads)
 - [⚙️ Build From Source](#️-build-from-source)
 - [🎨 Themes and Plugins](#-themes-and-plugins)
+  - [🌐 Community Plugins \& Themes](#-community-plugins--themes)
+    - [Installing Themes](#installing-themes)
+    - [Installing Plugins](#installing-plugins)
 - [❓ FAQ](#-faq)
 - [🛠️ Creating your own theme/plugin](#️-creating-your-own-themeplugin)
 - [📃 Todo List](#-todo-list)
@@ -104,18 +110,18 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
       <sub><b>Dual Subtitles</b> — Two subtitle tracks simultaneously via <a href="https://github.com/REVENGE977/Stremio-Dual-Subtitles">Stremio-Dual-Subtitles</a>.</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./images/discordrichpresence.png" alt="Discord Rich Presence preview" width="320">
+      <a href="https://github.com/t6fb3m59/stremiosync-plugin">
+        <img src="./images/stremiosync_room.png" alt="StremioSync plugin screenshot" width="100%">
+      </a>
       <br>
-      <sub><b>Discord Rich Presence</b> — Toggleable status showing what you're watching.</sub>
+      <sub><b>StremioSync</b> — Watch together with friends, in sync, via <a href="https://github.com/t6fb3m59/stremiosync-plugin">StremioSync</a>.</sub>
     </td>
   </tr>
   <tr>
     <td align="center" colspan="2">
-      <a href="https://github.com/t6fb3m59/stremiosync-plugin">
-        <img src="./images/stremiosync_room.png" alt="StremioSync plugin screenshot" width="50%">
-      </a>
+      <img src="./images/discordrichpresence.png" alt="Discord Rich Presence preview" width="320">
       <br>
-      <sub><b>StremioSync</b> — Watch together with friends, in sync, via <a href="https://github.com/t6fb3m59/stremiosync-plugin">StremioSync</a>.</sub>
+      <sub><b>Discord Rich Presence</b> — Toggleable status showing what you're watching.</sub>
     </td>
   </tr>
 </table>

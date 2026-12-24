@@ -15,6 +15,10 @@ export type ShaderListValidationResult =
     | { ok: true; paths: string[] }
     | { ok: false; reason: string };
 
+export interface MpvCommandValidationOptions {
+    loadfileHasIndexArg?: boolean;
+}
+
 const ALLOWED_MPV_COMMANDS = new Set([
     'loadfile',
     'stop',
@@ -318,6 +322,49 @@ export function isAllowedMpvReadProperty(rawName: unknown): boolean {
     return typeof rawName === 'string' && ALLOWED_READ_PROPERTIES.has(rawName);
 }
 
+/**
+ * Determines whether the loaded libmpv expects mpv 0.38+'s `index` argument
+ * before `options` in `loadfile <url> [<flags> [<index> [<options>]]]`.
+ *
+ * Prefers inspecting libmpv's `command-list` descriptor for `loadfile` and
+ * falls back to parsing `mpv-version` (defaulting to `true` if unknown).
+ */
+export function supportsLoadfileIndexArg(commandList: unknown, mpvVersion: unknown): boolean {
+    let parsedCommands: unknown = commandList;
+    if (typeof parsedCommands === 'string') {
+        try {
+            parsedCommands = JSON.parse(parsedCommands);
+        } catch {
+            parsedCommands = null;
+        }
+    }
+
+    if (Array.isArray(parsedCommands)) {
+        const loadfileCmd = parsedCommands.find(
+            (entry): entry is { name: string; args?: unknown } =>
+                Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === 'loadfile')
+        );
+        if (loadfileCmd && Array.isArray(loadfileCmd.args)) {
+            return loadfileCmd.args.some(
+                (arg) => Boolean(arg && typeof arg === 'object' && (arg as Record<string, unknown>).name === 'index')
+            );
+        }
+    }
+
+    if (typeof mpvVersion === 'string') {
+        const match = mpvVersion.match(/\bv?(\d+)\.(\d+)(?:\.(\d+))?\b/);
+        if (match) {
+            const major = Number(match[1]);
+            const minor = Number(match[2]);
+            if (Number.isFinite(major) && Number.isFinite(minor)) {
+                return major > 0 || minor >= 38;
+            }
+        }
+    }
+
+    return true;
+}
+
 export function validateShaderPathList(rawList: string, shadersDir: string): ShaderListValidationResult {
     if (!shadersDir) {
         return { ok: false, reason: 'shaders directory is not configured' };
@@ -384,8 +431,10 @@ export function validateShaderPathList(rawList: string, shadersDir: string): Sha
 export function validateMpvCommand(
     rawName: unknown,
     rawArgs: unknown[],
-    shadersDir: string
+    shadersDir: string,
+    options?: MpvCommandValidationOptions
 ): MpvCommandValidationResult {
+    const loadfileHasIndexArg = options?.loadfileHasIndexArg ?? true;
     if (typeof rawName !== 'string' || !ALLOWED_MPV_COMMANDS.has(rawName)) {
         return { ok: false, reason: `command '${String(rawName)}' is not allowlisted` };
     }
@@ -429,12 +478,25 @@ export function validateMpvCommand(
                 return { ok: true, name: 'loadfile', args: [url, 'replace'] };
             }
             // mpv 0.38+ added an optional `index` parameter before `options` in `loadfile`:
-            // normalize 4-arg `loadfile <url> replace start=+X` to 5-arg `loadfile <url> replace -1 start=+X`.
+            // normalize between 3-arg `[url, 'replace', start=+X]` (mpv < 0.38)
+            // and 4-arg `[url, 'replace', '-1', start=+X]` (mpv >= 0.38) based on the loaded libmpv.
             if (args.length === 3 && args[1] === 'replace' && isSafeStartOption(args[2])) {
-                return { ok: true, name: 'loadfile', args: [url, 'replace', '-1', args[2]] };
+                return {
+                    ok: true,
+                    name: 'loadfile',
+                    args: loadfileHasIndexArg
+                        ? [url, 'replace', '-1', args[2]]
+                        : [url, 'replace', args[2]],
+                };
             }
             if (args.length === 4 && args[1] === 'replace' && args[2] === '-1' && isSafeStartOption(args[3])) {
-                return { ok: true, name: 'loadfile', args: [url, 'replace', '-1', args[3]] };
+                return {
+                    ok: true,
+                    name: 'loadfile',
+                    args: loadfileHasIndexArg
+                        ? [url, 'replace', '-1', args[3]]
+                        : [url, 'replace', args[3]],
+                };
             }
             return { ok: false, reason: 'loadfile arguments or options are not allowed' };
         }
