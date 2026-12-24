@@ -4,7 +4,7 @@
 	"description": "Electron-based Stremio client with plugins and themes support.",
 	"main": "./dist/main.js",
 	"scripts": {
-		"dist": "tsc && node ./copyComponents.js",
+		"dist": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc && node ./copyComponents.js",
 		"watch": "tsc -w",
 		"lint": "tsc --noEmit",
 		"dev": "node -e \"console.clear()\" && npm run dist && npx electron --log-level=3 ./dist/main.js --devtools",

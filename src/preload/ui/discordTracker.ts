@@ -5,6 +5,20 @@ import { SELECTORS } from "../../constants";
 
 let rpcWatcherTimer: ReturnType<typeof setInterval> | null = null;
 let activeVideoEl: HTMLVideoElement | null = null;
+let navEpoch = 0;
+
+function detachPlayerTracking(): void {
+    if (rpcWatcherTimer) {
+        clearInterval(rpcWatcherTimer);
+        rpcWatcherTimer = null;
+    }
+    if (activeVideoEl) {
+        activeVideoEl.onplaying = null;
+        activeVideoEl.onpause = null;
+        activeVideoEl.onseeked = null;
+        activeVideoEl = null;
+    }
+}
 
 export const discordTracker = {
     _externalPlayerActive: false,
@@ -13,23 +27,22 @@ export const discordTracker = {
     init: () => {
         window.removeEventListener('hashchange', discordTracker.handleNavigation);
         window.addEventListener('hashchange', discordTracker.handleNavigation);
+        DiscordPresence.onReady(() => discordTracker.handleNavigation());
         discordTracker.handleNavigation();
     },
 
     stop: () => {
+        navEpoch += 1;
         window.removeEventListener('hashchange', discordTracker.handleNavigation);
-        if (rpcWatcherTimer) {
-            clearInterval(rpcWatcherTimer);
-            rpcWatcherTimer = null;
-        }
-        if (activeVideoEl) {
-            activeVideoEl.onplaying = null;
-            activeVideoEl.onpause = null;
-            activeVideoEl = null;
-        }
+        DiscordPresence.onReady(null);
+        detachPlayerTracking();
     },
 
     handleNavigation: () => {
+        navEpoch += 1;
+        if (!location.href.includes('#/player')) {
+            detachPlayerTracking();
+        }
         if (discordTracker._externalPlayerActive) return;
         discordTracker._checkWatching();
         discordTracker._checkExploring();
@@ -38,15 +51,17 @@ export const discordTracker = {
 
     _checkWatching: async () => {
         if (!location.href.includes('#/player')) return;
+        const myEpoch = navEpoch;
         discordTracker._externalPlayerActive = false; // new stream started in built-in player
 
         try {
             await Helpers.waitForElm('video');
+            if (myEpoch !== navEpoch || !location.href.includes('#/player')) return;
             const video = document.getElementsByTagName('video')[0] as HTMLVideoElement;
             if (!video) return;
 
             const playerState = await PlaybackState.getPlayerState();
-            if (!playerState) return;
+            if (myEpoch !== navEpoch || !location.href.includes('#/player') || !playerState) return;
             const { metaDetails } = playerState;
 
             const episodeKey =
@@ -58,6 +73,7 @@ export const discordTracker = {
             const sourceKey = video.currentSrc || video.src;
 
             const handlePlaying = () => {
+                if (!location.href.includes('#/player') || discordTracker._externalPlayerActive) return;
                 const startTimestamp =
                     Math.floor(Date.now() / 1000) -
                     Math.floor(video.currentTime || 0);
@@ -91,8 +107,19 @@ export const discordTracker = {
             };
 
             const handlePausing = async () => {
+                if (!location.href.includes('#/player') || discordTracker._externalPlayerActive) return;
+                const pauseEpoch = navEpoch;
                 const currentState = await PlaybackState.getPlayerState();
-                if (!currentState) return;
+                if (
+                    pauseEpoch !== navEpoch ||
+                    !location.href.includes('#/player') ||
+                    discordTracker._externalPlayerActive ||
+                    !video.paused ||
+                    video.ended ||
+                    !currentState
+                ) {
+                    return;
+                }
 
                 const pausedMeta = currentState.metaDetails;
                 const formattedTime = Helpers.formatTime(video.currentTime);
@@ -116,9 +143,19 @@ export const discordTracker = {
                 }
             };
 
+            if (activeVideoEl && activeVideoEl !== video) {
+                activeVideoEl.onplaying = null;
+                activeVideoEl.onpause = null;
+                activeVideoEl.onseeked = null;
+            }
             activeVideoEl = video;
             video.onplaying = handlePlaying;
             video.onpause = handlePausing;
+            video.onseeked = () => {
+                if (!video.paused && !video.ended) {
+                    handlePlaying();
+                }
+            };
 
             const prev = (window as any).__rpc_state || {};
 
@@ -136,7 +173,10 @@ export const discordTracker = {
 
             if (!rpcWatcherTimer) {
                 rpcWatcherTimer = setInterval(() => {
-                    if (!location.href.includes('#/player')) return;
+                    if (!location.href.includes('#/player')) {
+                        detachPlayerTracking();
+                        return;
+                    }
 
                     const v = document.querySelector('video') as HTMLVideoElement | null;
                     if (!v) return;
@@ -168,13 +208,16 @@ export const discordTracker = {
 
     _checkExploring: async () => {
         if (!location.href.includes("#/detail")) return;
+        const myEpoch = navEpoch;
 
         try {
             await Helpers.waitForElm(SELECTORS.META_DETAILS_CONTAINER);
+            if (myEpoch !== navEpoch || !location.href.includes("#/detail")) return;
             const metaDetails = await PlaybackState.getMetaDetails();
-            if (!metaDetails) return;
+            if (myEpoch !== navEpoch || !location.href.includes("#/detail") || !metaDetails) return;
 
             await Helpers.waitForElm(SELECTORS.DESCRIPTION_CONTAINER);
+            if (myEpoch !== navEpoch || !location.href.includes("#/detail")) return;
             DiscordPresence.setExploring(metaDetails.name, metaDetails.poster);
         } catch (error) {
             console.error(error);
@@ -182,19 +225,25 @@ export const discordTracker = {
     },
 
     _checkMainMenu: () => {
-        const hashToActivity: Record<string, string> = {
-            '': "Home",
-            "#/": "Home",
-            "#/discover": "Discover",
-            "#/library": "Library",
-            "#/calendar": "Calendar",
-            "#/addons": "Addons",
-            "#/settings": "Settings",
-        };
+        const hash = location.hash || "";
+        if (hash === "" || hash === "#/") {
+            DiscordPresence.setMainMenu("Home");
+            return;
+        }
+        const prefixToActivity: Array<[string, string]> = [
+            ["#/discover", "Discover"],
+            ["#/library", "Library"],
+            ["#/calendar", "Calendar"],
+            ["#/addons", "Addons"],
+            ["#/settings", "Settings"],
+            ["#/search", "Search"],
+        ];
 
-        const activity = hashToActivity[location.hash];
-        if (activity) {
-            DiscordPresence.setMainMenu(activity);
+        for (const [prefix, activity] of prefixToActivity) {
+            if (hash === prefix || hash.startsWith(`${prefix}/`) || hash.startsWith(`${prefix}?`)) {
+                DiscordPresence.setMainMenu(activity);
+                return;
+            }
         }
     }
 };

@@ -5,6 +5,7 @@ const logger = getLogger("AudioTracks");
 
 class AudioTracks {
     private static detectedAlready = false;
+    private static lastPlayerHref = "";
     private static menuElement: HTMLElement | null = null;
     private static closeHandler: ((e: MouseEvent) => void) | null = null;
     private static switching = false;
@@ -12,9 +13,16 @@ class AudioTracks {
     public static async checkWatching() {
         if (!location.href.includes('#/player')) {
             this.detectedAlready = false;
+            this.lastPlayerHref = "";
             this.closeMenu();
             return;
         }
+
+        if (this.lastPlayerHref && this.lastPlayerHref !== location.href) {
+            this.detectedAlready = false;
+            this.closeMenu();
+        }
+        this.lastPlayerHref = location.href;
 
         try {
             await Helpers.waitForElm('video');
@@ -83,7 +91,9 @@ class AudioTracks {
         audioButton.addEventListener('click', (e) => {
             e.stopPropagation();
             e.preventDefault();
-            this.toggleMenu(audioTracks);
+            const currentVideo = document.querySelector("video") as any;
+            const currentTracks = currentVideo?.audioTracks ?? audioTracks;
+            this.toggleMenu(currentTracks);
         });
     }
 
@@ -228,11 +238,14 @@ class AudioTracks {
             const track = audioTracks[i];
             const langName = this.getLanguageName(track.language);
             const isSelected = track.id === selectedId;
+            const safeTitle = Helpers.escapeHtml(track.label || langName);
+            const safeLang = Helpers.escapeHtml(langName);
+            const safeLabel = Helpers.escapeHtml(track.label || track.language || '');
 
-            menuHTML += `<div class="eam-option${isSelected ? ' selected' : ''}" data-index="${i}" title="${track.label || langName}">`;
+            menuHTML += `<div class="eam-option${isSelected ? ' selected' : ''}" data-index="${i}" title="${safeTitle}">`;
             menuHTML += `<div class="eam-info">`;
-            menuHTML += `<div class="eam-lang">${langName}</div>`;
-            menuHTML += `<div class="eam-label">${track.label || track.language || ''}</div>`;
+            menuHTML += `<div class="eam-lang">${safeLang}</div>`;
+            menuHTML += `<div class="eam-label">${safeLabel}</div>`;
             menuHTML += `</div>`;
             if (isSelected) {
                 menuHTML += `<div class="eam-icon"></div>`;

@@ -191,7 +191,7 @@ function syncBadgesNow(): void {
 
         // Subtitles button
         const subBtn = playerRoot.querySelector<HTMLElement>(
-            '[title*="Subtitle" i], [aria-label*="Subtitle" i], [class*="subtitles-button"]'
+            '[class*="control-bar-"] [title*="Subtitle" i], [class*="control-bar-"] [aria-label*="Subtitle" i], [class*="subtitles-button"]'
         );
         attachBadge(subBtn, pb.cycleSubtitles[0], style, "cycleSubtitles");
 

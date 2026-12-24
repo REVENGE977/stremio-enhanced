@@ -20,6 +20,7 @@ export interface StreamingServerStatus {
     skippedVersion: string | null;
     ffmpegInstalled: boolean;
     stremioServiceRunning: boolean;
+    stremioServiceInstalled: boolean;
 }
 
 class StreamingServer {
@@ -88,7 +89,10 @@ class StreamingServer {
         });
     }
 
-    public static async getStatus(stremioServiceRunning: boolean): Promise<StreamingServerStatus> {
+    public static async getStatus(
+        stremioServiceRunning: boolean,
+        stremioServiceInstalled = false
+    ): Promise<StreamingServerStatus> {
         const exists = this.serverJsExists();
         const online = await this.isOnline();
         const running = online || this.isManagedProcessRunning() || stremioServiceRunning;
@@ -126,6 +130,7 @@ class StreamingServer {
             skippedVersion,
             ffmpegInstalled,
             stremioServiceRunning,
+            stremioServiceInstalled,
         };
     }
 
@@ -150,14 +155,20 @@ class StreamingServer {
     }
 
     public static prepareServerUpdate(version: string): void {
+        const trimmed = version.trim();
+        if (!trimmed) {
+            this.pendingServerJsVersion = null;
+            return;
+        }
         if (!existsSync(this.streamingServerDir)) {
             mkdirSync(this.streamingServerDir, { recursive: true });
         }
-        this.pendingServerJsVersion = version;
-        try {
-            writeFileSync(join(this.streamingServerDir, "version.txt"), version, "utf8");
-        } catch (err) {
-            this.logger.warn(`Failed to write pending server version: ${err}`);
+        const normalized = trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
+        this.pendingServerJsVersion = normalized;
+        // Stop any running managed server.js so the user can replace the file cleanly on Windows
+        // and so restarting afterwards loads the new version and commits version.txt.
+        if (this.isManagedProcessRunning()) {
+            this.stop();
         }
     }
 
@@ -240,7 +251,8 @@ class StreamingServer {
             file.on("error", (err) => fail(err));
 
             const request = (downloadUrl: string, redirectsLeft: number) => {
-                https.get(downloadUrl, { headers: { "User-Agent": "Stremio-Enhanced" } }, (res) => {
+                const client = downloadUrl.startsWith("http:") ? http : https;
+                const req = client.get(downloadUrl, { headers: { "User-Agent": "Stremio-Enhanced" }, timeout: 30000 }, (res) => {
                     // Handle redirects (GitHub releases use redirects)
                     if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
                         res.resume();
@@ -267,7 +279,11 @@ class StreamingServer {
                         file.close(() => resolve());
                     });
                     res.on("error", (err) => fail(err));
-                }).on("error", (err) => fail(err));
+                });
+                req.on("timeout", () => {
+                    req.destroy(new Error(`Timed out downloading ${downloadUrl}`));
+                });
+                req.on("error", (err) => fail(err));
             };
 
             request(url, maxRedirects);
@@ -330,7 +346,9 @@ class StreamingServer {
             } else if (process.platform === "win32") {
                 const { createReadStream } = require('fs');
                 await new Promise<void>((resolve, reject) => {
-                    createReadStream(archivePath)
+                    const readStream = createReadStream(archivePath);
+                    readStream.on('error', reject);
+                    readStream
                         .pipe(unzipper.Extract({ path: this.streamingServerDir }))
                         .on('close', resolve)
                         .on('error', reject);
@@ -364,8 +382,10 @@ class StreamingServer {
         } catch (error) {
             this.logger.error(`Failed to download/extract FFmpeg: ${error}`);
             // Cleanup on failure
-            if (existsSync(archivePath)) {
-                try { unlinkSync(archivePath); } catch {}
+            for (const p of [archivePath, join(this.streamingServerDir, "ffprobe-release.zip")]) {
+                if (existsSync(p)) {
+                    try { unlinkSync(p); } catch {}
+                }
             }
             return false;
         }
@@ -436,64 +456,83 @@ class StreamingServer {
         return true;
     }
 
-    private static async fetchText(url: string): Promise<string> {
+    private static async fetchText(url: string, maxRedirects = 6): Promise<string> {
         return new Promise((resolve, reject) => {
-            const request = (fetchUrl: string) => {
-                https.get(fetchUrl, { headers: { "User-Agent": "Stremio-Enhanced" } }, (res) => {
+            const request = (fetchUrl: string, redirectsLeft: number) => {
+                const client = fetchUrl.startsWith("http:") ? http : https;
+                const req = client.get(fetchUrl, { headers: { "User-Agent": "Stremio-Enhanced" }, timeout: 15000 }, (res) => {
                     if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                        request(new URL(res.headers.location, fetchUrl).toString());
+                        res.resume();
+                        if (redirectsLeft <= 0) {
+                            reject(new Error(`Too many redirects fetching ${url}`));
+                            return;
+                        }
+                        request(new URL(res.headers.location, fetchUrl).toString(), redirectsLeft - 1);
                         return;
                     }
                     if (res.statusCode !== 200) {
+                        res.resume();
                         reject(new Error(`HTTP ${res.statusCode}`));
                         return;
                     }
                     let data = '';
                     res.on('data', chunk => data += chunk);
                     res.on('end', () => resolve(data));
-                }).on("error", err => reject(err));
+                    res.on('error', err => reject(err));
+                });
+                req.on("timeout", () => {
+                    req.destroy(new Error(`Timed out fetching ${fetchUrl}`));
+                });
+                req.on("error", err => reject(err));
             };
-            request(url);
+            request(url, maxRedirects);
         });
     }
 
-    public static async checkServerJsUpdate(): Promise<void> {
+    public static async checkServerJsUpdate(): Promise<boolean> {
         try {
             this.logger.info("Checking for server.js updates...");
             const tomlContent = await this.fetchText("https://raw.githubusercontent.com/Stremio/stremio-service/refs/heads/master/Cargo.toml");
             const match = tomlContent.match(/\[package\.metadata\.server\][\s\S]*?version\s*=\s*"([^"]+)"/);
             
-            if (!match) {
+            if (!match || !match[1]) {
                 this.logger.warn("Could not extract server.js version from Cargo.toml");
-                return;
+                return false;
             }
             
-            const latestVersion = match[1];
+            const rawLatest = match[1].trim();
+            const latestVersion = rawLatest.startsWith("v") ? rawLatest : `v${rawLatest}`;
+            const normalizedLatest = latestVersion.replace(/^v/i, "");
             const skipVersionPath = join(Properties.enhancedPath, "skip_server_version.txt");
             const currentVersionPath = join(this.streamingServerDir, "version.txt");
             
             if (existsSync(skipVersionPath)) {
-                const skippedVersion = readFileSync(skipVersionPath, "utf8").trim();
-                if (skippedVersion === latestVersion) {
+                const skippedVersion = readFileSync(skipVersionPath, "utf8").trim().replace(/^v/i, "");
+                if (skippedVersion === normalizedLatest) {
                     this.logger.info(`User skipped update to ${latestVersion}`);
-                    return;
+                    return false;
                 }
             }
             
             let currentVersion = "";
             if (existsSync(currentVersionPath)) {
-                currentVersion = readFileSync(currentVersionPath, "utf8").trim();
+                currentVersion = readFileSync(currentVersionPath, "utf8").trim().replace(/^v/i, "");
             }
             
-            if (currentVersion === latestVersion && existsSync(this.serverScriptPath)) {
+            if (currentVersion === normalizedLatest && existsSync(this.serverScriptPath)) {
                 this.logger.info(`server.js is up to date (${latestVersion})`);
-                return;
+                return false;
             }
             
             const downloadUrl = `https://dl.strem.io/server/${latestVersion}/desktop/server.js`;
             this.latestServerJsUrl = downloadUrl;
 
             const isMissing = !existsSync(this.serverScriptPath);
+            if (!isMissing && currentVersion && !Helpers.isNewerVersion(normalizedLatest, currentVersion)) {
+                this.logger.info(`Installed server.js (${currentVersion}) is not older than ${normalizedLatest}`);
+                return false;
+            }
+
             const promptMessage = isMissing 
                 ? `The local streaming server (server.js) version ${latestVersion} is required to play videos. Do you want to download and install it now?`
                 : `A new version of the Stremio local server (${latestVersion}) is available. Do you want to update it now?`;
@@ -509,14 +548,16 @@ class StreamingServer {
                 this.pendingServerJsVersion = latestVersion;
                 if (!isMissing) {
                     this.logger.info(`Server update to ${latestVersion} requested. Keeping existing server.js until replaced.`);
+                    return true;
                 }
             } else if (response === 2) { // No and don't ask again
                 writeFileSync(skipVersionPath, latestVersion, "utf8");
                 this.logger.info(`Saved skip preference for version ${latestVersion}`);
             }
-            
+            return false;
         } catch (error) {
             this.logger.error("Failed to check for server.js updates: " + error);
+            return false;
         }
     }
 
@@ -673,32 +714,30 @@ class StreamingServer {
         const logStream = createWriteStream(this.logFilePath, { flags: "a" });
         this.serverLogStream = logStream;
 
-        setTimeout(() => {
-            const serverEnv: NodeJS.ProcessEnv = {
-                ...process.env,
-                FFMPEG_BIN: ffmpegPath,
-                FFPROBE_BIN: ffprobePath,
-                SETTINGS_PATH: this.streamingServerDir,
-            };
-            if (process.env.FLATPAK_ID) {
-                serverEnv.APP_PATH = process.env.APP_PATH || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "stremio-server");
+        const serverEnv: NodeJS.ProcessEnv = {
+            ...process.env,
+            FFMPEG_BIN: ffmpegPath,
+            FFPROBE_BIN: ffprobePath,
+            SETTINGS_PATH: this.streamingServerDir,
+        };
+        if (process.env.FLATPAK_ID) {
+            serverEnv.APP_PATH = process.env.APP_PATH || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "stremio-server");
+        }
+        const child = fork(this.serverScriptPath, [], {
+            stdio: ["ignore", "pipe", "pipe", "ipc"],
+            env: serverEnv,
+        });
+        this.serverProcess = child;
+
+        if (child.stdout) child.stdout.pipe(logStream);
+        if (child.stderr) child.stderr.pipe(logStream);
+        child.once("exit", () => {
+            if (this.serverProcess === child) {
+                this.serverProcess = null;
             }
-            const child = fork(this.serverScriptPath, [], {
-                stdio: ["ignore", "pipe", "pipe", "ipc"],
-                env: serverEnv,
-            });
-            this.serverProcess = child;
+        });
 
-            if (child.stdout) child.stdout.pipe(logStream);
-            if (child.stderr) child.stderr.pipe(logStream);
-            child.once("exit", () => {
-                if (this.serverProcess === child) {
-                    this.serverProcess = null;
-                }
-            });
-
-            this.logger.info("Streaming server started with PID: " + child.pid);
-        }, 0);
+        this.logger.info("Streaming server started with PID: " + child.pid);
         return true;
     }
 }

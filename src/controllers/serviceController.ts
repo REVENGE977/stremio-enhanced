@@ -1,10 +1,12 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
-import { FILE_EXTENSIONS, IPC_CHANNELS } from "../constants";
+import { ENHANCED_API, FILE_EXTENSIONS, IPC_CHANNELS } from "../constants";
 import logger from "../utils/logger";
 import Properties from '../core/Properties';
 import StreamingServer from '../utils/StreamingServer';
 import StremioService from '../utils/StremioService';
-import { existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync } from 'fs';
+import { mpvPlayerController } from './mpvPlayerController';
+import { trayController } from './trayController';
+import { existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync, unlinkSync } from 'fs';
 import { join, resolve, relative, isAbsolute } from 'path';
 
 let autokillEnabled = true;
@@ -32,8 +34,9 @@ function readAllPluginConfigFiles(): Record<string, Record<string, unknown>> {
     return configs;
 }
 
-function writeImportedPluginConfigFiles(configs: unknown): void {
-    if (!configs || typeof configs !== 'object' || Array.isArray(configs)) return;
+function writeImportedPluginConfigFiles(configs: unknown): Array<{ fileName: string; data: Record<string, unknown> }> {
+    const restoredFiles: Array<{ fileName: string; data: Record<string, unknown> }> = [];
+    if (!configs || typeof configs !== 'object' || Array.isArray(configs)) return restoredFiles;
     const base = resolve(Properties.pluginsPath);
     if (!existsSync(base)) {
         mkdirSync(base, { recursive: true });
@@ -55,11 +58,45 @@ function writeImportedPluginConfigFiles(configs: unknown): void {
         const rel = relative(base, target);
         if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
         try {
-            writeFileSync(target, JSON.stringify(data, null, 2), 'utf8');
+            const obj = data as Record<string, unknown>;
+            writeFileSync(target, JSON.stringify(obj, null, 2), 'utf8');
+            restoredFiles.push({ fileName, data: obj });
         } catch (err) {
             logger.warn(`Failed to restore plugin config ${fileName}: ${err}`);
         }
     }
+    return restoredFiles;
+}
+
+function readHardwareAccelerationFlag(userDataPath: string): boolean {
+    const bootConfigPath = join(userDataPath, 'boot-config.json');
+    if (!existsSync(bootConfigPath)) return true;
+    try {
+        const config = JSON.parse(readFileSync(bootConfigPath, 'utf8'));
+        if (typeof config?.hardwareAcceleration === 'boolean') return config.hardwareAcceleration;
+        if (config?.renderer === 'software') return false;
+    } catch {
+        // ignore
+    }
+    return true;
+}
+
+function writeHardwareAccelerationFlag(userDataPath: string, enabled: boolean): void {
+    const bootConfigPath = join(userDataPath, 'boot-config.json');
+    let config: Record<string, unknown> = {};
+    if (existsSync(bootConfigPath)) {
+        try {
+            const parsed = JSON.parse(readFileSync(bootConfigPath, 'utf8'));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                config = parsed as Record<string, unknown>;
+            }
+        } catch {
+            // ignore
+        }
+    }
+    delete config.renderer;
+    config.hardwareAcceleration = enabled;
+    writeFileSync(bootConfigPath, JSON.stringify(config, null, 2), 'utf8');
 }
 
 export function setupServiceController(userDataPath: string) {
@@ -91,8 +128,11 @@ export function setupServiceController(userDataPath: string) {
     });
 
     ipcMain.handle(IPC_CHANNELS.SERVER_GET_STATUS, async () => {
-        const stremioServiceRunning = await StremioService.isProcessRunning().catch(() => false);
-        return StreamingServer.getStatus(stremioServiceRunning);
+        const [stremioServiceRunning, stremioServiceInstalled] = await Promise.all([
+            StremioService.isProcessRunning().catch(() => false),
+            StremioService.isServiceInstalled().catch(() => false),
+        ]);
+        return StreamingServer.getStatus(stremioServiceRunning, stremioServiceInstalled);
     });
 
     ipcMain.on(IPC_CHANNELS.SERVER_OPEN_FOLDER, () => {
@@ -125,7 +165,7 @@ export function setupServiceController(userDataPath: string) {
     });
 
     ipcMain.on(IPC_CHANNELS.SERVER_PREPARE_UPDATE, (_, version: string) => {
-        if (typeof version === 'string' && version.trim()) {
+        if (typeof version === 'string') {
             StreamingServer.prepareServerUpdate(version.trim());
         }
     });
@@ -138,21 +178,32 @@ export function setupServiceController(userDataPath: string) {
 
     ipcMain.handle(IPC_CHANNELS.EXPORT_SETTINGS, async (event, payload: { localStorage?: Record<string, unknown>; pluginSettings?: Record<string, unknown> }) => {
         const win = BrowserWindow.fromWebContents(event.sender);
-        const dialogResult = await dialog.showSaveDialog(win ?? undefined as any, {
+        const saveOptions: Electron.SaveDialogOptions = {
             title: 'Export Stremio Enhanced Setup',
             defaultPath: join(Properties.enhancedPath, 'stremio-enhanced-backup.json'),
             filters: [{ name: 'JSON Files', extensions: ['json'] }],
-        });
+        };
+        const dialogResult = win && !win.isDestroyed()
+            ? await dialog.showSaveDialog(win, saveOptions)
+            : await dialog.showSaveDialog(saveOptions);
         if (dialogResult.canceled || !dialogResult.filePath) {
             return { ok: false, cancelled: true };
         }
         try {
+            const transparencyFlagPath = join(userDataPath, 'transparency');
             const exportObj = {
-                version: 1,
+                version: 2,
                 exportedAt: new Date().toISOString(),
                 localStorage: payload?.localStorage ?? {},
                 pluginSettings: payload?.pluginSettings ?? {},
                 pluginConfigFiles: readAllPluginConfigFiles(),
+                appSettings: {
+                    playerSettings: mpvPlayerController.getPlayerPrefsForBackup(),
+                    hardwareAcceleration: readHardwareAccelerationFlag(userDataPath),
+                    transparency: existsSync(transparencyFlagPath),
+                    closeToTray: trayController.isCloseToTrayEnabled(),
+                    autokillService: autokillEnabled,
+                },
             };
             writeFileSync(dialogResult.filePath, JSON.stringify(exportObj, null, 2), 'utf8');
             return { ok: true, path: dialogResult.filePath };
@@ -164,12 +215,15 @@ export function setupServiceController(userDataPath: string) {
 
     ipcMain.handle(IPC_CHANNELS.IMPORT_SETTINGS, async (event) => {
         const win = BrowserWindow.fromWebContents(event.sender);
-        const dialogResult = await dialog.showOpenDialog(win ?? undefined as any, {
+        const openOptions: Electron.OpenDialogOptions = {
             title: 'Import Stremio Enhanced Setup',
             defaultPath: Properties.enhancedPath,
             properties: ['openFile'],
             filters: [{ name: 'JSON Files', extensions: ['json'] }],
-        });
+        };
+        const dialogResult = win && !win.isDestroyed()
+            ? await dialog.showOpenDialog(win, openOptions)
+            : await dialog.showOpenDialog(openOptions);
         if (dialogResult.canceled || dialogResult.filePaths.length === 0) {
             return { ok: false, cancelled: true };
         }
@@ -179,13 +233,65 @@ export function setupServiceController(userDataPath: string) {
             if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
                 return { ok: false, error: 'Settings file must contain a JSON object.' };
             }
-            if (parsed.pluginConfigFiles) {
-                writeImportedPluginConfigFiles(parsed.pluginConfigFiles);
+            const hasKnownSection = (
+                (parsed.localStorage && typeof parsed.localStorage === 'object' && !Array.isArray(parsed.localStorage)) ||
+                (parsed.pluginSettings && typeof parsed.pluginSettings === 'object' && !Array.isArray(parsed.pluginSettings)) ||
+                (parsed.pluginConfigFiles && typeof parsed.pluginConfigFiles === 'object' && !Array.isArray(parsed.pluginConfigFiles)) ||
+                (parsed.appSettings && typeof parsed.appSettings === 'object' && !Array.isArray(parsed.appSettings))
+            );
+            if (!hasKnownSection) {
+                return { ok: false, error: 'Selected file is not a valid Stremio Enhanced backup.' };
             }
+
+            if (parsed.pluginConfigFiles) {
+                const restoredFiles = writeImportedPluginConfigFiles(parsed.pluginConfigFiles);
+                for (const { fileName, data } of restoredFiles) {
+                    const pluginBaseName = fileName.slice(0, -FILE_EXTENSIONS.PLUGIN_CONFIG.length);
+                    if (!event.sender.isDestroyed()) {
+                        event.sender.send(`${ENHANCED_API.ON_SETTINGS_SAVED}:${pluginBaseName}`, data);
+                    }
+                }
+            }
+
+            let restoredAppSettings: Record<string, unknown> | null = null;
+            if (parsed.appSettings && typeof parsed.appSettings === 'object' && !Array.isArray(parsed.appSettings)) {
+                const appSettings = parsed.appSettings as Record<string, unknown>;
+                restoredAppSettings = {};
+                if (appSettings.playerSettings) {
+                    mpvPlayerController.applyPlayerPrefsFromBackup(appSettings.playerSettings);
+                    restoredAppSettings.playerSettings = mpvPlayerController.getPlayerPrefsForBackup();
+                }
+                if (typeof appSettings.hardwareAcceleration === 'boolean') {
+                    writeHardwareAccelerationFlag(userDataPath, appSettings.hardwareAcceleration);
+                    restoredAppSettings.hardwareAcceleration = appSettings.hardwareAcceleration;
+                }
+                if (typeof appSettings.transparency === 'boolean') {
+                    const transparencyFlagPath = join(userDataPath, 'transparency');
+                    if (appSettings.transparency) {
+                        writeFileSync(transparencyFlagPath, '1', 'utf8');
+                    } else if (existsSync(transparencyFlagPath)) {
+                        try { unlinkSync(transparencyFlagPath); } catch { /* ignore */ }
+                    }
+                    restoredAppSettings.transparency = appSettings.transparency;
+                }
+                if (typeof appSettings.closeToTray === 'boolean') {
+                    trayController.setCloseToTray(appSettings.closeToTray);
+                    restoredAppSettings.closeToTray = appSettings.closeToTray;
+                }
+                if (typeof appSettings.autokillService === 'boolean') {
+                    autokillEnabled = appSettings.autokillService;
+                    try {
+                        writeFileSync(flagPath, autokillEnabled ? '1' : '0', 'utf8');
+                    } catch { /* ignore */ }
+                    restoredAppSettings.autokillService = autokillEnabled;
+                }
+            }
+
             return {
                 ok: true,
-                localStorage: parsed.localStorage && typeof parsed.localStorage === 'object' ? parsed.localStorage : null,
-                pluginSettings: parsed.pluginSettings && typeof parsed.pluginSettings === 'object' ? parsed.pluginSettings : null,
+                localStorage: parsed.localStorage && typeof parsed.localStorage === 'object' && !Array.isArray(parsed.localStorage) ? parsed.localStorage : null,
+                pluginSettings: parsed.pluginSettings && typeof parsed.pluginSettings === 'object' && !Array.isArray(parsed.pluginSettings) ? parsed.pluginSettings : null,
+                appSettings: restoredAppSettings,
             };
         } catch (err) {
             logger.error(`Failed to import settings: ${err}`);

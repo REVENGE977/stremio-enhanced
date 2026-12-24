@@ -10,6 +10,15 @@ import { pluginOptionsModal } from "../../../components/plugin-settings-modal/pl
 
 const logger = getLogger("ModController");
 
+function readEnabledPlugins(): string[] {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+        return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
 export const modController = {
     loadPlugin: (pluginName: string): void => {
         if (document.getElementById(pluginName)) return;
@@ -114,7 +123,7 @@ export const modController = {
         script.id = pluginName;
         document.body.appendChild(script);
         
-        const enabledPlugins = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+        const enabledPlugins = readEnabledPlugins();
         if (!enabledPlugins.includes(pluginName)) {
             enabledPlugins.push(pluginName);
             localStorage.setItem(STORAGE_KEYS.ENABLED_PLUGINS, JSON.stringify(enabledPlugins));
@@ -125,7 +134,7 @@ export const modController = {
     unloadPlugin: (pluginName: string): void => {
         document.getElementById(pluginName)?.remove();
         
-        let enabledPlugins = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+        let enabledPlugins = readEnabledPlugins();
         enabledPlugins = enabledPlugins.filter((x: string) => x !== pluginName);
         localStorage.setItem(STORAGE_KEYS.ENABLED_PLUGINS, JSON.stringify(enabledPlugins));
         
@@ -136,7 +145,7 @@ export const modController = {
         ModManager.deleteModFile(fileName, type);
 
         if (type === "plugin") {
-            let enabledPlugins = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+            let enabledPlugins = readEnabledPlugins();
             if (enabledPlugins.includes(fileName)) {
                 enabledPlugins = enabledPlugins.filter((x: string) => x !== fileName);
                 localStorage.setItem(STORAGE_KEYS.ENABLED_PLUGINS, JSON.stringify(enabledPlugins));
@@ -224,7 +233,10 @@ export const modController = {
                         const pendingValues: Array<{ key: string; value: any }> = [];
                         for (const setting of schema) {
                             let value: any;
-                            const element = modalElement.querySelector(`[data-key="${setting.key}"]`);
+                            const escapedKey = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                                ? CSS.escape(setting.key)
+                                : setting.key.replace(/["\\]/g, '\\$&');
+                            const element = modalElement.querySelector(`[data-key="${escapedKey}"]`);
                             if (!element) continue;
 
                             if (setting.type === 'toggle') {
@@ -243,7 +255,7 @@ export const modController = {
                         for (const { key, value } of pendingValues) {
                             try {
                                 const currentValue = await settingsAPI.getSetting(pluginBaseName, key);
-                                if (currentValue != value) {
+                                if (currentValue !== value) {
                                     await settingsAPI.saveSetting(pluginBaseName, key, value);
                                 }
                             } catch (err) {

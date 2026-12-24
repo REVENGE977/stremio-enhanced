@@ -215,8 +215,10 @@ class StremioService {
             
             const installed = await this.isServiceInstalled();
             if (installed) {
-                this.start();
-                if(installerPath && existsSync(installerPath)) {
+                await this.start().catch((err) => {
+                    this.logger.warn("Failed to start Stremio Service after install: " + (err as Error).message);
+                });
+                if (installerPath && existsSync(installerPath)) {
                     try {
                         unlinkSync(installerPath); // delete installer file after successful install
                     } catch (err) {
@@ -257,11 +259,7 @@ class StremioService {
     }
 
     private static async isServiceInstalledWindows(): Promise<boolean> {
-        const localAppData = process.env.LOCALAPPDATA;
-        if (!localAppData) return false;
-
-        const servicePath = join(localAppData, "Programs", "StremioService", "stremio-service.exe");
-        return existsSync(servicePath);
+        return this.findExecutable() !== null;
     }
 
     private static async installWindowsZip(zipPath: string) {
@@ -503,24 +501,25 @@ class StremioService {
     public static async isProcessRunning(): Promise<boolean> {
         try {
             switch (process.platform) {
-                case "win32": 
-                    const { stdout } = await this.execFileAsync("tasklist", ["/FI", 'IMAGENAME eq stremio-service.exe']);
+                case "win32": {
+                    const { stdout } = await this.execFileAsync("tasklist", ["/FI", 'IMAGENAME eq stremio-service.exe'], { windowsHide: true });
                     return stdout.toLowerCase().includes("stremio-service.exe");
+                }
                 case "darwin":
                     try {
-                        await this.execFileAsync("pgrep", ["-i", "-f", "stremio-service"]);
+                        await this.execFileAsync("pgrep", ["-x", "-i", "stremio-service"]);
                         return true;
                     } catch {
                         try {
-                            await this.execFileAsync("pgrep", ["-i", "-f", "StremioService"]);
+                            await this.execFileAsync("pgrep", ["-x", "-i", "StremioService"]);
                             return true;
                         } catch {
                             return false;
                         }
                     }
-                case "linux": 
+                case "linux":
                     try {
-                        await this.execFileAsync("pgrep", ["-f", "stremio-service"]);
+                        await this.execFileAsync("pgrep", ["-x", "stremio-service"]);
                         return true;
                     } catch {
                         try {

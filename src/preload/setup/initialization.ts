@@ -1,5 +1,5 @@
 import { readdirSync, existsSync } from "fs";
-import { join } from "path";
+import { isAbsolute, relative, resolve } from "path";
 import { pathToFileURL } from "url";
 import properties from "../../core/Properties";
 import Helpers from "../../utils/Helpers";
@@ -36,8 +36,27 @@ export function applyUserTheme(): void {
         localStorage.setItem(STORAGE_KEYS.CURRENT_THEME, "Default");
         return;
     }
+
+    if (
+        currentTheme.includes("\0") ||
+        currentTheme.includes("/") ||
+        currentTheme.includes("\\") ||
+        currentTheme.includes("..") ||
+        !currentTheme.endsWith(FILE_EXTENSIONS.THEME)
+    ) {
+        logger.warn(`Rejected unsafe stored theme filename: ${currentTheme}`);
+        localStorage.setItem(STORAGE_KEYS.CURRENT_THEME, "Default");
+        return;
+    }
     
-    const themePath = join(properties.themesPath, currentTheme);
+    const base = resolve(properties.themesPath);
+    const themePath = resolve(base, currentTheme);
+    const rel = relative(base, themePath);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+        logger.warn(`Rejected out-of-bounds stored theme path: ${currentTheme}`);
+        localStorage.setItem(STORAGE_KEYS.CURRENT_THEME, "Default");
+        return;
+    }
     
     if (!existsSync(themePath)) {
         localStorage.setItem(STORAGE_KEYS.CURRENT_THEME, "Default");

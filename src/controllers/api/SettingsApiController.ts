@@ -6,7 +6,13 @@ import logger from '../../utils/logger';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { relative, resolve, isAbsolute } from 'path';
 
-const registeredPluginSchemas: Record<string, PluginOption[]> = {};
+const registeredPluginSchemas: Record<string, PluginOption[]> = Object.create(null);
+
+const FORBIDDEN_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeSettingKey(key: unknown): key is string {
+    return typeof key === 'string' && key.length > 0 && !FORBIDDEN_SETTING_KEYS.has(key);
+}
 
 function resolveSafePluginPath(pluginFileName: unknown, ext: string): string | null {
     if (typeof pluginFileName !== 'string' || pluginFileName.length === 0) return null;
@@ -37,12 +43,13 @@ function readPluginConfig(configPath: string): Record<string, unknown> {
 
 export function setupPluginSettingsAPI() {
     ipcMain.handle(ENHANCED_API.GET_SETTING, (_, pluginFileName, key) => {
+        if (!isSafeSettingKey(key)) return null;
         const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
         if (!configPath) {
             return Promise.reject(new Error('Invalid plugin file name.'));
         }
         const jsonConfig = readPluginConfig(configPath);
-        return jsonConfig[key] ?? null;
+        return Object.prototype.hasOwnProperty.call(jsonConfig, key) ? jsonConfig[key] : null;
     });
 
     ipcMain.handle(ENHANCED_API.GET_SETTINGS, (_, pluginFileName) => {
@@ -54,7 +61,7 @@ export function setupPluginSettingsAPI() {
     });
 
     ipcMain.handle(ENHANCED_API.SAVE_SETTING, (event, pluginFileName, key, value) => {
-        if (typeof pluginFileName !== 'string' || typeof key !== 'string') return false;
+        if (typeof pluginFileName !== 'string' || !isSafeSettingKey(key)) return false;
         const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
         if (!configPath) return false;
 
@@ -95,7 +102,12 @@ export function setupPluginSettingsAPI() {
         let configFileExists = existsSync(configPath);
         if(!configFileExists) {
             logger.info(`No config found for plugin ${pluginFileName}. Creating new config file.`);
-            writeFileSync(configPath, JSON.stringify({}));
+            try {
+                writeFileSync(configPath, JSON.stringify({}));
+            } catch (err) {
+                logger.error(`Failed to create config file for ${pluginFileName}: ${err}`);
+                return Promise.reject(new Error("Failed to create plugin config file."));
+            }
         }
         
         if(registeredPluginSchemas[pluginFileName]) {

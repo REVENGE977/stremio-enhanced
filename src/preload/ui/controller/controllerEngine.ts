@@ -49,6 +49,7 @@ interface PerControllerRuntime {
     info: ConnectedControllerInfo;
     buttons: ControllerButtonsState;
     prevButtons: ControllerButtonsState;
+    latchedPresses: Set<CanonicalButton>;
     axes: ControllerAxesState;
     focused: boolean;
     repeatStates: Map<string, RepeatState>;
@@ -123,12 +124,18 @@ function isPlayerRoute(): boolean {
     return document.querySelector('[class*="player-container"]') !== null;
 }
 
-function isPlayerDrawerOpen(): boolean {
-    const matches = document.querySelectorAll(PLAYER_DRAWER_SELECTOR);
+function getOpenPlayerDrawers(): HTMLElement[] {
+    const open: HTMLElement[] = [];
+    const matches = document.querySelectorAll<HTMLElement>(PLAYER_DRAWER_SELECTOR);
     for (let i = 0; i < matches.length; i++) {
         const el = matches[i];
-        // Never treat the bottom control bar or top nav bar as a blocking drawer
-        if (el.closest('[class*="control-bar-container-"], [class*="horizontal-nav-bar"]')) continue;
+        // Never treat the bottom control bar, top nav bar, or collapsed side-drawer toggle tab as an open drawer
+        if (
+            el.closest('[class*="control-bar-container-"], [class*="horizontal-nav-bar"]') ||
+            el.matches('[class*="side-drawer-button"]')
+        ) {
+            continue;
+        }
         if (!isElementVisible(el)) continue;
         // Must contain actual interactive/menu content (ignores empty always-mounted wrapper divs)
         if (
@@ -136,10 +143,14 @@ function isPlayerDrawerOpen(): boolean {
             el.id === "enhanced-controller-select-modal" ||
             el.querySelector('button, a[href], [tabindex], [role="button"], input, [class*="option-"], [class*="item-"]')
         ) {
-            return true;
+            open.push(el);
         }
     }
-    return false;
+    return open;
+}
+
+function isPlayerDrawerOpen(): boolean {
+    return getOpenPlayerDrawers().length > 0;
 }
 
 function isAnyModalOpen(): boolean {
@@ -176,7 +187,6 @@ function dispatchSyntheticKey(key: string, opts: { shiftKey?: boolean; ctrlKey?:
         bubbles: true,
         cancelable: true,
     });
-    window.dispatchEvent(ev);
     document.dispatchEvent(ev);
 }
 
@@ -208,6 +218,8 @@ export class ControllerEngine {
 
     // Player bottom control bar focus mode
     private playerControlsFocused = false;
+    private cachedDrawerOpen = false;
+    private cachedDrawerCheckedAt = 0;
     private onWindowMouseMove: (() => void) | null = null;
     private onWindowKeyDown: ((e: KeyboardEvent) => void) | null = null;
 
@@ -353,6 +365,7 @@ export class ControllerEngine {
                         info,
                         buttons: createZeroButtons(),
                         prevButtons: createZeroButtons(),
+                        latchedPresses: new Set(),
                         axes: { lx: 0, ly: 0, rx: 0, ry: 0 },
                         focused: document.hasFocus(),
                         repeatStates: new Map(),
@@ -384,12 +397,12 @@ export class ControllerEngine {
                 info,
                 buttons: createZeroButtons(),
                 prevButtons: createZeroButtons(),
+                latchedPresses: new Set(),
                 axes: { lx: 0, ly: 0, rx: 0, ry: 0 },
                 focused: true,
                 repeatStates: new Map(),
             });
             if (isNew && this.config.enabled) {
-                this.startLoop();
                 Helpers.createToast(
                     "controllerConnectedToast",
                     "Controller Connected",
@@ -418,9 +431,20 @@ export class ControllerEngine {
         } else if (event.type === "state") {
             const entry = this.controllers.get(event.id);
             if (!entry) return;
+            for (const btn of CANONICAL_BUTTONS) {
+                if (
+                    event.buttons[btn] >= BUTTON_PRESS_THRESHOLD &&
+                    entry.buttons[btn] < BUTTON_PRESS_THRESHOLD
+                ) {
+                    entry.latchedPresses.add(btn);
+                }
+            }
             entry.buttons = event.buttons;
             entry.axes = event.axes;
             entry.focused = event.focused;
+            if (this.config.enabled) {
+                this.startLoop();
+            }
         } else if (event.type === "error") {
             Helpers.createToast("controllerErrorToast", "Controller Error", event.message, "fail", 4000);
         }
@@ -430,14 +454,18 @@ export class ControllerEngine {
         if (this.rafId !== null) return;
         this.lastFrameTs = performance.now();
         const tick = (now: number) => {
-            if (!this.config.enabled) {
+            if (!this.config.enabled || this.controllers.size === 0) {
                 this.rafId = null;
                 return;
             }
             const dt = Math.min(50, Math.max(1, now - this.lastFrameTs));
             this.lastFrameTs = now;
-            this.processFrame(now, dt);
-            this.rafId = requestAnimationFrame(tick);
+            const hasActivity = this.processFrame(now, dt);
+            if (hasActivity || this.captureResolve || this.cursorMouseDown) {
+                this.rafId = requestAnimationFrame(tick);
+            } else {
+                this.rafId = null;
+            }
         };
         this.rafId = requestAnimationFrame(tick);
     }
@@ -449,11 +477,13 @@ export class ControllerEngine {
         }
     }
 
-    private processFrame(now: number, dtMs: number): void {
+    private processFrame(now: number, dtMs: number): boolean {
+        let anyActive = false;
         for (const entry of this.controllers.values()) {
             const isFocused = entry.focused || document.hasFocus();
             if (this.config.ignoreUnfocused && !isFocused) {
                 entry.prevButtons = { ...entry.buttons };
+                entry.latchedPresses.clear();
                 entry.repeatStates.clear();
                 continue;
             }
@@ -463,22 +493,24 @@ export class ControllerEngine {
                 for (const btn of CANONICAL_BUTTONS) {
                     const downNow = entry.buttons[btn] >= BUTTON_PRESS_THRESHOLD;
                     const downPrev = entry.prevButtons[btn] >= BUTTON_PRESS_THRESHOLD;
-                    if (downNow && !downPrev) {
+                    if ((downNow && !downPrev) || entry.latchedPresses.has(btn)) {
                         const resolve = this.captureResolve;
                         this.captureResolve = null;
                         entry.prevButtons = { ...entry.buttons };
+                        entry.latchedPresses.clear();
                         resolve(btn);
-                        return;
+                        return true;
                     }
                 }
                 entry.prevButtons = { ...entry.buttons };
+                entry.latchedPresses.clear();
                 continue;
             }
 
             const leftStick = applyRadialDeadzone(entry.axes.lx, entry.axes.ly, this.config.leftDeadzone);
             const rightStick = applyRadialDeadzone(entry.axes.rx, entry.axes.ry, this.config.rightDeadzone);
 
-            // Detect newly pressed & released buttons
+            // Detect newly pressed & released buttons (including fast taps latched between rAF ticks)
             const justPressed = new Set<CanonicalButton>();
             const held = new Set<CanonicalButton>();
             const justReleased = new Set<CanonicalButton>();
@@ -486,12 +518,14 @@ export class ControllerEngine {
             for (const btn of CANONICAL_BUTTONS) {
                 const isDown = entry.buttons[btn] >= BUTTON_PRESS_THRESHOLD;
                 const wasDown = entry.prevButtons[btn] >= BUTTON_PRESS_THRESHOLD;
+                const latched = entry.latchedPresses.has(btn);
                 if (isDown) held.add(btn);
-                if (isDown && !wasDown) justPressed.add(btn);
-                if (!isDown && wasDown) justReleased.add(btn);
+                if ((isDown && !wasDown) || latched) justPressed.add(btn);
+                if (!isDown && (wasDown || latched)) justReleased.add(btn);
             }
 
             entry.prevButtons = { ...entry.buttons };
+            entry.latchedPresses.clear();
 
             const hasStickInput =
                 Math.abs(leftStick.x) > 0.01 || Math.abs(leftStick.y) > 0.01 ||
@@ -500,6 +534,9 @@ export class ControllerEngine {
             if (!hasStickInput && !hasButtonInput && !this.cursorMouseDown) {
                 if (entry.repeatStates.size > 0) entry.repeatStates.clear();
                 continue;
+            }
+            if (hasStickInput || held.size > 0) {
+                anyActive = true;
             }
 
             // Check Virtual Cursor toggle button
@@ -552,8 +589,8 @@ export class ControllerEngine {
                     this.setCursorActive(false, true);
                     continue;
                 }
-                if (this.config.cursorMode === "toggle") {
-                    // While toggled into cursor mode, don't also trigger spatial nav on Left Stick/A
+                if (this.config.cursorMode === "toggle" || clickPressed) {
+                    // Avoid double-triggering spatial nav/player confirm when virtual cursor handled the click
                     continue;
                 }
             }
@@ -565,7 +602,14 @@ export class ControllerEngine {
             }
 
             if (onPlayer) {
-                const drawerOpen = isPlayerDrawerOpen();
+                let drawerOpen: boolean;
+                if (justPressed.size > 0 || now - this.cachedDrawerCheckedAt >= 80) {
+                    drawerOpen = isPlayerDrawerOpen();
+                    this.cachedDrawerOpen = drawerOpen;
+                    this.cachedDrawerCheckedAt = now;
+                } else {
+                    drawerOpen = this.cachedDrawerOpen;
+                }
                 if (drawerOpen) {
                     this.handlePlayerDrawerInput(entry, now, justPressed, held, leftStick);
                 } else if (this.playerControlsFocused) {
@@ -577,6 +621,7 @@ export class ControllerEngine {
                 this.handleNavInput(entry, now, justPressed, held, leftStick);
             }
         }
+        return anyActive;
     }
 
     private matchesAny(set: Set<CanonicalButton>, bindings: CanonicalButton[] | undefined): boolean {
@@ -686,34 +731,97 @@ export class ControllerEngine {
         }
     }
 
+    private clickDrawerBackdrop(drawer: HTMLElement): boolean {
+        const layer =
+            drawer.closest<HTMLElement>('[class*="menu-layer"], [class*="layer-"]') ||
+            drawer.parentElement;
+        if (!layer || layer === drawer || drawer.contains(layer) || layer === document.body || layer === document.documentElement) {
+            return false;
+        }
+        layer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+        layer.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
+        layer.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+        return true;
+    }
+
     private closePlayerDrawers(): boolean {
+        this.cachedDrawerCheckedAt = 0;
+        // Never dispatch Escape inside the player to close drawers: Stremio Web's own Player
+        // keydown handler intercepts Escape to exit fullscreen (when escExitFullscreen=true)
+        // or navigate back out of the player (when escExitFullscreen=false).
         const shaderOverlay = document.getElementById("stremio-enhanced-shader-popover");
         if (shaderOverlay && isElementVisible(shaderOverlay)) {
-            this.sendPlayerKey("Escape", "Escape");
+            const closeBtn = shaderOverlay.querySelector<HTMLElement>("#stremio-enhanced-shader-popover-close");
+            if (closeBtn) closeBtn.click();
+            else shaderOverlay.style.display = "none";
             return true;
         }
+
         const selectModal = document.getElementById("enhanced-controller-select-modal");
         if (selectModal) {
-            selectModal.remove();
+            // Clicking the overlay backdrop runs closePicker() and restores focus to the <select>.
+            selectModal.click();
+            if (selectModal.isConnected) selectModal.remove();
             return true;
         }
-        // Send real Escape key first (closes Stremio's subtitles/audio/episodes/speed/info menus cleanly)
-        this.sendPlayerKey("Escape", "Escape");
-        // Only fall back to clicking a close button if a drawer is still open after Escape settles.
-        setTimeout(() => {
-            if (!isPlayerDrawerOpen()) return;
-            const drawers = document.querySelectorAll(PLAYER_DRAWER_SELECTOR);
-            for (let i = drawers.length - 1; i >= 0; i--) {
-                const d = drawers[i];
-                if (!isElementVisible(d)) continue;
-                const closeBtn = d.querySelector<HTMLElement>('[class*="close-button"], [aria-label*="Close" i]');
-                if (closeBtn && isElementVisible(closeBtn)) {
-                    closeBtn.click();
-                    break;
-                }
+
+        const openDrawers = getOpenPlayerDrawers();
+        if (openDrawers.length === 0) return false;
+
+        const topDrawer = openDrawers[openDrawers.length - 1];
+
+        // 1. Our own alert modal
+        if (topDrawer.id && topDrawer.id.startsWith("alert-modal-")) {
+            const btns = topDrawer.querySelectorAll<HTMLElement>(".alert-dialog-btn");
+            if (btns.length > 0) {
+                btns[btns.length - 1].click();
+                return true;
             }
-        }, 40);
-        return true;
+        }
+
+        // 2. Direct close button inside the drawer (Stremio SideDrawer, ModalDialog, etc.)
+        const closeBtn = topDrawer.querySelector<HTMLElement>(
+            '[class*="close-button"], [aria-label*="Close" i], [title*="Close" i]'
+        );
+        if (closeBtn && isElementVisible(closeBtn)) {
+            closeBtn.click();
+            return true;
+        }
+
+        // 3. Side drawer toggle button in the player container
+        const isSideDrawer = Array.from(topDrawer.classList).some((c) => c.includes("side-drawer"));
+        if (isSideDrawer) {
+            const playerRoot = document.querySelector<HTMLElement>('[class*="player-container"]') || document;
+            const sideBtn = playerRoot.querySelector<HTMLElement>('[class*="side-drawer-button"]');
+            if (sideBtn && isElementVisible(sideBtn)) {
+                sideBtn.click();
+                return true;
+            }
+        }
+
+        // 4. Active control-bar button that opened the popup menu (Subtitles, Audio, Speed, Info, etc.)
+        const playerRoot = document.querySelector<HTMLElement>('[class*="player-container"]') || document;
+        const activeBarBtn = playerRoot.querySelector<HTMLElement>(
+            '[class*="control-bar-"] [class*="control-bar-button-"][class*="active"]'
+        );
+        if (activeBarBtn && isElementVisible(activeBarBtn)) {
+            activeBarBtn.click();
+            return true;
+        }
+
+        // 5. Click the menu/drawer layer backdrop outside the drawer card
+        if (this.clickDrawerBackdrop(topDrawer)) {
+            return true;
+        }
+
+        // Fallback: click side-drawer-button if present anywhere in player
+        const anySideBtn = playerRoot.querySelector<HTMLElement>('[class*="side-drawer-button"]');
+        if (anySideBtn) {
+            anySideBtn.click();
+            return true;
+        }
+
+        return false;
     }
 
     private handlePlayerDrawerInput(
@@ -865,8 +973,9 @@ export class ControllerEngine {
             this.sendPlayerKey("Right", "ArrowRight", { altKey: true });
         }
         if (this.matchesAny(justPressed, b.cycleSubtitles)) {
-            const subBtn = document.querySelector<HTMLElement>(
-                '[title*="Subtitle" i], [aria-label*="Subtitle" i], [class*="subtitles-button"]'
+            const playerRoot = document.querySelector<HTMLElement>('[class*="player-container"]');
+            const subBtn = playerRoot?.querySelector<HTMLElement>(
+                '[class*="control-bar-"] [title*="Subtitle" i], [class*="control-bar-"] [aria-label*="Subtitle" i], [class*="subtitles-button"]'
             );
             if (subBtn) subBtn.click();
             else this.sendPlayerKey("S", "s");

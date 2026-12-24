@@ -89,9 +89,18 @@ class PipController {
             const dx = cur.x - this.dragSession.startCursor.x;
             const dy = cur.y - this.dragSession.startCursor.y;
             const { startBounds } = this.dragSession;
+            let nextX = Math.round(startBounds.x + dx);
+            let nextY = Math.round(startBounds.y + dy);
+
+            const display = screen.getDisplayNearestPoint(cur);
+            const wa = display.workArea;
+            const minVisible = 80;
+            nextX = Math.max(wa.x - startBounds.width + minVisible, Math.min(wa.x + wa.width - minVisible, nextX));
+            nextY = Math.max(wa.y, Math.min(wa.y + wa.height - minVisible, nextY));
+
             mainWindow.setBounds({
-                x: Math.round(startBounds.x + dx),
-                y: Math.round(startBounds.y + dy),
+                x: nextX,
+                y: nextY,
                 width: startBounds.width,
                 height: startBounds.height,
             });
@@ -129,16 +138,19 @@ class PipController {
             const movesTop = direction === HT_TOP || direction === HT_TOPLEFT || direction === HT_TOPRIGHT;
             const movesBottom = direction === HT_BOTTOM || direction === HT_BOTTOMLEFT || direction === HT_BOTTOMRIGHT;
 
+            const display = screen.getDisplayMatching(startBounds);
+            const wa = display.workArea;
+
             if (movesLeft) {
-                left = Math.min(startBounds.x + dx, right - PIP_MIN_WIDTH);
+                left = Math.max(wa.x, Math.min(startBounds.x + dx, right - PIP_MIN_WIDTH));
             } else if (movesRight) {
-                right = Math.max(startBounds.x + startBounds.width + dx, left + PIP_MIN_WIDTH);
+                right = Math.min(wa.x + wa.width, Math.max(startBounds.x + startBounds.width + dx, left + PIP_MIN_WIDTH));
             }
 
             if (movesTop) {
-                top = Math.min(startBounds.y + dy, bottom - PIP_MIN_HEIGHT);
+                top = Math.max(wa.y, Math.min(startBounds.y + dy, bottom - PIP_MIN_HEIGHT));
             } else if (movesBottom) {
-                bottom = Math.max(startBounds.y + startBounds.height + dy, top + PIP_MIN_HEIGHT);
+                bottom = Math.min(wa.y + wa.height, Math.max(startBounds.y + startBounds.height + dy, top + PIP_MIN_HEIGHT));
             }
 
             mainWindow.setBounds({

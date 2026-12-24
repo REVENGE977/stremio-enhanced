@@ -39,28 +39,32 @@ async function fetchLatestServerVersion(): Promise<{ version: string; downloadUr
     return ipcRenderer.invoke(IPC_CHANNELS.SERVER_CHECK_LATEST) as Promise<{ version: string; downloadUrl: string } | null>;
 }
 
-async function showMissingServerInstructions(downloadUrl: string, serverDir: string): Promise<boolean> {
+async function showMissingServerInstructions(
+    downloadUrl: string,
+    serverDir: string,
+    isUpdate = false
+): Promise<boolean> {
     let done = false;
 
     while (!done) {
         const html = `
             <div style="color:#e4e4e7;line-height:1.5;">
-                <p style="margin:0 0 10px;">To enable video playback and add-on streaming, a local streaming server is required.</p>
+                <p style="margin:0 0 10px;">${isUpdate ? "Download the updated <code>server.js</code> and replace the existing file in the folder below." : "To enable video playback and add-on streaming, a local streaming server is required."}</p>
                 <p style="margin:0 0 8px;"><strong>Option 1: Standalone server.js</strong></p>
                 <ol style="margin:0 0 12px;padding-left:1.3rem;">
                     <li>Click <strong>Download server.js</strong> and save the file as <code>server.js</code>.</li>
                     <li>Place it in: <code style="word-break:break-all;">${Helpers.escapeHtml(serverDir)}</code></li>
                 </ol>
-                <p style="margin:0 0 8px;"><strong>Option 2: Stremio Service</strong></p>
-                <p style="margin:0;">Start Stremio Service in your system tray so port 11470 is active, or download it from Stremio.</p>
+                ${isUpdate ? "" : `<p style="margin:0 0 8px;"><strong>Option 2: Stremio Service</strong></p>
+                <p style="margin:0;">Start Stremio Service in your system tray so port 11470 is active, or download it from Stremio.</p>`}
             </div>
         `;
 
         const choice = await showRichAlert(
             "info",
-            "Streaming Server Setup Required",
+            isUpdate ? "Update Streaming Server" : "Streaming Server Setup Required",
             html,
-            ["Open Folder", "Download server.js", "Stremio Service", "Done / Check"]
+            ["Open Folder", "Download server.js", "Stremio Service", "Done / Check", "Cancel"]
         );
 
         if (choice === 0) {
@@ -69,20 +73,25 @@ async function showMissingServerInstructions(downloadUrl: string, serverDir: str
             openExternalUrl(downloadUrl);
         } else if (choice === 2) {
             openExternalUrl(URLS.STREMIO_SERVICE_DOWNLOAD_PAGE);
-        } else {
+        } else if (choice === 3) {
             const freshStatus = await getServerStatus();
+            if (freshStatus.exists && (isUpdate || !freshStatus.running)) {
+                const started = await startStreamingServer();
+                if (started.ok) {
+                    reloadServer();
+                    showToast(
+                        "server-started",
+                        isUpdate ? "Streaming Server Updated" : "Streaming Server Started",
+                        isUpdate ? "Restarted local streaming server with the updated file." : "Local streaming server started successfully.",
+                        "success"
+                    );
+                    return true;
+                }
+            }
             if (freshStatus.running) {
                 reloadServer();
                 showToast("server-connected", "Streaming Server Connected", "Local streaming server is online.", "success");
                 return true;
-            }
-            if (freshStatus.exists) {
-                const started = await startStreamingServer();
-                if (started.ok) {
-                    reloadServer();
-                    showToast("server-started", "Streaming Server Started", "Local streaming server started successfully.", "success");
-                    return true;
-                }
             }
 
             const retryChoice = await showRichAlert(
@@ -94,6 +103,8 @@ async function showMissingServerInstructions(downloadUrl: string, serverDir: str
             if (retryChoice !== 0) {
                 done = true;
             }
+        } else {
+            done = true;
         }
     }
 
@@ -113,11 +124,17 @@ export async function checkServerJsUpdateAndSetup(isManual = false): Promise<voi
     try {
         const status = await getServerStatus();
         const remote = await fetchLatestServerVersion();
-        const latestVersion = remote?.version || "v4.21.1";
+        const latestVersion = remote?.version || "v4.20.17";
         const downloadUrl = remote?.downloadUrl || SERVER_JS_URL;
 
         if (!status.exists && !status.running) {
-            await showMissingServerInstructions(downloadUrl, status.serverDir);
+            if (remote?.version) {
+                ipcRenderer.send(IPC_CHANNELS.SERVER_PREPARE_UPDATE, remote.version);
+            }
+            const ok = await showMissingServerInstructions(downloadUrl, status.serverDir, false);
+            if (!ok) {
+                ipcRenderer.send(IPC_CHANNELS.SERVER_PREPARE_UPDATE, "");
+            }
             return;
         }
 
@@ -128,18 +145,41 @@ export async function checkServerJsUpdateAndSetup(isManual = false): Promise<voi
             }
         }
 
+        if (!remote) {
+            if (isManual) {
+                showToast(
+                    "server-check-error",
+                    "Check Failed",
+                    "Could not reach GitHub to check for streaming server updates.",
+                    "fail"
+                );
+            }
+            return;
+        }
+
+        if (!status.exists && status.stremioServiceRunning) {
+            if (isManual) {
+                showToast(
+                    "server-service-managed",
+                    "Stremio Service Active",
+                    "Streaming is handled by Stremio Service. Updates for Stremio Service are managed separately.",
+                    "info"
+                );
+            }
+            return;
+        }
+
         const currentVer = status.currentVersion;
         const skippedVer = status.skippedVersion;
         const normalizedCurrent = currentVer ? currentVer.replace(/^v/i, "") : null;
         const normalizedLatest = latestVersion.replace(/^v/i, "");
+        const normalizedSkipped = skippedVer ? skippedVer.replace(/^v/i, "") : null;
 
-        const isDifferent = Boolean(
-            remote &&
-            normalizedCurrent &&
-            (Helpers.isNewerVersion(normalizedLatest, normalizedCurrent) || normalizedLatest !== normalizedCurrent)
+        const isNewer = Boolean(
+            normalizedCurrent && Helpers.isNewerVersion(normalizedLatest, normalizedCurrent)
         );
 
-        if (isDifferent && (isManual || latestVersion !== skippedVer)) {
+        if (isNewer && (isManual || normalizedLatest !== normalizedSkipped)) {
             const choice = await showRichAlert(
                 "info",
                 "Server Update Available",
@@ -149,7 +189,13 @@ export async function checkServerJsUpdateAndSetup(isManual = false): Promise<voi
 
             if (choice === 0) {
                 ipcRenderer.send(IPC_CHANNELS.SERVER_PREPARE_UPDATE, latestVersion);
-                await showMissingServerInstructions(downloadUrl, status.serverDir);
+                const updated = await showMissingServerInstructions(downloadUrl, status.serverDir, true);
+                if (!updated) {
+                    ipcRenderer.send(IPC_CHANNELS.SERVER_PREPARE_UPDATE, "");
+                    if (status.exists) {
+                        await startStreamingServer();
+                    }
+                }
             } else if (choice === 2) {
                 ipcRenderer.send(IPC_CHANNELS.SERVER_SKIP_VERSION, latestVersion);
             }
@@ -224,15 +270,15 @@ export function buildServerCategoryContent(category: HTMLElement): void {
     const renderServerInfo = (status: StreamingServerStatus) => {
         currentStatus = status;
 
-        if (!status.exists && !status.running) {
+        if (!status.exists && !status.running && !status.stremioServiceInstalled) {
             serverStatusInfo.innerHTML = `<span style="color: #ff6b6b; font-weight: 600;">Status:</span> Not installed / missing (server.js or Stremio Service required)`;
             serverActionBtn.style.display = "none";
             return;
         }
 
-        const ver = status.currentVersion
+        const ver = status.currentVersion && status.exists
             ? `v${Helpers.escapeHtml(status.currentVersion.replace(/^v/i, ""))}`
-            : status.stremioServiceRunning && !status.exists
+            : (status.stremioServiceRunning || status.stremioServiceInstalled) && !status.exists
                 ? "Stremio Service"
                 : "Installed";
 
@@ -267,6 +313,7 @@ export function buildServerCategoryContent(category: HTMLElement): void {
         if (res.ok) {
             reloadServer();
             showToast("server-started", "Streaming Server Started", "Local streaming server is starting.", "success");
+            await new Promise((r) => setTimeout(r, 400));
         } else {
             showToast("server-start-err", "Start Failed", res.error || "Could not start streaming server.", "fail");
         }

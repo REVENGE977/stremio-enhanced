@@ -59,7 +59,8 @@ class DownloadLibrary {
     private load(): LibraryEntry[] {
         if (this.entries) return this.entries;
         try {
-            this.entries = existsSync(this.filePath) ? JSON.parse(readFileSync(this.filePath, "utf-8")) : [];
+            const parsed = existsSync(this.filePath) ? JSON.parse(readFileSync(this.filePath, "utf-8")) : [];
+            this.entries = Array.isArray(parsed) ? parsed : [];
         } catch (err) {
             logger.error(`Could not read the downloads library: ${err}`);
             this.entries = [];
@@ -111,9 +112,16 @@ class DownloadLibrary {
     /** Everything downloaded that is still on disk, newest first. */
     public async listAll(): Promise<LibraryItem[]> {
         const base = await this.serverUrl();
-        return this.available()
-            .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
-            .map(e => ({ ...e, size: statSync(e.path).size, playUrl: this.fileUrl(base, e) }));
+        const items: LibraryItem[] = [];
+        for (const e of this.available().sort((a, b) => b.completedAt.localeCompare(a.completedAt))) {
+            try {
+                const size = statSync(e.path).size;
+                items.push({ ...e, size, playUrl: this.fileUrl(base, e) });
+            } catch {
+                // File disappeared between available() and statSync()
+            }
+        }
+        return items;
     }
 
     public paths(): Set<string> {
@@ -160,8 +168,9 @@ class DownloadLibrary {
     public serverUrl(): Promise<string> {
         if (this.baseUrl) return this.baseUrl;
         this.baseUrl = new Promise<string>((resolve, reject) => {
-            this.server = http.createServer((req, res) => {
-                this.handle(req, res).catch((err) => {
+            let boundBase = "";
+            const srv = http.createServer((req, res) => {
+                this.handle(req, res, boundBase).catch((err) => {
                     logger.error(`DownloadLibrary request error: ${err}`);
                     if (!res.headersSent) {
                         res.writeHead(500);
@@ -171,11 +180,13 @@ class DownloadLibrary {
                     }
                 });
             });
-            this.server.on("error", reject);
-            this.server.listen(0, "127.0.0.1", () => {
-                const { port } = this.server!.address() as AddressInfo;
-                logger.info(`Serving downloads on http://127.0.0.1:${port}`);
-                resolve(`http://127.0.0.1:${port}`);
+            this.server = srv;
+            srv.on("error", reject);
+            srv.listen(0, "127.0.0.1", () => {
+                const { port } = srv.address() as AddressInfo;
+                boundBase = `http://127.0.0.1:${port}`;
+                logger.info(`Serving downloads on ${boundBase}`);
+                resolve(boundBase);
             });
         }).catch((err) => {
             this.baseUrl = null;
@@ -185,9 +196,13 @@ class DownloadLibrary {
         return this.baseUrl;
     }
 
-    private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    private async handle(req: http.IncomingMessage, res: http.ServerResponse, base: string) {
         res.setHeader("Access-Control-Allow-Origin", "*");
-        const base = await this.serverUrl();
+        if (!base) {
+            res.writeHead(503);
+            res.end();
+            return;
+        }
         const url = new URL(req.url || "/", base);
         const json = (body: unknown) => {
             res.writeHead(200, { "Content-Type": "application/json" });

@@ -58,8 +58,15 @@ function ensureGlobalTitleBarListeners(): void {
 export async function getTransparencyStatus(): Promise<boolean> {
     if (transparencyStatusCache === null) {
         transparencyStatusCache = await ipcRenderer.invoke(IPC_CHANNELS.GET_TRANSPARENCY_STATUS) as boolean;
+        if (transparencyStatusCache) {
+            ensureGlobalTitleBarListeners();
+        }
     }
     return transparencyStatusCache ?? false;
+}
+
+export function setTransparencyStatusCache(enabled: boolean): void {
+    transparencyStatusCache = Boolean(enabled);
 }
 
 export function addTitleBar(): void {

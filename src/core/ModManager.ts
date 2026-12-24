@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync, unlinkSync } from "fs";
 import { shell } from "electron";
-import { basename, join } from "path";
+import { basename, isAbsolute, join, relative, resolve } from "path";
 import Properties from "./Properties";
 import { MetaData } from "../interfaces/MetaData";
 import { getLogger } from "../utils/logger";
@@ -12,22 +12,46 @@ import Helpers from "../utils/Helpers";
 class ModManager {
     private static logger = getLogger("ModManager");
 
+    private static resolveSafeModPath(fileName: string, type: "plugin" | "theme"): string | null {
+        const expectedExt = type === "plugin" ? FILE_EXTENSIONS.PLUGIN : FILE_EXTENSIONS.THEME;
+        if (
+            typeof fileName !== "string" ||
+            fileName.length === 0 ||
+            fileName.includes("\0") ||
+            fileName.includes("/") ||
+            fileName.includes("\\") ||
+            fileName.includes("..") ||
+            !fileName.endsWith(expectedExt)
+        ) {
+            return null;
+        }
+        const base = resolve(type === "plugin" ? Properties.pluginsPath : Properties.themesPath);
+        const candidate = resolve(base, fileName);
+        const rel = relative(base, candidate);
+        if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+        return candidate;
+    }
+
     public static getPluginContent(pluginName: string): string | null {
-        const pluginPath = join(Properties.pluginsPath, pluginName);
-        if (!existsSync(pluginPath)) return null;
+        const pluginPath = this.resolveSafeModPath(pluginName, "plugin");
+        if (!pluginPath || !existsSync(pluginPath)) return null;
         return readFileSync(pluginPath, "utf-8");
     }
 
     public static getInstalledThemes(): string[] {
         const dirPath = Properties.themesPath;
         if (!existsSync(dirPath)) return [];
-        return readdirSync(dirPath).filter(f => statSync(join(dirPath, f)).isFile());
+        return readdirSync(dirPath).filter((f) => {
+            try { return statSync(join(dirPath, f)).isFile(); } catch { return false; }
+        });
     }
 
     public static getInstalledPlugins(): string[] {
         const dirPath = Properties.pluginsPath;
         if (!existsSync(dirPath)) return [];
-        return readdirSync(dirPath).filter(f => statSync(join(dirPath, f)).isFile());
+        return readdirSync(dirPath).filter((f) => {
+            try { return statSync(join(dirPath, f)).isFile(); } catch { return false; }
+        });
     }
 
     public static isThemeInstalled(fileName: string): boolean {
@@ -85,7 +109,11 @@ class ModManager {
     }
 
     public static deleteModFile(fileName: string, type: "plugin" | "theme"): void {
-        const targetPath = join(type === "plugin" ? Properties.pluginsPath : Properties.themesPath, fileName);
+        const targetPath = this.resolveSafeModPath(fileName, type);
+        if (!targetPath) {
+            this.logger.warn(`Blocked unsafe ${type} delete filename: ${String(fileName)}`);
+            return;
+        }
         if (existsSync(targetPath)) {
             unlinkSync(targetPath);
             this.logger.info(`Deleted ${type} file: ${fileName}`);
@@ -93,7 +121,11 @@ class ModManager {
     }
 
     public static saveModFile(fileName: string, type: "plugin" | "theme", content: string): void {
-        const targetPath = join(type === "plugin" ? Properties.pluginsPath : Properties.themesPath, fileName);
+        const targetPath = this.resolveSafeModPath(fileName, type);
+        if (!targetPath) {
+            this.logger.warn(`Blocked unsafe ${type} save filename: ${String(fileName)}`);
+            return;
+        }
         writeFileSync(targetPath, content, 'utf-8');
     }
 
@@ -106,7 +138,8 @@ class ModManager {
         updateUrl?: string;
     } | null> {
         const type = itemFile.endsWith(FILE_EXTENSIONS.THEME) ? "theme" : "plugin";
-        const itemPath = join(type === "theme" ? Properties.themesPath : Properties.pluginsPath, itemFile);
+        const itemPath = this.resolveSafeModPath(itemFile, type);
+        if (!itemPath) return null;
         
         const installedMetaData = ExtractMetaData.extractMetadataFromFile(itemPath) as MetaData | null;
         if (!installedMetaData?.updateUrl || installedMetaData.updateUrl === "none") return null;
@@ -130,9 +163,13 @@ class ModManager {
             if (Helpers.isNewerVersion(extractedMetaData.version, installedMetaData.version)) {
                 this.logger.info(`New update found for plugin ${installedMetaData.name} (v${installedMetaData.version} -> v${extractedMetaData.version})`)
 
-                let registryVersion = null;
+                let registryVersion: string | null = null;
                 if (type === "plugin") {
-                    registryVersion = await this.getRegistryPluginVersion(itemFile);
+                    try {
+                        registryVersion = await this.getRegistryPluginVersion(itemFile);
+                    } catch {
+                        registryVersion = null;
+                    }
                 }
                 
                 return {

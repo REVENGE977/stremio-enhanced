@@ -743,7 +743,7 @@ export const settingsBuilder = {
             if (key === "themes") {
                 const themesList = document.createElement("div");
                 themesList.id = "enhanced-themes-list";
-                themesList.addEventListener("click", (e) => {
+                category.addEventListener("click", (e) => {
                     const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-theme-file]");
                     const fileName = target?.getAttribute("data-theme-file");
                     if (fileName) {
@@ -865,9 +865,13 @@ export const settingsBuilder = {
     },
 
     _addPlugin: async (fileName: string, metaData: MetaData): Promise<void> => {
-        const enabledPlugins: string[] = JSON.parse(
-            localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]"
-        );
+        let enabledPlugins: string[] = [];
+        try {
+            const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+            if (Array.isArray(parsed)) enabledPlugins = parsed;
+        } catch {
+            enabledPlugins = [];
+        }
 
         const pluginContainer = document.createElement("div");
         pluginContainer.innerHTML = getPluginItemTemplate(fileName, metaData, enabledPlugins.includes(fileName));

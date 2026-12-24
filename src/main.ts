@@ -411,7 +411,35 @@ async function chooseStreamingServer() {
 
 async function useServerJS() {
     // Check for server.js updates from Cargo.toml first
-    await StreamingServer.checkServerJsUpdate();
+    const updateRequested = await StreamingServer.checkServerJsUpdate();
+    if (updateRequested) {
+        const serverDir = StreamingServer.getStreamingServerDir();
+        const downloadUrl = StreamingServer.latestServerJsUrl || SERVER_JS_URL;
+        let finishedUpdatePrompt = false;
+        while (!finishedUpdatePrompt) {
+            const result = await Helpers.showAlert(
+                "info",
+                "Update Streaming Server",
+                `To update the streaming server, download the new server.js and replace the existing file:\n\n` +
+                `1. Download server.js from:\n${downloadUrl}\n\n` +
+                `2. Right click the page, select "Save As", and save it as "server.js".\n\n` +
+                `3. Replace the file in:\n${serverDir}\n\n` +
+                `Click "Done" once replaced, or "Skip for now" to continue with your current server.js.`,
+                ["Open Folder", "Download", "Done", "Skip for now"]
+            );
+            if (result === 0) {
+                StreamingServer.openStreamingServerDir();
+            } else if (result === 1) {
+                shell.openExternal(downloadUrl);
+            } else if (result === 2) {
+                finishedUpdatePrompt = true;
+            } else {
+                // User skipped replacing server.js; keep existing version.txt
+                StreamingServer.prepareServerUpdate("");
+                finishedUpdatePrompt = true;
+            }
+        }
+    }
 
     // First, try to ensure streaming server files are available
     logger.info("Checking for streaming server files...");

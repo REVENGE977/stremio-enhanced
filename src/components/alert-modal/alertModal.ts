@@ -57,10 +57,10 @@ export function showRichAlert(
         const wrappedHtml = `<div class="enhanced-rich-html" style="white-space: normal; line-height: 1.55;">${bodyHtml}</div>`;
         const template = TemplateCache.load(__dirname, "alert-modal");
         const html = template
-            .replace(/\{\{\s*modalId\s*\}\}/g, modalId)
-            .replace("{{ title }}", escapeHtml(title))
-            .replace("{{ message }}", wrappedHtml)
-            .replace("{{ buttonsHtml }}", buttonsHtml);
+            .replace(/\{\{\s*modalId\s*\}\}/g, () => modalId)
+            .replace("{{ title }}", () => escapeHtml(title))
+            .replace("{{ message }}", () => wrappedHtml)
+            .replace("{{ buttonsHtml }}", () => buttonsHtml);
 
         document.body.insertAdjacentHTML("beforeend", html);
         const modal = document.getElementById(modalId);

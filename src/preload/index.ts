@@ -210,48 +210,51 @@ window.addEventListener("load", () => {
         checkClientUpdate(false).catch(console.error);
     }
 
+    // Always bind external player Discord IPC listeners so runtime Discord RPC toggles
+    // work without restart and _externalPlayerActive is always cleared on player close.
+    ipcRenderer.on(IPC_CHANNELS.EXTERNAL_PLAYER_POSITION, (_, { position, duration: reportedDuration, state }: { position: number, duration?: number | null, state: string }) => {
+        if (localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) !== "true") return;
+        if (!discordTracker.lastPlayerState) return;
+
+        const { metaDetails, seriesInfoDetails } = discordTracker.lastPlayerState;
+
+        const now = Math.floor(Date.now() / 1000);
+        const startTimestamp = now - Math.floor(position);
+        const duration = (typeof reportedDuration === "number" && Number.isFinite(reportedDuration) && reportedDuration > 0)
+            ? Math.floor(reportedDuration)
+            : parseRuntime(metaDetails.runtime);
+        const endTimestamp = duration ? startTimestamp + duration : undefined;
+
+        if (metaDetails.type === "series" && seriesInfoDetails) {
+            const isKitsu = metaDetails.id.startsWith("kitsu:");
+            const stateStr = `Watching ${!isKitsu ? `S${seriesInfoDetails.season} E${seriesInfoDetails.episode}` : `E${seriesInfoDetails.episode}`}`;
+
+            if (state === "playing") {
+                DiscordPresence.setPlaying(metaDetails.name, stateStr, startTimestamp, endTimestamp, metaDetails.poster);
+            } else if (state === "paused") {
+                DiscordPresence.setPaused(metaDetails.name, stateStr, metaDetails.poster);
+            }
+        } else {
+            if (state === "playing") {
+                DiscordPresence.setPlaying(metaDetails.name, 'Watching', startTimestamp, endTimestamp, metaDetails.poster);
+            } else if (state === "paused") {
+                DiscordPresence.setPaused(metaDetails.name, "Watching", metaDetails.poster);
+            }
+        }
+    });
+
+    ipcRenderer.on(IPC_CHANNELS.EXTERNAL_PLAYER_CLOSED, () => {
+        discordTracker._externalPlayerActive = false;
+        discordTracker.lastPlayerState = null;
+        if (localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) === "true") {
+            discordTracker.handleNavigation();
+        }
+    });
+
     // Discord RPC
     if (localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) === "true") {
         DiscordPresence.start();
         discordTracker.init();
-
-        ipcRenderer.on(IPC_CHANNELS.EXTERNAL_PLAYER_POSITION, (_, { position, state }: { position: number, state: string }) => {
-            if (localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) !== "true") return;
-            if (!discordTracker.lastPlayerState) return;
-
-            const { metaDetails, seriesInfoDetails } = discordTracker.lastPlayerState;
-
-            const now = Math.floor(Date.now() / 1000);
-            const startTimestamp = now - Math.floor(position);
-            const duration = parseRuntime(metaDetails.runtime);
-            const endTimestamp = duration ? startTimestamp + duration : undefined;
-
-            if (metaDetails.type === "series" && seriesInfoDetails) {
-                const isKitsu = metaDetails.id.startsWith("kitsu:");
-                const stateStr = `Watching ${!isKitsu ? `S${seriesInfoDetails.season} E${seriesInfoDetails.episode}` : `E${seriesInfoDetails.episode}`}`;
-
-                if (state === "playing") {
-                    DiscordPresence.setPlaying(metaDetails.name, stateStr, startTimestamp, endTimestamp, metaDetails.poster);
-                } else if (state == "paused") {
-                    DiscordPresence.setPaused(metaDetails.name, stateStr, metaDetails.poster);
-                }
-
-            } else if (metaDetails.type === "movie") {
-
-                if (state === "playing") {
-                    DiscordPresence.setPlaying(metaDetails.name, 'Watching', startTimestamp, endTimestamp, metaDetails.poster);
-                } else if (state == "paused") {
-                    DiscordPresence.setPaused(metaDetails.name, "Watching", metaDetails.poster);
-                }
-            }
-        });
-
-        ipcRenderer.on(IPC_CHANNELS.EXTERNAL_PLAYER_CLOSED, () => {
-            discordTracker._externalPlayerActive = false;
-            discordTracker.lastPlayerState = null;
-            discordTracker.handleNavigation();
-            DiscordPresence.setMainMenu("Home");
-        });
     }
 
     // UI Hooks (Transparency)

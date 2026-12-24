@@ -48,7 +48,9 @@ export const downloadsAPI = {
     getDownloadsPath: (): Promise<string> => {
         return ipcRenderer.invoke(IPC_CHANNELS.GET_DOWNLOADS_PATH);
     },
-    onDownloadProgress: (callback: ProgressCallback) => {
-        ipcRenderer.on(IPC_CHANNELS.DOWNLOAD_PROGRESS, (_event, progress) => callback(progress));
+    onDownloadProgress: (callback: ProgressCallback): (() => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, progress: DownloadProgress) => callback(progress);
+        ipcRenderer.on(IPC_CHANNELS.DOWNLOAD_PROGRESS, handler);
+        return () => ipcRenderer.removeListener(IPC_CHANNELS.DOWNLOAD_PROGRESS, handler);
     },
 };

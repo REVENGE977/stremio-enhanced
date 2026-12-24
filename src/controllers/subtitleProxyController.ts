@@ -302,6 +302,9 @@ class SubtitleProxyController {
                             prefetchedRaw = probe;
                         }
                     }
+                } else {
+                    // Cache failed/404 raw probes so retries do not stall repeatedly on RAW_PROBE_TIMEOUT_MS
+                    this.cacheRawUtf8Result(subs5Info.rawSubs5Url, false);
                 }
             }
         }

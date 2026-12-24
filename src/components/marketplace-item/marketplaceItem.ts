@@ -20,6 +20,16 @@ function escapeHtml(text: string): string {
         .replace(/'/g, '&#39;');
 }
 
+function isSafeHttpUrl(url?: string): url is string {
+    if (!url || typeof url !== 'string') return false;
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+        return false;
+    }
+}
+
 export function getModItemTemplate(
     metaData: ModMetaData,
     type: 'Plugin' | 'Theme',
@@ -28,7 +38,7 @@ export function getModItemTemplate(
     const template = TemplateCache.load(__dirname, 'marketplace-item');
 
     let logoBlock = '';
-    if (metaData.preview) {
+    if (isSafeHttpUrl(metaData.preview)) {
         logoBlock = `
             <a href="${escapeHtml(metaData.preview)}" target="_blank" rel="noreferrer" style="cursor: zoom-in; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;">
                 <img class="logo-WrsGF" src="${escapeHtml(metaData.preview)}" alt="${escapeHtml(metaData.name)} Preview" loading="lazy" style="max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px;">
@@ -46,7 +56,7 @@ export function getModItemTemplate(
     }
 
     let repoBlock = '';
-    if (metaData.repo) {
+    if (isSafeHttpUrl(metaData.repo)) {
         repoBlock = `
             <a href="${escapeHtml(metaData.repo)}" target="_blank" rel="noreferrer" class="marketplace-repo-btn" style="cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; padding: 0.55rem 1rem; border-radius: 0.35rem; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.85); font-size: 0.85rem; font-weight: 500; transition: background 0.2s;">
                 <svg viewBox="0 0 24 24" style="width: 1.15rem; height: 1.15rem; fill: currentcolor; margin-right: 0.4rem; flex-shrink: 0;">

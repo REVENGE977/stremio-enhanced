@@ -5,6 +5,7 @@ const logger = getLogger("EmbeddedSubtitles");
 
 class EmbeddedSubtitles {
     private static extractedAlready = false;
+    private static lastPlayerHref = "";
     private static activeBlobUrl: string | null = null;
     private static activeAbortController: AbortController | null = null;
 
@@ -22,9 +23,16 @@ class EmbeddedSubtitles {
     public static async checkWatching() {
         if (!location.href.includes('#/player')) {
             this.extractedAlready = false;
+            this.lastPlayerHref = "";
             this.cleanupSession();
             return;
         }
+
+        if (this.lastPlayerHref && this.lastPlayerHref !== location.href) {
+            this.extractedAlready = false;
+            this.cleanupSession();
+        }
+        this.lastPlayerHref = location.href;
         
         try {
             await Helpers.waitForElm('video');
@@ -48,8 +56,9 @@ class EmbeddedSubtitles {
             }
 
             // Brief wait for native player tracks to register before falling back to JIT extraction.
+            const startedHref = location.href;
             await new Promise(r => setTimeout(r, 1500));
-            if (this.extractedAlready) return;
+            if (this.extractedAlready || !location.href.includes('#/player') || location.href !== startedHref) return;
             this.extractedAlready = true;
             
             if (video.textTracks.length === 0) {
@@ -124,7 +133,7 @@ class EmbeddedSubtitles {
             if (!uriMatch) return null;
 
             const subPlaylistUrl = new URL(uriMatch[1], masterUrl).toString();
-            const subPlaylistRes = await fetch(subPlaylistUrl).catch(() => null);
+            const subPlaylistRes = await fetch(subPlaylistUrl, { signal: abortController.signal }).catch(() => null);
             if (!subPlaylistRes || !subPlaylistRes.ok) return null;
 
             const lines = (await subPlaylistRes.text()).split('\n');
@@ -132,9 +141,10 @@ class EmbeddedSubtitles {
             let currentTime = 0;
             
             for (let i = 0; i < lines.length; i++) {
-                if (lines[i].startsWith('#EXTINF:')) {
+                if (lines[i].startsWith('#EXTINF:') && i + 1 < lines.length) {
                     const duration = parseFloat(lines[i].split(':')[1].split(',')[0]);
                     const segmentUri = lines[i + 1].trim();
+                    if (!segmentUri || !Number.isFinite(duration)) continue;
                     
                     segments.push({
                         url: new URL(segmentUri, subPlaylistUrl).toString(),
@@ -191,11 +201,12 @@ class EmbeddedSubtitles {
                             seg.fetched = true; 
                             
                             try {
-                                const res = await fetch(seg.url);
+                                const res = await fetch(seg.url, { signal: abortController.signal });
                                 if (!res.ok) throw new Error(`Server ${res.status}`);
                                 const vttText = await res.text();
                                 this.injectVttCues(vttText, track);
                             } catch (err) {
+                                if ((err as Error)?.name === 'AbortError') return;
                                 logger.error(`Segment at ${seg.start} failed ${err}`);
                                 setTimeout(() => { seg.fetched = false; }, 2000);
                             }
@@ -258,10 +269,13 @@ class EmbeddedSubtitles {
             if (timeLineIndex === -1) continue;
 
             const timeLine = lines[timeLineIndex];
-            const [startStr, endStr] = timeLine.split(' --> ');
+            const [startStr, rawEndStr] = timeLine.split('-->');
+            if (!startStr || !rawEndStr) continue;
+            const endStr = rawEndStr.trim().split(/\s+/)[0];
             
             const startTime = this.parseVttTime(startStr);
             const endTime = this.parseVttTime(endStr);
+            if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime <= startTime) continue;
             let text = lines.slice(timeLineIndex + 1).join('\n');
             
             // Strip ASS/SSA override tags (e.g., {\an8}, {\c&H0000FF&})
@@ -288,8 +302,12 @@ class EmbeddedSubtitles {
     }
 
     private static getDefaultSubLang(): string {
-        const profile = JSON.parse(localStorage.getItem("profile") ?? "{}");
-        return profile?.settings?.subtitlesLanguage ?? "en";
+        try {
+            const profile = JSON.parse(localStorage.getItem("profile") ?? "{}");
+            return profile?.settings?.subtitlesLanguage ?? "en";
+        } catch {
+            return "en";
+        }
     }
 }
 

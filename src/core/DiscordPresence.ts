@@ -10,6 +10,11 @@ class DiscordPresence {
     private static enabled = false;
     private static ready = false;
     private static reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private static readyCallback: (() => void) | null = null;
+
+    public static onReady(cb: (() => void) | null): void {
+        this.readyCallback = cb;
+    }
 
     public static start(): void {
         if (this.enabled) return;
@@ -31,7 +36,7 @@ class DiscordPresence {
 
         if (this.rpc) {
             try {
-                this.rpc.destroy();
+                Promise.resolve(this.rpc.destroy()).catch(() => {});
             } catch {
                 // Ignore teardown errors
             }
@@ -53,7 +58,11 @@ class DiscordPresence {
                 this.ready = true;
                 this.logger.info('Connected to DiscordRPC.');
 
-                window.dispatchEvent(new HashChangeEvent('hashchange'));
+                try {
+                    this.readyCallback?.();
+                } catch {
+                    // Ignore callback errors
+                }
             });
 
             client.on('disconnected', () => {
@@ -91,9 +100,13 @@ class DiscordPresence {
 
         if (this.rpc) {
             this.logger.info('Clearing DiscordRPC.');
-            this.rpc.user?.clearActivity();
-            this.rpc.destroy();
+            const oldRpc = this.rpc;
             this.rpc = null;
+            Promise.resolve(oldRpc.user?.clearActivity())
+                .catch(() => {})
+                .finally(() => {
+                    Promise.resolve(oldRpc.destroy()).catch(() => {});
+                });
         }
     }
 

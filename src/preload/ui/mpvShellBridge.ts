@@ -42,6 +42,7 @@ let cachedSwImageData: ImageData | null = null;
 let cachedSwUint32: Uint32Array | null = null;
 let gpuState: WebGpuState | null = null;
 let gpuInitAttempted = false;
+let webGpuUnavailable = false;
 let gpuInitPromise: Promise<WebGpuState | null> | null = null;
 let canvasEpoch = 0;
 let lastSentW = 0;
@@ -204,10 +205,11 @@ async function initWebGpuForHdr(canvas: HTMLCanvasElement, hdr: boolean): Promis
     if (gpuInitPromise) {
         return gpuInitPromise;
     }
-    if (gpuInitAttempted) return null;
+    if (gpuInitAttempted || webGpuUnavailable) return null;
     const gpu = (navigator as any).gpu;
     if (!gpu) {
         gpuInitAttempted = true;
+        webGpuUnavailable = true;
         return null;
     }
 
@@ -216,7 +218,10 @@ async function initWebGpuForHdr(canvas: HTMLCanvasElement, hdr: boolean): Promis
             // Avoid powerPreference: 'high-performance' so hybrid iGPU+dGPU laptops stay on Electron's active GPU.
             const adapter = await gpu.requestAdapter();
             if (!adapter || canvas !== canvasEl) {
-                if (!adapter) gpuInitAttempted = true;
+                if (!adapter) {
+                    gpuInitAttempted = true;
+                    webGpuUnavailable = true;
+                }
                 return null;
             }
             const device = await adapter.requestDevice();
@@ -227,6 +232,7 @@ async function initWebGpuForHdr(canvas: HTMLCanvasElement, hdr: boolean): Promis
             const context = canvas.getContext('webgpu') as any;
             if (!context) {
                 gpuInitAttempted = true;
+                webGpuUnavailable = true;
                 try { device.destroy(); } catch { /* ignore */ }
                 return null;
             }
@@ -308,6 +314,7 @@ async function initWebGpuForHdr(canvas: HTMLCanvasElement, hdr: boolean): Promis
             return state;
         } catch {
             gpuInitAttempted = true;
+            webGpuUnavailable = true;
             return null;
         } finally {
             gpuInitPromise = null;
@@ -401,7 +408,7 @@ async function renderSharedVideoFrame(frame: VideoFrame, meta?: SharedTextureMet
     // Use WebGPU for true 16-bit HDR extended tone mapping on Windows.
     // On macOS, SDR displays, or Linux (where Electron SharedImage uses Raster/GLES2),
     // Canvas2D drawImage(VideoFrame) performs zero-copy GPU compositing directly through Skia.
-    const wantWebGpu = Boolean(meta?.hdr) && process.platform === 'win32';
+    const wantWebGpu = Boolean(meta?.hdr) && process.platform === 'win32' && !webGpuUnavailable;
 
     // A canvas element can only hold one rendering context type; recreate it when transitioning SDR <-> HDR.
     if (wantWebGpu && ctx2d) {
@@ -714,7 +721,7 @@ export function setupMpvShellBridge(): boolean {
                 finalize(importedSubtle, videoFrame, syncToken);
                 return;
             }
-            const wantWebGpu = Boolean(payload.meta?.hdr) && process.platform === 'win32';
+            const wantWebGpu = Boolean(payload.meta?.hdr) && process.platform === 'win32' && !webGpuUnavailable;
             if (!wantWebGpu && !gpuState && !gpuInitPromise) {
                 // Fast synchronous SDR path: avoids async Promise/microtask hop on every 60fps frame.
                 const canvas = ensureCanvas();

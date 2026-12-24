@@ -267,13 +267,13 @@ class Helpers {
                                         result.then((awaitedResult) => {
                                             window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: awaitedResult }));
                                         }).catch((err) => {
-                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: err.message } }));
+                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: err instanceof Error ? err.message : String(err) } }));
                                         });
                                     } else {
                                         window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: result }));
                                     }
                                 } catch (evalError) {
-                                    window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: evalError.message } }));
+                                    window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: evalError instanceof Error ? evalError.message : String(evalError) } }));
                                 }
                             };
 
@@ -300,8 +300,15 @@ class Helpers {
     }
 
     public static getFileNameFromUrl(url: string): string {
-        const parts = url.split('/');
-        return parts[parts.length - 1] || '';
+        try {
+            const pathname = new URL(url).pathname;
+            const raw = pathname.split('/').pop() || '';
+            return raw.replace(/[/\\\0]/g, '');
+        } catch {
+            const clean = url.split(/[?#]/)[0];
+            const raw = clean.split(/[/\\]/).pop() || '';
+            return raw.replace(/[/\\\0]/g, '');
+        }
     }
 
     public static formatTime(seconds: number): string {

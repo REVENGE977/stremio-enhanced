@@ -273,3 +273,32 @@ xattr -d com.apple.quarantine /path/to/Stremio.Enhanced.app
 Update has been tested on Windows and Linux.
 
 **I recommend checking my forks of [stremio-shell-ng](https://github.com/REVENGE977/stremio-shell-ng), [stremio-linux-shell](https://github.com/REVENGE977/stremio-linux-shell) and [stremio-shell-ng-macos](https://github.com/REVENGE977/stremio-shell-ng-macos) for Rust-based Stremio Enhanced clients.**
+
+## Update v1.3.1
+- Added PotPlayer external player support with playback progress syncing.
+- Added system tray support (including properly minimizing/closing to tray).
+- Added Frame Interpolation and aspect ratio controls for embedded MPV.
+- Added enhanced gamepad/controller support and improved keyboard navigation.
+- Added Flatpak build and packaging support for Linux.
+- Improved Discord Rich Presence to show the playing title in the member-list status (#144).
+- Improved the subtitle size setting in the subtitle menu and fixed an OpenSubtitles subtitle re-encoding issue.
+- Enforced a strict allowlist for MPV commands and properties for better security.
+- Fixed embedded MPV forwarding a cleared `time-pos` so Stremio detects the end of a video (#146), and allowed reading `file-size` (#148).
+- Fixed Windows dual-GPU black video issues and macOS fullscreen crash, black screen, and focus issues.
+- Bundled `libmpv` dependencies across builds, including MacPorts `libmpv` bundling and improved macOS x64 dependency resolution.
+
+## Update v1.3.2
+- Added a custom `mpv.conf` setting under Player settings with a file browser button so you can load your own MPV configuration (while keeping your `mpv.conf` defaults intact on startup).
+- Reorganized Settings with dedicated General, Streaming Server, and Client Updates tabs, including Enhanced Settings search, full backup/restore (export and import) for app settings, player preferences, and plugin configs, plus built-in streaming server status, start/reload, and update controls.
+- Restored Picture-in-Picture (PiP) support for embedded MPV with a floating, draggable, work-area-clamped, and resizable window that exits automatically when entering fullscreen.
+- Added Windows ARM64 build support (including ARM64 FFmpeg setup and prebuilt SDL2 for controller support).
+- Fixed Frame Interpolation by syncing the display refresh rate to embedded MPV.
+- Fixed Linux and macOS system tray issues, including locating the Linux tray icon next to `app.asar` (#149).
+- Fixed chapter skipping (`Alt+Left` / `Alt+Right` and controller bumpers) not seeking properly (#150).
+- Fixed fullscreen and Picture-in-Picture fullscreen transitions on macOS (fixes #151).
+- Fixed embedded MPV failing to load streams with a resume/start position on older bundled libmpv versions, such as the Linux AppImage (fixes #153).
+- Fixed playback stutter when adjusting volume with keyboard Arrow Up/Down or controller D-pad Up/Down during playback.
+- Improved embedded MPV playback smoothness, stream switching, thumbnail previews, Windows HDR fallback handling, and hardware decoding reliability (including better fallback handling on Linux and software decoding).
+- Improved controller navigation (including closing player drawers/sidebars in fullscreen without exiting fullscreen, preventing SDL disconnect crashes, normalizing Linux trigger baselines, and fixing Board scrolling and top-row poster clipping) and reduced idle CPU usage.
+- Improved subtitle loading (including WebVTT cue settings and episode transitions), external player launching, and Discord Rich Presence reliability.
+- General security, stability, and cleanup improvements across the app, marketplace, plugins, updater, and downloads.

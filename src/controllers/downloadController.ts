@@ -1,6 +1,6 @@
 import { app, ipcMain, BrowserWindow, dialog, shell } from "electron";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statfsSync, statSync, unlinkSync, writeFileSync } from "fs";
-import { dirname, join, resolve, sep, extname, isAbsolute } from "path";
+import { dirname, join, relative, resolve, extname, isAbsolute } from "path";
 import { homedir } from "os";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
@@ -100,10 +100,11 @@ function baseFolder(folder?: string | null): string {
 }
 
 function resolveTarget(relativePath: string, folder?: string | null): string {
-    const root = baseFolder(folder);
+    const root = resolve(baseFolder(folder));
     const segments = relativePath.split(/[\\/]+/).filter(Boolean).map(sanitizeSegment);
     const target = resolve(root, ...segments);
-    if (!target.startsWith(resolve(root) + sep)) {
+    const rel = relative(root, target);
+    if (!rel || rel === ".." || rel.startsWith("..") || isAbsolute(rel)) {
         throw new Error("Download path escapes the downloads folder");
     }
     return target;
@@ -113,11 +114,19 @@ function extensionFromResponse(res: Response, url: string): string {
     const disposition = res.headers.get("content-disposition") || "";
     const named = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
     if (named) {
-        const ext = extname(decodeURIComponent(named[1]));
-        if (ext) return ext;
+        try {
+            const ext = extname(decodeURIComponent(named[1]));
+            if (/^\.[a-z0-9]{2,5}$/i.test(ext)) return ext;
+        } catch {
+            // Ignore malformed percent-encoding in Content-Disposition
+        }
     }
-    const fromUrl = extname(new URL(res.url || url).pathname);
-    if (/^\.[a-z0-9]{2,4}$/i.test(fromUrl)) return fromUrl;
+    try {
+        const fromUrl = extname(new URL(res.url || url).pathname);
+        if (/^\.[a-z0-9]{2,5}$/i.test(fromUrl)) return fromUrl;
+    } catch {
+        // Ignore malformed URL
+    }
     const type = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     return MIME_EXTENSIONS[type] || "";
 }
@@ -146,7 +155,10 @@ function persist(): void {
 function restore(): void {
     let saved: (DownloadRequest & { url?: string | null; target?: string | null })[] = [];
     try {
-        if (existsSync(queueFile())) saved = JSON.parse(readFileSync(queueFile(), "utf-8"));
+        if (existsSync(queueFile())) {
+            const parsed = JSON.parse(readFileSync(queueFile(), "utf-8"));
+            if (Array.isArray(parsed)) saved = parsed;
+        }
     } catch (err) {
         logger.error(`Could not read the download queue: ${err}`);
     }
@@ -226,8 +238,21 @@ async function resolveSource(job: DownloadJob, signal: AbortSignal): Promise<{ u
         return { url: source.url, ext: fromName };
     }
 
-    const server = (job.serverUrl || "http://127.0.0.1:11470/").replace(/\/?$/, "/");
-    const hash = source.infoHash.toLowerCase();
+    const rawServer = (job.serverUrl || "http://127.0.0.1:11470/").replace(/\/?$/, "/");
+    let parsedServer: URL;
+    try {
+        parsedServer = new URL(rawServer);
+    } catch {
+        throw new Error("Invalid streaming server URL");
+    }
+    if (parsedServer.protocol !== "http:" && parsedServer.protocol !== "https:") {
+        throw new Error("Streaming server URL must use http or https");
+    }
+    const server = parsedServer.toString();
+    const hash = source.infoHash.trim().toLowerCase();
+    if (!/^[a-f0-9]{40,64}$/.test(hash)) {
+        throw new Error("Invalid torrent infoHash");
+    }
     const trackers = (source.sources || []).filter(s => s.startsWith("tracker:"));
     const started = Date.now();
     let res: Response | null = null;
@@ -298,6 +323,8 @@ async function run(job: DownloadJob): Promise<void> {
             const totalBytes = totalMatch ? Number(totalMatch[1]) : NaN;
             if (Number.isFinite(totalBytes) && totalBytes > 0 && resumeFrom === totalBytes) {
                 renameSync(partPath, target);
+                job.received = totalBytes;
+                job.total = totalBytes;
                 savedFiles.add(target);
                 if (job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
                 logger.info(`Download ${job.id} already complete on disk, promoted ${target}`);
@@ -456,8 +483,19 @@ function cancel(id: string): boolean {
     const job = jobs.get(id);
     if (!job || !ACTIVE.includes(job.state)) return false;
     const controller = controllers.get(id);
-    if (controller) controller.abort();
-    else setState(job, "cancelled"); // still waiting in the queue
+    if (controller) {
+        controller.abort();
+    } else {
+        if (job.target) {
+            const partPath = `${job.target}.part`;
+            try {
+                if (existsSync(partPath)) unlinkSync(partPath);
+            } catch {
+                // Ignore cleanup errors
+            }
+        }
+        setState(job, "cancelled"); // still waiting in the queue
+    }
     return true;
 }
 

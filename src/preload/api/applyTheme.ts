@@ -52,7 +52,13 @@ export const applyThemeAPI = {
             const themeMetaData = ExtractMetaData.extractMetadataFromFile(themePath);
 
             if (themeMetaData && themeMetaData.requirements && themeMetaData.requirements.length > 0) {
-                const enabledPlugins: string[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+                let enabledPlugins: string[] = [];
+                try {
+                    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+                    if (Array.isArray(parsed)) enabledPlugins = parsed;
+                } catch {
+                    enabledPlugins = [];
+                }
                 const missingPlugins = themeMetaData.requirements.filter(req => !enabledPlugins.includes(req));
 
                 if (missingPlugins.length > 0) {

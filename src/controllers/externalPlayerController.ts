@@ -10,8 +10,10 @@ import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer } from '../interfaces/Exter
 
 const logger = getLogger("ExternalPlayerController");
 
-// Common socket paths per platform
-const MPV_SOCKET = process.platform === 'win32' ? '\\\\.\\pipe\\mpvsocket' : '/tmp/mpvsocket';
+// Common socket paths per platform (scoped per PID on Unix to avoid multi-user/instance collisions)
+const MPV_SOCKET = process.platform === 'win32'
+    ? `\\\\.\\pipe\\stremio-enhanced-mpvsocket-${process.pid}`
+    : `/tmp/stremio-enhanced-mpvsocket-${process.pid}`;
 const VLC_HTTP_PORT = 9090;
 const VLC_HTTP_PASSWORD = 'stremio';
 
@@ -62,6 +64,7 @@ let pollInterval: ReturnType<typeof setInterval> | null = null;
 let pollStartTimer: ReturnType<typeof setTimeout> | null = null;
 let activeChild: ReturnType<typeof spawn> | null = null;
 let activeSession: ActiveSession | null = null;
+let launchSequence = 0;
 
 function resolveExecutablePath(rawPath: string): string {
     if (process.platform !== 'darwin') return rawPath;
@@ -95,7 +98,19 @@ const ALLOWED_STREAM_PROTOCOLS = new Set([
 ]);
 const ALLOWED_SUBTITLE_PROTOCOLS = new Set(['http:', 'https:']);
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'stremio:', 'magnet:']);
-const ALLOWED_PLAYER_BINARIES = /^(vlc|mpv|potplayer(mini)?(64)?)(\.exe)?$/i;
+const ALLOWED_PLAYER_BINARIES = /^(vlc|mpv|potplayer(mini)?(64)?)(\.(exe|com|appimage))?$/i;
+
+function sanitizeCustomPlayerPath(rawPath: string): string {
+    const trimmed = rawPath.trim();
+    if (
+        trimmed.length >= 2 &&
+        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+            (trimmed.startsWith("'") && trimmed.endsWith("'")))
+    ) {
+        return trimmed.slice(1, -1).trim();
+    }
+    return trimmed;
+}
 
 function isValidUrlWithProtocols(rawUrl: unknown, protocols: Set<string>): rawUrl is string {
     if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
@@ -475,11 +490,12 @@ export const externalPlayerController = {
                 }
 
                 const launchPlayer = player as LaunchablePlayer;
-                if (customPath !== undefined && customPath !== '' && !isValidCustomPlayerPath(customPath)) {
+                const cleanedCustomPath = typeof customPath === 'string' ? sanitizeCustomPlayerPath(customPath) : '';
+                if (cleanedCustomPath !== '' && !isValidCustomPlayerPath(cleanedCustomPath)) {
                     logger.warn(`Rejected disallowed custom external player path: '${String(customPath)}'`);
                     return { success: false, error: 'Invalid custom player executable path. Must be an existing vlc, mpv, or PotPlayer binary.' };
                 }
-                const rawPlayerPath = customPath || findPlayerPath(launchPlayer);
+                const rawPlayerPath = cleanedCustomPath || findPlayerPath(launchPlayer);
                 const playerPath = rawPlayerPath ? resolveExecutablePath(rawPlayerPath) : null;
                 if (!playerPath) {
                     logger.error(`${player} not found at any known path.`);
@@ -514,6 +530,9 @@ export const externalPlayerController = {
 
                 let args: string[];
                 if (launchPlayer === 'mpv') {
+                    if (process.platform !== 'win32' && existsSync(MPV_SOCKET)) {
+                        try { unlinkSync(MPV_SOCKET); } catch { /* ignore stale socket */ }
+                    }
                     args = [
                         `--input-ipc-server=${MPV_SOCKET}`,
                         '--save-position-on-quit=yes',
@@ -562,6 +581,7 @@ export const externalPlayerController = {
                     lastDuration: null,
                 };
                 activeSession = session;
+                const currentLaunchSeq = ++launchSequence;
 
                 const child = spawn(playerPath, args, { stdio: 'ignore' });
                 activeChild = child;
@@ -649,6 +669,10 @@ export const externalPlayerController = {
                             `External player (${finishedSession?.player ?? launchPlayer}) closed. ` +
                             `finalPosition=${finalPosition ?? 'unknown'}s, duration=${finalDuration ?? 'unknown'}s`
                         );
+
+                        // If a newer external player was launched while reading PotPlayer's exit position,
+                        // do not overwrite the active renderer session state.
+                        if (currentLaunchSeq !== launchSequence) return;
 
                         const win = BrowserWindow.getAllWindows()[0];
                         if (win && !win.isDestroyed()) {

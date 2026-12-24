@@ -2,7 +2,7 @@ import { homedir } from "os";
 import { shell } from "electron"
 import { createWriteStream, mkdirSync, readFileSync, unlinkSync } from "fs";
 import { getLogger } from "../utils/logger";
-import { join } from "path";
+import { basename, join } from "path";
 import { URLS } from "../constants";
 import Helpers from "../utils/Helpers";
 
@@ -161,6 +161,7 @@ class Updater {
 
     public static async downloadAndExecuteUpdate(btnElement: HTMLElement, cachedAssets?: GitHubReleaseAsset[]): Promise<void> {
         let filePath: string | null = null;
+        let downloadCompleted = false;
         try {
             btnElement.innerText = "Finding Download...";
             btnElement.style.pointerEvents = "none";
@@ -169,8 +170,15 @@ class Updater {
             if (!asset) {
                 throw new Error("Could not find a valid download for your Operating System.");
             }
+            if (!/^https:\/\//i.test(asset.url)) {
+                throw new Error("Disallowed update download URL protocol.");
+            }
+            const safeAssetName = basename(asset.name).replace(/[\0/\\]/g, "");
+            if (!safeAssetName || safeAssetName === "." || safeAssetName === "..") {
+                throw new Error("Invalid update asset filename.");
+            }
 
-            this.logger.info(`Downloading update: ${asset.name}...`);
+            this.logger.info(`Downloading update: ${safeAssetName}...`);
             btnElement.innerText = "Downloading...";
 
             let downloadsPath = join(homedir(), 'Downloads');
@@ -186,7 +194,7 @@ class Updater {
                 }
             }
             mkdirSync(downloadsPath, { recursive: true });
-            filePath = join(downloadsPath, asset.name);
+            filePath = join(downloadsPath, safeAssetName);
 
             const response = await fetch(asset.url);
             if (!response.ok) throw new Error(`Download failed: ${response.statusText}`);
@@ -205,10 +213,11 @@ class Updater {
                 }
             });
 
+            downloadCompleted = true;
             this.logger.info(`Download complete: ${filePath}`);
             btnElement.innerText = "Downloaded!";
 
-            const isSetupOrMac = asset.name.includes("Setup") || asset.name.endsWith(".dmg");
+            const isSetupOrMac = safeAssetName.includes("Setup") || safeAssetName.endsWith(".dmg");
 
             if (isSetupOrMac) {
                 this.logger.info("Installer or DMG detected. Executing/Mounting...");
@@ -223,7 +232,7 @@ class Updater {
             }
 
         } catch (error) {
-            if (filePath) {
+            if (filePath && !downloadCompleted) {
                 try { unlinkSync(filePath); } catch { /* ignore cleanup errors */ }
             }
             this.logger.error(`Update failed: ${(error as Error).message}`);
@@ -238,11 +247,18 @@ class Updater {
         onProgress: (downloadedBytes: number) => void
     ): Promise<void> {
         const writeStream = createWriteStream(filePath);
+        let streamError: Error | null = null;
         const streamDone = new Promise<void>((resolve, reject) => {
             writeStream.on("finish", resolve);
-            writeStream.on("error", reject);
+            writeStream.on("error", (err) => {
+                streamError = err;
+                reject(err);
+            });
         });
+        // Prevent unhandled rejection if writeStream errors before we await streamDone
+        streamDone.catch(() => {});
 
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
         try {
             if (!response.body) {
                 const buffer = Buffer.from(await response.arrayBuffer());
@@ -253,16 +269,24 @@ class Updater {
                 return;
             }
 
-            const reader = response.body.getReader();
+            reader = response.body.getReader();
             let downloadedBytes = 0;
             let lastUpdateAt = 0;
 
             while (true) {
                 const { done, value } = await reader.read();
+                if (streamError) throw streamError;
                 if (done) break;
                 if (!value || value.byteLength === 0) continue;
 
+                if (writeStream.destroyed || writeStream.closed) {
+                    throw streamError || new Error("Write stream closed unexpectedly");
+                }
                 if (!writeStream.write(value)) {
+                    if (streamError) throw streamError;
+                    if (writeStream.destroyed || writeStream.closed) {
+                        throw new Error("Write stream closed unexpectedly");
+                    }
                     await new Promise<void>((resolve, reject) => {
                         const onDrain = () => { cleanup(); resolve(); };
                         const onError = (err: Error) => { cleanup(); reject(err); };
@@ -290,6 +314,9 @@ class Updater {
             writeStream.end();
             await streamDone;
         } catch (error) {
+            if (reader) {
+                reader.cancel().catch(() => {});
+            }
             writeStream.destroy();
             if (!writeStream.closed) {
                 await new Promise<void>((resolve) => writeStream.once("close", () => resolve()));

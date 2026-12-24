@@ -219,6 +219,7 @@ class ThumbnailController {
                 dataUrl: hit.dataUrl,
                 width: hit.width,
                 height: hit.height,
+                maxWidth: clampedWidth,
             });
             return;
         }
@@ -419,9 +420,13 @@ class ThumbnailController {
         const isBgr = frame.pixelFormat === 'bgra';
 
         if (!seek.seekSettled) {
-            // Buffer a copy of the latest frame in case onFrame beat playback-restart across native TSFNs.
+            // Only buffer frames once mpv finishes seeking and matches the target dimensions,
+            // preventing stale pre-seek or resize-triggered frames from being cached under the new timestamp.
+            const rawSeeking = this.mpv.getRawProperty('seeking');
+            const stillSeeking = rawSeeking === true || rawSeeking === 'yes' || rawSeeking === 'true';
+            const matchesTargetDims = width === seek.targetWidth && height === seek.targetHeight;
             const requiredBytes = (height - 1) * stride + width * 4;
-            if (width > 0 && height > 0 && frame.buffer.byteLength >= requiredBytes) {
+            if (!stillSeeking && matchesTargetDims && width > 0 && height > 0 && frame.buffer.byteLength >= requiredBytes) {
                 seek.bufferedFrame = {
                     buffer: Buffer.from(frame.buffer.subarray(0, requiredBytes)),
                     width,

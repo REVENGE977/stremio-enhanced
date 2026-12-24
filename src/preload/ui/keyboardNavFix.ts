@@ -673,7 +673,10 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
                 !isPlayerRoute() &&
                 (!options || options.preventScroll === undefined)
             ) {
-                pendingSpatialTarget = null;
+                const target = pendingSpatialTarget;
+                queueMicrotask(() => {
+                    if (pendingSpatialTarget === target) pendingSpatialTarget = null;
+                });
                 return origFocus.call(this, Object.assign({}, options || {}, { preventScroll: true }));
             }
             return origFocus.call(this, options);
@@ -797,6 +800,24 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
     window.addEventListener('keydown', (e) => {
         if (!e.ctrlKey && !e.altKey && !e.metaKey && NAV_KEYS.has(e.key)) {
+            if (isPlayerRoute() && ARROW_TO_DIR[e.key]) {
+                const active = document.activeElement;
+                const inDrawerOrInput =
+                    active instanceof Element &&
+                    active !== document.body &&
+                    active !== document.documentElement &&
+                    Boolean(
+                        active.closest(MODAL_SELECTOR) ||
+                        /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)
+                    );
+                if (!inDrawerOrInput) {
+                    // Prevent spatial-navigation-polyfill from running a full-DOM layout/geometry
+                    // scan on every ArrowUp/Down/Left/Right keypress during video playback
+                    // while leaving Stremio Web's volume & seek shortcuts (and Volume UI) intact.
+                    e.spatialNavigationPrevented = true;
+                    return;
+                }
+            }
             markNavInput(ARROW_TO_DIR[e.key] || null, document.activeElement);
         }
     }, true);
@@ -1191,7 +1212,11 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     function closeActiveModal() {
         const selectModal = document.getElementById('enhanced-controller-select-modal');
         if (selectModal) {
-            selectModal.remove();
+            // Clicking the overlay backdrop runs closePicker() and restores focus to the <select> without dispatching Escape.
+            selectModal.click();
+            if (selectModal.isConnected) {
+                selectModal.remove();
+            }
             return true;
         }
         const modal = getActiveModalContainer();
@@ -1203,7 +1228,6 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
             closeBtn.click();
             return true;
         }
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
         return true;
     }

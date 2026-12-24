@@ -56,6 +56,12 @@ function savePrefs(): void {
 export const trayController = {
     isCloseToTrayEnabled: (): boolean => closeToTrayEnabled,
 
+    setCloseToTray: (enabled: boolean): void => {
+        closeToTrayEnabled = Boolean(enabled);
+        savePrefs();
+        logger.info(`Close to system tray set to: ${closeToTrayEnabled}`);
+    },
+
     isAppQuitting: (): boolean => isQuitting,
 
     markQuitting: (): void => {

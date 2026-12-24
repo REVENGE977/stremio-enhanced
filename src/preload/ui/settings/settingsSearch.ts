@@ -84,12 +84,14 @@ function collectSearchEntries(): EnhancedSearchEntry[] {
         // Option rows (toggles, selects, inputs, action button rows)
         const options = Array.from(categoryEl.querySelectorAll<HTMLElement>(".enhanced-option"));
         for (const opt of options) {
+            if (opt.style.display === "none" || opt.hidden) continue;
             const labelEl = opt.querySelector(".enhanced-option-label");
             const descEl = opt.querySelector(".enhanced-option-description");
             const label = cleanText(labelEl?.textContent);
             const desc = cleanText(descEl?.textContent);
 
-            const buttons = Array.from(opt.querySelectorAll<HTMLElement>("button, .enhanced-button, [role='button']"));
+            const buttons = Array.from(opt.querySelectorAll<HTMLElement>("button, .enhanced-button, [role='button']"))
+                .filter((b) => b.style.display !== "none" && !b.hidden);
             const buttonTexts = buttons.map((b) => cleanText(b.textContent || b.getAttribute("title"))).filter(Boolean);
             const selectOptions = Array.from(opt.querySelectorAll<HTMLOptionElement>("select option"))
                 .map((o) => cleanText(o.textContent))

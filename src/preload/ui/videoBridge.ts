@@ -508,6 +508,7 @@ export function setupVideoBridge(): HTMLVideoElement {
             let dragStartY = 0;
             let suppressNextClick = false;
             let moveRafId = null;
+            let cachedBridgeVideo = null;
 
             const isPlayerHash = () => {
                 const hash = window.location.hash || '';
@@ -530,8 +531,11 @@ export function setupVideoBridge(): HTMLVideoElement {
                 }
             };
 
-            const endPipPointerSessions = () => {
+            const endPipPointerSessions = (clearSuppressClick = false) => {
                 dragCandidate = false;
+                if (clearSuppressClick) {
+                    suppressNextClick = false;
+                }
                 if (moveRafId !== null) {
                     cancelAnimationFrame(moveRafId);
                     moveRafId = null;
@@ -568,7 +572,7 @@ export function setupVideoBridge(): HTMLVideoElement {
                 }
 
                 if (changed) {
-                    const v = document.getElementById('stremio-shell-bridge-video');
+                    const v = document.getElementById('stremio-shell-bridge-video') || cachedBridgeVideo;
                     if (v) {
                         v.dispatchEvent(new Event(pipActive ? 'enterpictureinpicture' : 'leavepictureinpicture', { bubbles: true }));
                     }
@@ -725,15 +729,15 @@ export function setupVideoBridge(): HTMLVideoElement {
             window.addEventListener('pointerdown', (e) => {
                 if (!pipActive || e.button !== 0) return;
 
+                const target = e.target;
+                if (target?.closest?.(INTERACTIVE_SELECTOR)) {
+                    return;
+                }
+
                 const resizeDir = getResizeDirection(e);
                 if (resizeDir !== 0) {
                     e.stopPropagation();
                     e.stopImmediatePropagation();
-                    return;
-                }
-
-                const target = e.target;
-                if (target?.closest?.(INTERACTIVE_SELECTOR)) {
                     return;
                 }
 
@@ -745,6 +749,12 @@ export function setupVideoBridge(): HTMLVideoElement {
             window.addEventListener('mousedown', (e) => {
                 if (!pipActive || e.button !== 0) return;
 
+                const target = e.target;
+                if (target?.closest?.(INTERACTIVE_SELECTOR)) {
+                    dragCandidate = false;
+                    return;
+                }
+
                 const resizeDir = getResizeDirection(e);
                 if (resizeDir !== 0) {
                     e.preventDefault();
@@ -753,12 +763,6 @@ export function setupVideoBridge(): HTMLVideoElement {
                     dragCandidate = false;
                     isResizing = true;
                     window.__stremioPipBridge?.resizeStart?.(resizeDir);
-                    return;
-                }
-
-                const target = e.target;
-                if (target?.closest?.(INTERACTIVE_SELECTOR)) {
-                    dragCandidate = false;
                     return;
                 }
 
@@ -823,7 +827,7 @@ export function setupVideoBridge(): HTMLVideoElement {
             }, true);
 
             window.addEventListener('blur', () => {
-                endPipPointerSessions();
+                endPipPointerSessions(true);
             });
 
             window.addEventListener('click', (e) => {
@@ -837,6 +841,7 @@ export function setupVideoBridge(): HTMLVideoElement {
 
             const patchVideo = () => {
                 const v = document.getElementById('stremio-shell-bridge-video');
+                if (v) cachedBridgeVideo = v;
                 if (!v || v.__enhancedMainPatched) return v;
                 v.__enhancedMainPatched = true;
 

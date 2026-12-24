@@ -1,5 +1,4 @@
-import { BrowserWindow } from 'electron';
-import { ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
 import { IPC_CHANNELS } from "../constants";
 import { mainWindow } from '../main';
 import { onWindowFullscreenChange } from '../utils/WindowFullscreen';

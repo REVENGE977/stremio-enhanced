@@ -1,14 +1,16 @@
 import { ipcRenderer } from "electron";
-import { CLASSES, IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY, STORAGE_KEYS } from "../../../constants";
+import { CLASSES, FILE_EXTENSIONS, IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY, STORAGE_KEYS } from "../../../constants";
 import { type ExternalPlayer } from "../../../interfaces/ExternalPlayerTypes";
 import DiscordPresence from "../../../core/DiscordPresence";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
 import { discordTracker } from "../discordTracker";
-import { getTransparencyStatus } from "../titleBar";
+import { getTransparencyStatus, setTransparencyStatusCache } from "../titleBar";
 import { gpuRendererAPI } from "../../api/gpuRenderer";
 import { externalPlayerAPI } from "../../api/externalPlayer";
 import { alertAPI } from "../../api/alert";
+import { controllerEngine } from "../controller/controllerEngine";
+import { loadControllerConfig } from "../controller/controllerConfig";
 
 const logger = getLogger("GeneralSettings");
 
@@ -62,15 +64,56 @@ function collectBackupPayload(): { localStorage: Record<string, string>; pluginS
     return { localStorage: ls, pluginSettings };
 }
 
+function isSafeThemeFileName(value: string): boolean {
+    if (value === "Default") return true;
+    return (
+        value.endsWith(FILE_EXTENSIONS.THEME) &&
+        !value.includes("\0") &&
+        !value.includes("/") &&
+        !value.includes("\\") &&
+        !value.includes("..")
+    );
+}
+
+function syncToggleElement(id: string, checked: boolean): void {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle(CLASSES.CHECKED, checked);
+    el.setAttribute("aria-checked", checked ? "true" : "false");
+}
+
 function applyImportedPayload(
     importedLs: Record<string, unknown> | null | undefined,
-    importedPluginSettings: Record<string, unknown> | null | undefined
+    importedPluginSettings: Record<string, unknown> | null | undefined,
+    importedAppSettings: Record<string, unknown> | null | undefined
 ): void {
     const allowedKeys = new Set(BACKUP_STORAGE_KEYS);
 
     if (importedLs && typeof importedLs === "object") {
+        // Clear optional path keys omitted from the imported backup so stale paths do not linger
+        for (const pathKey of [
+            STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH,
+            STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH,
+            STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH,
+        ]) {
+            if (!(pathKey in importedLs)) {
+                try { localStorage.removeItem(pathKey); } catch { /* ignore */ }
+            }
+        }
+
         for (const [key, value] of Object.entries(importedLs)) {
             if (!allowedKeys.has(key) || typeof value !== "string") continue;
+            if (key === STORAGE_KEYS.ENABLED_PLUGINS) {
+                try {
+                    const parsed = JSON.parse(value);
+                    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) continue;
+                } catch {
+                    continue;
+                }
+            }
+            if (key === STORAGE_KEYS.CURRENT_THEME && !isSafeThemeFileName(value)) {
+                continue;
+            }
             try {
                 localStorage.setItem(key, value);
             } catch {
@@ -78,27 +121,79 @@ function applyImportedPayload(
             }
         }
 
-        // Sync main-process flags for settings that also persist outside localStorage
-        if (typeof importedLs[STORAGE_KEYS.CLOSE_TO_TRAY] === "string") {
+        // Sync main-process flags for settings that also persist outside localStorage (legacy backups without appSettings)
+        if (typeof importedLs[STORAGE_KEYS.CLOSE_TO_TRAY] === "string" && typeof importedAppSettings?.closeToTray !== "boolean") {
             const enabled = importedLs[STORAGE_KEYS.CLOSE_TO_TRAY] === "true";
             ipcRenderer.send(IPC_CHANNELS.SET_CLOSE_TO_TRAY, enabled);
         }
-        if (typeof importedLs[STORAGE_KEYS.AUTOKILL_SERVICE] === "string") {
+        if (typeof importedLs[STORAGE_KEYS.AUTOKILL_SERVICE] === "string" && typeof importedAppSettings?.autokillService !== "boolean") {
             const enabled = importedLs[STORAGE_KEYS.AUTOKILL_SERVICE] !== "false";
             ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, enabled);
+        }
+    }
+
+    if (importedAppSettings && typeof importedAppSettings === "object") {
+        if (typeof importedAppSettings.closeToTray === "boolean") {
+            try { localStorage.setItem(STORAGE_KEYS.CLOSE_TO_TRAY, importedAppSettings.closeToTray ? "true" : "false"); } catch { /* ignore */ }
+        }
+        if (typeof importedAppSettings.autokillService === "boolean") {
+            try { localStorage.setItem(STORAGE_KEYS.AUTOKILL_SERVICE, importedAppSettings.autokillService ? "true" : "false"); } catch { /* ignore */ }
+        }
+        if (typeof importedAppSettings.transparency === "boolean") {
+            setTransparencyStatusCache(importedAppSettings.transparency);
         }
     }
 
     if (importedPluginSettings && typeof importedPluginSettings === "object") {
         for (const [key, value] of Object.entries(importedPluginSettings)) {
             if (!key.startsWith("plugin_setting:")) continue;
+            const serialized = typeof value === "string" ? value : JSON.stringify(value);
             try {
-                localStorage.setItem(key, JSON.stringify(value));
+                localStorage.setItem(key, serialized);
             } catch {
-                localStorage.setItem(key, String(value));
+                // ignore quota/storage errors
             }
         }
     }
+
+    // Apply live runtime state and refresh currently rendered settings UI
+    const discordEnabled = localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) === "true";
+    syncToggleElement("discordrichpresence", discordEnabled);
+    if (discordEnabled) {
+        DiscordPresence.start();
+        discordTracker.init();
+    } else {
+        discordTracker.stop();
+        DiscordPresence.stop();
+    }
+
+    syncToggleElement("closeToTray", localStorage.getItem(STORAGE_KEYS.CLOSE_TO_TRAY) !== "false");
+    syncToggleElement("autokillService", localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
+    if (typeof importedAppSettings?.transparency === "boolean") {
+        syncToggleElement("enableTransparentThemes", importedAppSettings.transparency);
+    }
+    if (typeof importedAppSettings?.hardwareAcceleration === "boolean") {
+        syncToggleElement("hardwareAcceleration", importedAppSettings.hardwareAcceleration);
+    }
+
+    const extPlayer = (localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER) ?? "disabled") as ExternalPlayer;
+    const dropdown = document.getElementById("external-player-dropdown") as HTMLSelectElement | null;
+    if (dropdown) dropdown.value = extPlayer;
+    const pathBindings: Array<[string, string, string, string]> = [
+        ["vlc-path-option", "external-player-vlc-path", STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH, "vlc"],
+        ["mpv-path-option", "external-player-mpv-path", STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH, "mpv"],
+        ["potplayer-path-option", "external-player-potplayer-path", STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH, "potplayer"],
+    ];
+    for (const [rowId, inputId, storageKey, name] of pathBindings) {
+        const row = document.getElementById(rowId);
+        if (row) row.style.display = extPlayer === name ? "" : "none";
+        const input = document.getElementById(inputId) as HTMLInputElement | null;
+        if (input) input.value = localStorage.getItem(storageKey) ?? "";
+    }
+
+    void controllerEngine.updateConfig(loadControllerConfig()).catch(() => {
+        // ignore controller reload errors
+    });
 }
 
 async function exportEnhancedSetup(): Promise<void> {
@@ -134,14 +229,15 @@ async function importEnhancedSetup(): Promise<void> {
         error?: string;
         localStorage?: Record<string, unknown> | null;
         pluginSettings?: Record<string, unknown> | null;
+        appSettings?: Record<string, unknown> | null;
     };
 
     if (result?.ok) {
-        applyImportedPayload(result.localStorage, result.pluginSettings);
+        applyImportedPayload(result.localStorage, result.pluginSettings, result.appSettings);
         showToast(
             "settings-import",
             "Setup Imported",
-            "Settings imported successfully. Reload if theme or plugin changes require restart.",
+            "Settings imported successfully. Reload if theme, transparency, hardware acceleration, or plugin changes require restart.",
             "success"
         );
     } else if (!result?.cancelled) {
@@ -264,6 +360,7 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
         false,
         (isChecked) => {
             logger.info(`Enable transparency toggled ${isChecked ? "ON" : "OFF"}`);
+            setTransparencyStatusCache(isChecked);
             ipcRenderer.send(IPC_CHANNELS.SET_TRANSPARENCY, isChecked);
         }
     );
