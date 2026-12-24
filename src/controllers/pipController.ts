@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain, Point, Rectangle, screen } from 'electron';
 import { IPC_CHANNELS } from '../constants';
 import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
-import { isWindowFullscreen, setBeforeEnterFullscreenHook, setWindowFullscreen } from '../utils/WindowFullscreen';
+import { isWindowFullscreen, setBeforeEnterFullscreenHook, setWindowFullscreen, usesSimpleFullscreen } from '../utils/WindowFullscreen';
 import { mpvPlayerController } from './mpvPlayerController';
 
 const logger = getLogger('PipController');
@@ -31,6 +31,7 @@ interface SavedWindowState {
     wasResizable: boolean;
     wasMaximizable: boolean;
     wasMinimizable: boolean;
+    wasFullScreenable: boolean;
     minSize: [number, number];
     wasVisibleOnAllWorkspaces: boolean;
 }
@@ -250,6 +251,7 @@ class PipController {
             wasResizable: wasMaximized ? true : win.isResizable(),
             wasMaximizable: win.isMaximizable(),
             wasMinimizable: win.isMinimizable(),
+            wasFullScreenable: win.isFullScreenable(),
             minSize,
             wasVisibleOnAllWorkspaces: win.isVisibleOnAllWorkspaces(),
         };
@@ -273,6 +275,9 @@ class PipController {
             win.setMinimizable(false);
 
             if (process.platform === 'darwin') {
+                // Clear NSWindowCollectionBehaviorFullScreenPrimary before setting FullScreenAuxiliary
+                // (visibleOnFullScreen) so AppKit collection behaviors never conflict.
+                win.setFullScreenable(false);
                 win.setAlwaysOnTop(true, 'floating');
                 win.setVisibleOnAllWorkspaces(true, {
                     visibleOnFullScreen: true,
@@ -315,6 +320,7 @@ class PipController {
                     win.setVisibleOnAllWorkspaces(saved.wasVisibleOnAllWorkspaces, {
                         skipTransformProcessType: true,
                     });
+                    win.setFullScreenable(saved.wasFullScreenable);
                 } else if (process.platform === 'linux') {
                     win.setVisibleOnAllWorkspaces(saved.wasVisibleOnAllWorkspaces);
                 }
@@ -334,6 +340,7 @@ class PipController {
                 win.setAlwaysOnTop(false);
                 if (process.platform === 'darwin') {
                     win.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: true });
+                    win.setFullScreenable(!usesSimpleFullscreen(win));
                 } else if (process.platform === 'linux') {
                     win.setVisibleOnAllWorkspaces(false);
                 }

@@ -14,7 +14,7 @@ import StreamingServer from "./utils/StreamingServer";
 import Helpers from "./utils/Helpers";
 import StremioService from "./utils/StremioService";
 import { WindowStateManager } from "./utils/WindowState";
-import { isWindowFullscreen, setWindowFullscreen } from "./utils/WindowFullscreen";
+import { configureWindowFullscreen, isWindowFullscreen, setWindowFullscreen } from "./utils/WindowFullscreen";
 import { setupPluginSettingsAPI } from "./controllers/api/SettingsApiController";
 import { setupPluginAlertAPI } from "./controllers/api/AlertApiController";
 import { attachWindowControls, initWindowControlsIPC } from "./controllers/windowController";
@@ -156,6 +156,10 @@ function setupMacApplicationMenu(): void {
 async function createWindow() {
     const windowState = new WindowStateManager(() => pipController.isPipActive());
     const bounds = windowState.getBounds();
+    // On macOS, native Spaces fullscreen on frameless transparent windows can crash AppKit (#145).
+    // Keep native fullscreen enabled for standard opaque framed windows so the macOS green button
+    // and in-app fullscreen both work (#151), and only fall back to simpleFullscreen with transparency.
+    const useMacSimpleFullscreen = process.platform === "darwin" && transparencyEnabled;
 
     mainWindow = new BrowserWindow({
         webPreferences: {
@@ -179,8 +183,8 @@ async function createWindow() {
         height: bounds.height || 850,
         resizable: true,
         maximizable: true,
-        fullscreenable: process.platform !== "darwin",
-        simpleFullscreen: process.platform === "darwin",
+        fullscreenable: !useMacSimpleFullscreen,
+        simpleFullscreen: useMacSimpleFullscreen,
         useContentSize: true,
         icon: resolveAppIconPath(),
         frame: !transparencyEnabled,
@@ -190,6 +194,7 @@ async function createWindow() {
         backgroundColor: transparencyEnabled ? "#00000000" : "#0c0b11",
     });
 
+    configureWindowFullscreen(mainWindow, { useSimpleFullscreen: useMacSimpleFullscreen });
     windowState.manage(mainWindow);
     pipController.attachWindow(mainWindow);
     mpvPlayerController.attachWindow(mainWindow);

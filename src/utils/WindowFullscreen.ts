@@ -6,11 +6,17 @@ const logger = getLogger('WindowFullscreen');
 type FullscreenListener = (isFullscreen: boolean) => void;
 type BeforeEnterFullscreenHook = (win: BrowserWindow) => void;
 
+export interface WindowFullscreenOptions {
+    useSimpleFullscreen?: boolean;
+}
+
 interface WindowFullscreenTracker {
     listeners: Set<FullscreenListener>;
     lastState: boolean;
     focusTimers: Set<ReturnType<typeof setTimeout>>;
     enteredSimpleViaHtml: boolean;
+    enteredNativeViaHtml: boolean;
+    useSimpleFullscreen: boolean;
 }
 
 const windowTrackers = new WeakMap<BrowserWindow, WindowFullscreenTracker>();
@@ -18,6 +24,19 @@ let beforeEnterFullscreenHook: BeforeEnterFullscreenHook | null = null;
 
 export function setBeforeEnterFullscreenHook(hook: BeforeEnterFullscreenHook | null): void {
     beforeEnterFullscreenHook = hook;
+}
+
+export function configureWindowFullscreen(win: BrowserWindow, options: WindowFullscreenOptions = {}): void {
+    if (!win || win.isDestroyed()) return;
+    const tracker = getOrCreateTracker(win);
+    if (typeof options.useSimpleFullscreen === 'boolean') {
+        tracker.useSimpleFullscreen = process.platform === 'darwin' && options.useSimpleFullscreen;
+    }
+}
+
+export function usesSimpleFullscreen(win: BrowserWindow): boolean {
+    if (process.platform !== 'darwin' || !win || win.isDestroyed()) return false;
+    return getOrCreateTracker(win).useSimpleFullscreen;
 }
 
 function clearFocusTimers(tracker: WindowFullscreenTracker): void {
@@ -35,37 +54,67 @@ function getOrCreateTracker(win: BrowserWindow): WindowFullscreenTracker {
             lastState: isWindowFullscreen(win),
             focusTimers: new Set(),
             enteredSimpleViaHtml: false,
+            enteredNativeViaHtml: false,
+            useSimpleFullscreen: process.platform === 'darwin' && !win.isFullScreenable(),
         };
         windowTrackers.set(win, tracker);
 
         win.on('enter-full-screen', () => {
             notifyListeners(win, true);
-            if (process.platform === 'darwin') {
+            if (process.platform === 'darwin' && (tracker!.useSimpleFullscreen || win.isSimpleFullScreen())) {
                 restoreDarwinFocus(win);
             }
         });
         win.on('leave-full-screen', () => {
+            tracker!.enteredNativeViaHtml = false;
             notifyListeners(win, isWindowFullscreen(win));
-            if (process.platform === 'darwin') {
+            if (process.platform === 'darwin' && (tracker!.useSimpleFullscreen || win.isSimpleFullScreen())) {
                 restoreDarwinFocus(win);
             }
         });
         win.on('enter-html-full-screen', () => {
+            const wasFullScreenable = process.platform === 'darwin' ? win.isFullScreenable() : true;
+            if (beforeEnterFullscreenHook) {
+                try {
+                    beforeEnterFullscreenHook(win);
+                } catch {
+                    // Ignore hook errors
+                }
+            }
+
             if (process.platform === 'darwin') {
-                // NativeWindowMac::SetFullScreen bails out when fullscreenable is false (needed to
-                // avoid the macOS native Spaces crash from #145), so bridge HTML5 requestFullscreen()
-                // to simple fullscreen on macOS.
-                if (!win.isSimpleFullScreen()) {
+                if (tracker!.useSimpleFullscreen || !win.isFullScreenable()) {
+                    // NativeWindowMac::SetFullScreen bails out when fullscreenable is false
+                    // (used for frameless transparent windows on macOS to avoid the #145 Spaces crash),
+                    // so bridge HTML5 requestFullscreen() to simple fullscreen here.
+                    if (!win.isSimpleFullScreen()) {
+                        try {
+                            if (win.isMinimized()) win.restore();
+                            win.setSimpleFullScreen(true);
+                            tracker!.enteredSimpleViaHtml = win.isSimpleFullScreen();
+                        } catch (err) {
+                            logger.warn(`Failed to enter macOS simple fullscreen for HTML fullscreen: ${err}`);
+                        }
+                    }
+                    restoreDarwinFocus(win);
+                    notifyListeners(win, isWindowFullscreen(win));
+                    return;
+                }
+
+                // If PiP temporarily disabled fullscreenable when HTML5 fullscreen was requested,
+                // beforeEnterFullscreenHook just restored fullscreenable; trigger native fullscreen now.
+                if (!wasFullScreenable && !win.isFullScreen()) {
                     try {
                         if (win.isMinimized()) win.restore();
-                        win.setSimpleFullScreen(true);
-                        tracker!.enteredSimpleViaHtml = win.isSimpleFullScreen();
+                        tracker!.enteredNativeViaHtml = true;
+                        win.setFullScreen(true);
                     } catch (err) {
-                        logger.warn(`Failed to enter macOS simple fullscreen for HTML fullscreen: ${err}`);
+                        tracker!.enteredNativeViaHtml = false;
+                        logger.warn(`Failed to enter macOS native fullscreen after exiting PiP: ${err}`);
                     }
+                    return;
                 }
-                restoreDarwinFocus(win);
-                notifyListeners(win, isWindowFullscreen(win));
+                notifyListeners(win, true);
                 return;
             }
             notifyListeners(win, true);
@@ -81,8 +130,18 @@ function getOrCreateTracker(win: BrowserWindow): WindowFullscreenTracker {
                             logger.warn(`Failed to leave macOS simple fullscreen after HTML fullscreen: ${err}`);
                         }
                     }
+                    restoreDarwinFocus(win);
+                } else if (tracker!.enteredNativeViaHtml) {
+                    tracker!.enteredNativeViaHtml = false;
+                    if (win.isFullScreen()) {
+                        try {
+                            win.setFullScreen(false);
+                        } catch (err) {
+                            logger.warn(`Failed to leave macOS native fullscreen after HTML fullscreen: ${err}`);
+                        }
+                        return;
+                    }
                 }
-                restoreDarwinFocus(win);
                 notifyListeners(win, isWindowFullscreen(win));
                 return;
             }
@@ -186,6 +245,7 @@ export function setWindowFullscreen(win: BrowserWindow, fullscreen: boolean): vo
     if (process.platform === 'darwin') {
         const tracker = getOrCreateTracker(win);
         tracker.enteredSimpleViaHtml = false;
+        tracker.enteredNativeViaHtml = false;
 
         if (!fullscreen && !win.webContents.isDestroyed()) {
             win.webContents
@@ -193,21 +253,48 @@ export function setWindowFullscreen(win: BrowserWindow, fullscreen: boolean): vo
                 .catch(() => {});
         }
 
-        try {
-            if (win.isSimpleFullScreen() !== fullscreen) {
-                win.setSimpleFullScreen(fullscreen);
+        const shouldUseSimple = tracker.useSimpleFullscreen || (fullscreen && !win.isFullScreenable());
+
+        if (shouldUseSimple) {
+            try {
+                if (win.isSimpleFullScreen() !== fullscreen) {
+                    win.setSimpleFullScreen(fullscreen);
+                }
+                if (!fullscreen && win.isFullScreen()) {
+                    win.setFullScreen(false);
+                }
+            } catch (err) {
+                logger.error(`Failed to toggle macOS simple fullscreen (${fullscreen}): ${err}`);
             }
-            if (!fullscreen && win.isFullScreen()) {
-                win.setFullScreen(false);
-            }
-        } catch (err) {
-            logger.error(`Failed to toggle macOS simple fullscreen (${fullscreen}): ${err}`);
+
+            restoreDarwinFocus(win);
+            notifyListeners(win, isWindowFullscreen(win));
+            return;
         }
 
-        restoreDarwinFocus(win);
-        notifyListeners(win, isWindowFullscreen(win));
+        // Native macOS Spaces fullscreen (default opaque framed window).
+        // Let enter-full-screen / leave-full-screen emit the authoritative state once the OS transition finishes.
+        try {
+            if (!fullscreen && win.isSimpleFullScreen()) {
+                win.setSimpleFullScreen(false);
+                restoreDarwinFocus(win);
+                if (!win.isFullScreen()) {
+                    notifyListeners(win, isWindowFullscreen(win));
+                }
+            }
+            if (win.isFullScreen() !== fullscreen) {
+                win.setFullScreen(fullscreen);
+            }
+        } catch (err) {
+            logger.error(`Failed to toggle macOS native fullscreen (${fullscreen}): ${err}`);
+        }
         return;
     }
 
+    if (!fullscreen && !win.webContents.isDestroyed()) {
+        win.webContents
+            .executeJavaScript('if (document.fullscreenElement) document.exitFullscreen();')
+            .catch(() => {});
+    }
     win.setFullScreen(fullscreen);
 }
