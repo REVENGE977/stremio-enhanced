@@ -19,7 +19,7 @@ jobs:
           - os: macos-15-intel
             target: mac
             arch: x64
-          - os: macos-latest
+          - os: macos-15
             target: mac
             arch: arm64
           - os: windows-latest
