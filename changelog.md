@@ -295,10 +295,12 @@ Update has been tested on Windows and Linux.
 - Fixed Frame Interpolation by syncing the display refresh rate to embedded MPV.
 - Fixed Linux and macOS system tray issues, including locating the Linux tray icon next to `app.asar` (#149).
 - Fixed chapter skipping (`Alt+Left` / `Alt+Right` and controller bumpers) not seeking properly (#150).
-- Fixed fullscreen and Picture-in-Picture fullscreen transitions on macOS (fixes #151).
+- Fixed fullscreen, Picture-in-Picture fullscreen transitions, and remembering fullscreen state between launches on macOS (fixes #151, #154).
 - Fixed embedded MPV failing to load streams with a resume/start position on older bundled libmpv versions, such as the Linux AppImage (fixes #153).
+- Fixed Linux embedded MPV falling back to software rendering (causing blown-out HDR) on Intel Iris Xe / Mesa by querying renderable DMA-BUF modifiers and falling back to linear buffers per format via `electron-libmpv` 1.2.6 (fixes #155).
+- Fixed the Stats for Nerds overlay and diagnostics reporting disabled `hwdec` values (`no`/`none`) as active hardware decoding instead of software.
 - Fixed playback stutter when adjusting volume with keyboard Arrow Up/Down or controller D-pad Up/Down during playback.
 - Improved embedded MPV playback smoothness, stream switching, thumbnail previews, Windows HDR fallback handling, and hardware decoding reliability (including better fallback handling on Linux and software decoding).
-- Improved controller navigation (including closing player drawers/sidebars in fullscreen without exiting fullscreen, preventing SDL disconnect crashes, normalizing Linux trigger baselines, and fixing Board scrolling and top-row poster clipping) and reduced idle CPU usage.
+- Improved controller navigation (including closing player drawers/sidebars in fullscreen without exiting fullscreen, preventing SDL disconnect crashes, normalizing Linux trigger baselines, and fixing Board scrolling and top-row poster clipping; fixes #65) and reduced idle CPU usage.
 - Improved subtitle loading (including WebVTT cue settings and episode transitions), external player launching, and Discord Rich Presence reliability.
 - General security, stability, and cleanup improvements across the app, marketplace, plugins, updater, and downloads.
