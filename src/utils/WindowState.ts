@@ -2,7 +2,7 @@ import { app, BrowserWindow, Rectangle, screen } from "electron";
 import { join } from "path";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { getLogger } from "./logger";
-import { isWindowFullscreen, onWindowFullscreenChange } from "./WindowFullscreen";
+import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from "./WindowFullscreen";
 
 const logger = getLogger("WindowState");
 
@@ -44,11 +44,12 @@ export class WindowStateManager {
 			window.maximize();
 		}
 		
-		if (process.platform === "darwin") {
-			if (this.state.isFullScreen) {
-				this.state.isFullScreen = false;
-				this.saveState();
-			}
+		const restoreDarwinFullScreen = process.platform === "darwin" && this.state.isFullScreen;
+		if (restoreDarwinFullScreen) {
+			// Forget the saved fullscreen state until the window is actually fullscreen again, so a
+			// crash while entering it can't repeat on every launch (#145).
+			this.state.isFullScreen = false;
+			this.saveState();
 		} else if (this.state.isFullScreen) {
 			window.setFullScreen(true);
 		}
@@ -68,7 +69,7 @@ export class WindowStateManager {
 			}
 			
 			this.state.isMaximized = window.isMaximized();
-			this.state.isFullScreen = process.platform === "darwin" ? false : fullScreen;
+			this.state.isFullScreen = fullScreen;
 		};
 		
 		const triggerSave = () => {
@@ -95,6 +96,12 @@ export class WindowStateManager {
 			}
 			this.saveState();
 		});
+		
+		if (restoreDarwinFullScreen) {
+			// Picks native or simple fullscreen depending on the window type. Runs after the
+			// listeners above are attached so the restored state gets saved again.
+			setWindowFullscreen(window, true);
+		}
 	}
 	
 	private loadState(): WindowStateData {
