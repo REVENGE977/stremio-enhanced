@@ -164,6 +164,12 @@ function getShaderActivityStatus(stats: PlaybackStats, scale: number | null): Sh
     };
 }
 
+function isHwdecActive(hwdec?: string | null): boolean {
+    if (!hwdec) return false;
+    const lower = hwdec.trim().toLowerCase();
+    return lower.length > 0 && lower !== 'no' && lower !== 'none';
+}
+
 function formatPlainDiagnostics(stats: PlaybackStats): string {
     const res = stats.width && stats.height ? `${stats.width}x${stats.height}` : 'Unknown';
     const outRes = stats.outputWidth && stats.outputHeight
@@ -172,13 +178,14 @@ function formatPlainDiagnostics(stats: PlaybackStats): string {
     const scale = computeVideoScaleFactor(stats);
     const scaleLabel = scale !== null ? ` (${scale.toFixed(2)}x)` : '';
     const hdr = isHdrStream(stats) ? 'HDR' : 'SDR';
+    const hwdecActive = isHwdecActive(stats.hwdecCurrent);
     const shaders = stats.activeShaders && stats.activeShaders.length > 0 ? stats.activeShaders.join(', ') : 'None';
     const shaderStatus = getShaderActivityStatus(stats, scale);
     return [
         `Title: ${stats.mediaTitle || 'N/A'}`,
         `Video: ${stats.videoCodec || 'N/A'} | ${res} -> ${outRes}${scaleLabel} | ${formatFps(stats.estimatedVfFps || stats.containerFps)} fps | ${formatBitrate(stats.videoBitrate)}`,
         `Color/HDR: ${hdr} (${stats.colorPrimaries || '?'} / ${stats.colorGamma || '?'} / ${stats.pixelFormat || '?'})`,
-        `HWDEC: ${stats.hwdecCurrent || 'software'} | Display FPS: ${formatFps(stats.displayFps)}`,
+        `HWDEC: ${hwdecActive ? stats.hwdecCurrent : 'software'} | Display FPS: ${formatFps(stats.displayFps)}`,
         `Audio: ${stats.audioCodec || 'N/A'} | ${stats.audioChannels || '?'} | ${stats.audioSampleRate ? `${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : '?'} | ${formatBitrate(stats.audioBitrate)}`,
         `Sync/Drops: A/V ${stats.avsync !== null && stats.avsync !== undefined ? `${(stats.avsync * 1000).toFixed(1)} ms` : 'N/A'} | Dropped ${stats.droppedFrames ?? 0} (dec ${stats.decoderDroppedFrames ?? 0})`,
         `Buffer: ${stats.cacheDuration !== null && stats.cacheDuration !== undefined ? `${stats.cacheDuration.toFixed(1)}s` : 'N/A'} | Speed ${formatRate(stats.cacheSpeed)}`,
@@ -263,7 +270,8 @@ function renderHud(stats: PlaybackStats): void {
         : (stats.dwidth && stats.dheight ? `${stats.dwidth}x${stats.dheight}` : resText);
     const scale = computeVideoScaleFactor(stats);
     const scaleText = scale !== null ? ` (${scale.toFixed(2)}x)` : '';
-    const hwdec = stats.hwdecCurrent || 'sw (none)';
+    const hwdecActive = isHwdecActive(stats.hwdecCurrent);
+    const hwdec = hwdecActive ? stats.hwdecCurrent! : 'sw (none)';
     const shaderLabel =
         stats.activeShaders && stats.activeShaders.length > 0
             ? `${getActiveShaderPresetName()} (${stats.activeShaders.length})`
@@ -291,8 +299,8 @@ function renderHud(stats: PlaybackStats): void {
     refs.badgeHdr.style.color = hdr ? '#fcd34d' : '#d4d4d8';
     refs.badgeCodec.textContent = (stats.videoCodec || 'unknown').toUpperCase();
     refs.badgeHwdec.textContent = `HWDEC: ${hwdec}`;
-    refs.badgeHwdec.style.background = stats.hwdecCurrent ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.09)';
-    refs.badgeHwdec.style.color = stats.hwdecCurrent ? '#86efac' : '#d4d4d8';
+    refs.badgeHwdec.style.background = hwdecActive ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.09)';
+    refs.badgeHwdec.style.color = hwdecActive ? '#86efac' : '#d4d4d8';
 
     refs.rowVideo.textContent = `${resText} → ${outText}${scaleText} • ${formatFps(stats.estimatedVfFps || stats.containerFps)}/${formatFps(stats.displayFps)} fps • ${formatBitrate(stats.videoBitrate)}`;
     refs.rowColor.textContent = `${stats.colorPrimaries || '—'} / ${stats.colorGamma || '—'} / ${stats.pixelFormat || '—'}${stats.sigPeak ? ` (${stats.sigPeak.toFixed(1)}x)` : ''}`;
