@@ -262,6 +262,8 @@ If you'd like to go the extra mile, you can also support me by sponsoring the pr
 ## 🔗 Related Projects
 If you are interested in this project, check out my Rust forks of [stremio-linux-shell](https://github.com/REVENGE977/stremio-linux-shell), [stremio-shell-ng](https://github.com/REVENGE977/stremio-shell-ng) and [stremio-shell-ng-macos](https://github.com/REVENGE977/stremio-shell-ng-macos).
 
+This project embeds mpv using [electron-libmpv](https://github.com/REVENGE977/electron-libmpv)
+
 ## 🚨 Important Notice
 **This project is not affiliated in any way with Stremio.**
 
