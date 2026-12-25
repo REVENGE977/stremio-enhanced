@@ -269,9 +269,25 @@ jobs:
         run: |
           mkdir -p prepared-artifacts
 
-          # Move setup file (e.g., .exe)
+          # Move setup & portable .exe files. Tag x64 with "-x64" and arm64 with "arm64 "
+          # BEFORE the version number so they never collide AND x64 always sorts before arm64
+          # alphabetically ('1' < 'a'), keeping v1.3.0/v1.3.1's updater picking x64 first.
           if (Test-Path "release-builds/*.exe") {
-              Move-Item "release-builds/*.exe" "prepared-artifacts/"
+              Get-ChildItem "release-builds/*.exe" | ForEach-Object {
+                  $destName = $_.Name
+                  if ("${{ matrix.arch }}" -eq "arm64") {
+                      if ($destName -match '^(.+? Setup )(\d.*)$') {
+                          $destName = "$($Matches[1])arm64 $($Matches[2])"
+                      } elseif ($destName -match '^(.+? )(\d.*)$') {
+                          $destName = "$($Matches[1])arm64 $($Matches[2])"
+                      } else {
+                          $destName = "$($_.BaseName)-arm64$($_.Extension)"
+                      }
+                  } elseif ("${{ matrix.arch }}" -eq "x64") {
+                      $destName = "$($_.BaseName)-x64$($_.Extension)"
+                  }
+                  Move-Item $_.FullName (Join-Path "prepared-artifacts" $destName)
+              }
           }
 
           # Compress unpacked folder
