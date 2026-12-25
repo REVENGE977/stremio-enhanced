@@ -79,9 +79,21 @@ function applyRadialDeadzone(x: number, y: number, deadzone: number): { x: numbe
     return { x: (x / mag) * scaled, y: (y / mag) * scaled };
 }
 
+const HAS_CHECK_VISIBILITY = typeof Element !== "undefined" && typeof Element.prototype.checkVisibility === "function";
+const CHECK_VISIBILITY_OPTS = {
+    checkOpacity: true,
+    checkVisibilityCSS: true,
+    opacityProperty: true,
+    visibilityProperty: true,
+} as unknown as CheckVisibilityOptions;
+
 function isElementVisible(el: Element | null): boolean {
     if (!el || !el.isConnected) return false;
-    if (el.getClientRects().length === 0) return false;
+    if (HAS_CHECK_VISIBILITY) {
+        if (!el.checkVisibility(CHECK_VISIBILITY_OPTS)) return false;
+    } else if (el.getClientRects().length === 0) {
+        return false;
+    }
     const style = window.getComputedStyle(el);
     if (
         style.display === "none" ||
@@ -103,17 +115,19 @@ function isElementVisible(el: Element | null): boolean {
     ) {
         return false;
     }
-    let anc = el.parentElement;
-    while (anc && anc !== document.documentElement) {
-        const ancStyle = window.getComputedStyle(anc);
-        if (
-            ancStyle.display === "none" ||
-            ancStyle.visibility === "hidden" ||
-            parseFloat(ancStyle.opacity) <= 0.05
-        ) {
-            return false;
+    if (!HAS_CHECK_VISIBILITY) {
+        let anc = el.parentElement;
+        while (anc && anc !== document.documentElement) {
+            const ancStyle = window.getComputedStyle(anc);
+            if (
+                ancStyle.display === "none" ||
+                ancStyle.visibility === "hidden" ||
+                parseFloat(ancStyle.opacity) <= 0.05
+            ) {
+                return false;
+            }
+            anc = anc.parentElement;
         }
-        anc = anc.parentElement;
     }
     return true;
 }

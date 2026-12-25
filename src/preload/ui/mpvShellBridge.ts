@@ -39,7 +39,6 @@ let mainWorldCallback: ((message: string) => void) | null = null;
 let canvasEl: HTMLCanvasElement | null = null;
 let ctx2d: CanvasRenderingContext2D | null = null;
 let cachedSwImageData: ImageData | null = null;
-let cachedSwUint32: Uint32Array | null = null;
 let gpuState: WebGpuState | null = null;
 let gpuInitAttempted = false;
 let webGpuUnavailable = false;
@@ -51,6 +50,23 @@ let lastSentHdr: boolean | null = null;
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 let activeStream = false;
 let canvasVisible = false;
+let inPlayerRouteCache = false;
+let cachedPoolKey = '';
+const cachedSharedSlots = new Map<number, Electron.SharedTextureImportedSubtle>();
+
+function clearCachedSharedSlots(): void {
+    if (cachedSharedSlots.size > 0) {
+        for (const importedSubtle of cachedSharedSlots.values()) {
+            try {
+                importedSubtle.release();
+            } catch {
+                // Already released
+            }
+        }
+        cachedSharedSlots.clear();
+    }
+    cachedPoolKey = '';
+}
 
 function getPlatformIpcKey(): string {
     if (process.platform === 'win32') return 'WIN';
@@ -58,9 +74,16 @@ function getPlatformIpcKey(): string {
     return 'LINUX';
 }
 
+function refreshPlayerRouteCache(): boolean {
+    const hash = window.location.hash || '';
+    inPlayerRouteCache = hash.startsWith('#/player') || hash.includes('/player/');
+    return inPlayerRouteCache;
+}
+
 export function isPlayerRoute(): boolean {
     const hash = window.location.hash || '';
-    return hash.startsWith('#/player') || hash.includes('/player/');
+    inPlayerRouteCache = hash.startsWith('#/player') || hash.includes('/player/');
+    return inPlayerRouteCache;
 }
 
 function isDisplayHdrCapable(): boolean {
@@ -114,7 +137,7 @@ export function updateCanvasVisibility(): void {
 }
 
 function ensureCanvas(): HTMLCanvasElement | null {
-    if (canvasEl && document.contains(canvasEl)) return canvasEl;
+    if (canvasEl && canvasEl.isConnected) return canvasEl;
     if (!document.body) return null;
 
     let existing = document.getElementById(CANVAS_ID) as HTMLCanvasElement | null;
@@ -346,7 +369,6 @@ function recreateCanvas(): HTMLCanvasElement | null {
     }
     ctx2d = null;
     cachedSwImageData = null;
-    cachedSwUint32 = null;
     gpuState = null;
     gpuInitAttempted = false;
     gpuInitPromise = null;
@@ -437,21 +459,20 @@ async function renderSharedVideoFrame(frame: VideoFrame, meta?: SharedTextureMet
 }
 
 function renderSoftwareFrame(payload: SoftwareFramePayload): void {
-    if (!isPlayerRoute()) return;
-    const canvas = ensureCanvas();
-    if (!canvas) return;
+    if (!inPlayerRouteCache && !refreshPlayerRouteCache()) return;
+    let swCanvas = ensureCanvas();
+    if (!swCanvas) return;
 
     activeStream = true;
-    canvasVisible = true;
-    if (canvas.style.display === 'none') {
-        canvas.style.display = 'block';
+    if (!canvasVisible) {
+        canvasVisible = true;
+        swCanvas.style.display = 'block';
     }
 
     if (gpuState || gpuInitPromise) {
-        recreateCanvas();
+        swCanvas = recreateCanvas();
+        if (!swCanvas) return;
     }
-    const swCanvas = ensureCanvas();
-    if (!swCanvas) return;
 
     if (!ctx2d) {
         ctx2d = swCanvas.getContext('2d', { alpha: false });
@@ -473,26 +494,23 @@ function renderSoftwareFrame(payload: SoftwareFramePayload): void {
         swCanvas.width = width;
         swCanvas.height = height;
     }
-    if (!cachedSwImageData || cachedSwImageData.width !== width || cachedSwImageData.height !== height) {
-        cachedSwImageData = ctx2d.createImageData(width, height);
-        cachedSwUint32 = new Uint32Array(cachedSwImageData.data.buffer);
-    }
-    const pixels = cachedSwImageData.data;
-    if (stride === expectedRowBytes) {
-        pixels.set(buffer.subarray(0, expectedRowBytes * height));
-    } else {
-        for (let y = 0; y < height; y++) {
-            const srcStart = y * stride;
-            pixels.set(buffer.subarray(srcStart, srcStart + expectedRowBytes), y * expectedRowBytes);
-        }
-    }
-    // rgb0 leaves the 4th byte undefined; force opaque alpha via 32-bit view (zero per-frame allocations).
-    if (cachedSwUint32) {
-        for (let i = 0; i < cachedSwUint32.length; i++) {
-            cachedSwUint32[i] |= 0xff000000;
-        }
+
+    // SoftwareRenderBackend already guarantees opaque 0xFF alpha (both rgba and rgb0 paths)
+    // and our 2D canvas is opaque (alpha: false), so zero per-pixel JS alpha pass is needed.
+    if (stride === expectedRowBytes && buffer.buffer instanceof ArrayBuffer) {
+        const clamped = new Uint8ClampedArray(buffer.buffer, buffer.byteOffset, expectedRowBytes * height);
+        ctx2d.putImageData(new ImageData(clamped, width, height), 0, 0);
+        return;
     }
 
+    if (!cachedSwImageData || cachedSwImageData.width !== width || cachedSwImageData.height !== height) {
+        cachedSwImageData = ctx2d.createImageData(width, height);
+    }
+    const pixels = cachedSwImageData.data;
+    for (let y = 0; y < height; y++) {
+        const srcStart = y * stride;
+        pixels.set(buffer.subarray(srcStart, srcStart + expectedRowBytes), y * expectedRowBytes);
+    }
     ctx2d.putImageData(cachedSwImageData, 0, 0);
 }
 
@@ -676,7 +694,125 @@ export function setupMpvShellBridge(): boolean {
         })();
     `).catch(() => {});
 
-    // Receive zero-copy shared texture transfers over standard IPC (avoids sendSharedTexture breaking webContents.send in Electron 45).
+    // Persistent 3-slot shared texture pool: finish transfer ONCE per surface generation instead of per frame.
+    ipcRenderer.on(
+        ENHANCED_API.MPV.SHARED_TEXTURE_SLOT_REGISTER,
+        (_event, payload: { poolKey: string; generation: number; slotId: number; transfer: any; meta?: SharedTextureMeta }) => {
+            if (!(sharedTexture?.subtle && typeof sharedTexture.subtle.finishTransferSharedTexture === 'function' && payload?.transfer)) {
+                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ERROR, -1, 'sharedTexture.subtle.finishTransferSharedTexture unavailable', true);
+                return;
+            }
+            try {
+                if (payload.poolKey !== cachedPoolKey) {
+                    clearCachedSharedSlots();
+                    cachedPoolKey = payload.poolKey;
+                }
+                const prev = cachedSharedSlots.get(payload.slotId);
+                if (prev) {
+                    try { prev.release(); } catch { /* ignore */ }
+                }
+                const importedSubtle = sharedTexture.subtle.finishTransferSharedTexture(payload.transfer);
+                cachedSharedSlots.set(payload.slotId, importedSubtle);
+                let syncToken: any = null;
+                try {
+                    syncToken = importedSubtle.getFrameCreationSyncToken();
+                } catch {
+                    // Optional sync token
+                }
+                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_SLOT_ACK, payload.poolKey, payload.slotId, syncToken);
+            } catch (err) {
+                console.error('[MpvShellBridge] Persistent slot registration error:', err);
+                clearCachedSharedSlots();
+                ipcRenderer.send(
+                    ENHANCED_API.MPV.SHARED_TEXTURE_ERROR,
+                    -1,
+                    err instanceof Error ? err.message : String(err),
+                    true
+                );
+            }
+        }
+    );
+
+    ipcRenderer.on(ENHANCED_API.MPV.SHARED_TEXTURE_POOL_CLEAR, () => {
+        clearCachedSharedSlots();
+    });
+
+    ipcRenderer.on(
+        ENHANCED_API.MPV.SHARED_TEXTURE_FRAME_SLOT,
+        (_event, payload: { frameId: number; poolKey: string; slotId: number; hdr?: boolean; width?: number; height?: number }) => {
+            if (!inPlayerRouteCache && !refreshPlayerRouteCache()) {
+                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ACK, payload?.frameId, null);
+                return;
+            }
+            if (!payload || payload.poolKey !== cachedPoolKey) {
+                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ACK, payload?.frameId, null);
+                return;
+            }
+            const importedSubtle = cachedSharedSlots.get(payload.slotId);
+            if (!importedSubtle) {
+                ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ACK, payload.frameId, null);
+                return;
+            }
+
+            let videoFrame: VideoFrame | null = null;
+            const finishSlot = (err?: unknown) => {
+                if (videoFrame) {
+                    try { videoFrame.close(); } catch { /* ignore */ }
+                }
+                if (err !== undefined) {
+                    console.error('[MpvShellBridge] Persistent slot frame error:', err);
+                    ipcRenderer.send(
+                        ENHANCED_API.MPV.SHARED_TEXTURE_ERROR,
+                        payload.frameId,
+                        err instanceof Error ? err.message : String(err),
+                        true
+                    );
+                } else {
+                    ipcRenderer.send(ENHANCED_API.MPV.SHARED_TEXTURE_ACK, payload.frameId, null);
+                }
+            };
+
+            try {
+                videoFrame = importedSubtle.getVideoFrame();
+                const wantWebGpu = Boolean(payload.hdr) && process.platform === 'win32' && !webGpuUnavailable;
+                if (!wantWebGpu && !gpuState && !gpuInitPromise) {
+                    const canvas = ensureCanvas();
+                    if (canvas) {
+                        activeStream = true;
+                        if (!canvasVisible) {
+                            canvasVisible = true;
+                            canvas.style.display = 'block';
+                        }
+                        drawVideoFrame2D(canvas, videoFrame!);
+                    }
+                    finishSlot();
+                    return;
+                }
+                if (wantWebGpu && gpuState && gpuState.canvas === canvasEl && gpuState.hdr) {
+                    activeStream = true;
+                    if (!canvasVisible) {
+                        canvasVisible = true;
+                        gpuState.canvas.style.display = 'block';
+                    }
+                    drawVideoFrameWebGpu(gpuState, videoFrame!);
+                    finishSlot();
+                    return;
+                }
+                if (wantWebGpu && gpuInitPromise) {
+                    finishSlot();
+                    return;
+                }
+                renderSharedVideoFrame(videoFrame!, { hdr: payload.hdr, width: payload.width, height: payload.height }).then(
+                    () => finishSlot(),
+                    (err) => finishSlot(err)
+                );
+            } catch (err) {
+                finishSlot(err);
+            }
+        }
+    );
+
+    // Legacy per-frame shared texture receiver (fallback if persistent slot pool is ever disabled).
     ipcRenderer.on(ENHANCED_API.MPV.SHARED_TEXTURE_FRAME, (_event, payload: { frameId: number; transfer: any; meta?: SharedTextureMeta }) => {
         const finalize = (importedSubtle: any, videoFrame: VideoFrame | null, syncToken: any, err?: unknown) => {
             if (videoFrame) {
@@ -770,11 +906,16 @@ export function setupMpvShellBridge(): boolean {
         }
     });
 
+    let rendererReadySent = false;
     const mountAndSync = () => {
+        refreshPlayerRouteCache();
         ensureCanvas();
         updateCanvasVisibility();
         syncViewportSize(true);
-        ipcRenderer.send(ENHANCED_API.MPV.RENDERER_READY, true);
+        if (!rendererReadySent) {
+            rendererReadySent = true;
+            ipcRenderer.send(ENHANCED_API.MPV.RENDERER_READY, true);
+        }
     };
 
     if (document.readyState === 'loading') {
@@ -786,14 +927,17 @@ export function setupMpvShellBridge(): boolean {
     window.addEventListener('load', mountAndSync);
     window.addEventListener('resize', () => syncViewportSize(false));
     window.addEventListener('hashchange', () => {
+        refreshPlayerRouteCache();
         updateCanvasVisibility();
-        if (isPlayerRoute()) syncViewportSize(true);
+        if (inPlayerRouteCache) syncViewportSize(true);
     });
     window.addEventListener('popstate', () => {
+        refreshPlayerRouteCache();
         updateCanvasVisibility();
-        if (isPlayerRoute()) syncViewportSize(true);
+        if (inPlayerRouteCache) syncViewportSize(true);
     });
     window.addEventListener('beforeunload', () => {
+        clearCachedSharedSlots();
         ipcRenderer.send(ENHANCED_API.MPV.RENDERER_READY, false);
     });
 

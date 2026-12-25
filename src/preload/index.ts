@@ -262,19 +262,24 @@ window.addEventListener("load", () => {
         isTransparencyEnabled = status;
         if (isTransparencyEnabled) {
             let titleBarRaf: number | null = null;
+            let cachedTitleBar: Element | null = null;
             const observer = new MutationObserver(() => {
-                if (location.hash.startsWith('#/player') && document.querySelector('.title-bar')) {
-                    return;
+                if (location.hash.startsWith('#/player')) {
+                    if (cachedTitleBar && cachedTitleBar.isConnected) return;
+                    cachedTitleBar = document.querySelector('.title-bar');
+                    if (cachedTitleBar) return;
                 }
                 if (titleBarRaf !== null) return;
                 titleBarRaf = requestAnimationFrame(() => {
                     titleBarRaf = null;
                     addTitleBar();
+                    cachedTitleBar = document.querySelector('.title-bar');
                 });
             });
             const root = document.getElementById('app') || document.body;
             observer.observe(root, { childList: true, subtree: true });
             addTitleBar();
+            cachedTitleBar = document.querySelector('.title-bar');
         }
     }).catch(console.error);
 });

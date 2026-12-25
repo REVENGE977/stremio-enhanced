@@ -26,6 +26,11 @@ let timeEl: HTMLDivElement | null = null;
 
 let isVisible = false;
 let draggingSlider: HTMLElement | null = null;
+let cachedBridgeVideo: HTMLVideoElement | null = null;
+let cachedSeekSlider: HTMLElement | null = null;
+let cachedSeekContainer: HTMLElement | null = null;
+let cachedPlayerContainer: HTMLElement | null = null;
+let lastSeekSliderLookupAt = 0;
 let lastHoveredTime = -1;
 let lastPreviewWidth = NORMAL_PREVIEW_WIDTH;
 let lastRequestSentAt = 0;
@@ -96,14 +101,22 @@ export function syncThumbnailPreviewToggle(): void {
     toggle.setAttribute('aria-checked', previewEnabled ? 'true' : 'false');
 }
 
+function getBridgeVideo(): HTMLVideoElement | null {
+    if (cachedBridgeVideo && cachedBridgeVideo.isConnected) {
+        return cachedBridgeVideo;
+    }
+    cachedBridgeVideo = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
+    return cachedBridgeVideo;
+}
+
 function getDurationSeconds(): number {
-    const bridge = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
+    const bridge = getBridgeVideo();
     const bridgeDur = Number(bridge?.duration || 0);
     return Number.isFinite(bridgeDur) && bridgeDur > 0 ? bridgeDur : 0;
 }
 
 function getCurrentStreamKey(): string {
-    const bridge = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
+    const bridge = getBridgeVideo();
     return bridge?.src || bridge?.getAttribute('src') || '';
 }
 
@@ -227,8 +240,10 @@ function ensurePreviewElement(): void {
         previewEl.appendChild(timeEl);
     }
 
-    const playerContainer = document.querySelector<HTMLElement>('[class*="player-container"]');
-    const targetParent = playerContainer || document.body;
+    if (!cachedPlayerContainer || !cachedPlayerContainer.isConnected) {
+        cachedPlayerContainer = document.querySelector<HTMLElement>('[class*="player-container"]');
+    }
+    const targetParent = cachedPlayerContainer || document.body;
     if (targetParent && previewEl.parentElement !== targetParent) {
         targetParent.appendChild(previewEl);
     }
@@ -286,15 +301,47 @@ function dispatchThumbnailRequest(time: number, maxWidth: number): void {
     }
 }
 
-function findSeekSlider(target: EventTarget | null): HTMLElement | null {
+function findSeekSlider(target: EventTarget | null, forceLookup = false): HTMLElement | null {
     if (!(target instanceof Element)) return null;
-    return target.closest<HTMLElement>('[class*="seek-bar-container-"] [class*="slider-container-"]');
+    // Fast O(1) hit/miss check against the cached seek slider avoids running a compound
+    // .closest('[class*="seek-bar-container-"] [class*="slider-container-"]') walk on every pointermove.
+    if (cachedSeekSlider && cachedSeekSlider.isConnected) {
+        if (target === cachedSeekSlider || cachedSeekSlider.contains(target)) {
+            return cachedSeekSlider;
+        }
+        return null;
+    }
+
+    const now = performance.now();
+    if (forceLookup || now - lastSeekSliderLookupAt >= 250) {
+        lastSeekSliderLookupAt = now;
+        const found = document.querySelector<HTMLElement>('[class*="seek-bar-container-"] [class*="slider-container-"]');
+        if (found) {
+            cachedSeekSlider = found;
+            cachedSeekContainer = found.closest<HTMLElement>('[class*="seek-bar-container-"]');
+            if (target === found || found.contains(target)) {
+                return found;
+            }
+            return null;
+        }
+    }
+
+    if (!forceLookup) return null;
+    const slider = target.closest<HTMLElement>('[class*="seek-bar-container-"] [class*="slider-container-"]');
+    if (slider) {
+        cachedSeekSlider = slider;
+        cachedSeekContainer = slider.closest<HTMLElement>('[class*="seek-bar-container-"]');
+    }
+    return slider;
 }
 
 function isLiveSeekBar(slider: HTMLElement): boolean {
     if (slider.classList.contains('disabled')) return true;
-    const seekContainer = slider.closest('[class*="seek-bar-container-"]');
+    const seekContainer = (slider === cachedSeekSlider && cachedSeekContainer && cachedSeekContainer.isConnected)
+        ? cachedSeekContainer
+        : slider.closest<HTMLElement>('[class*="seek-bar-container-"]');
     if (!seekContainer) return true;
+    if (slider === cachedSeekSlider) cachedSeekContainer = seekContainer;
     return seekContainer.querySelector('[class*="live-badge-layer-"]') !== null;
 }
 
@@ -438,7 +485,7 @@ export function setupThumbnailPreview(): void {
 
     document.addEventListener('pointerdown', (e: PointerEvent) => {
         if (e.button !== 0 || (!inPlayerRoute && !updateInPlayerRoute())) return;
-        const slider = findSeekSlider(e.target);
+        const slider = findSeekSlider(e.target, true);
         if (slider) {
             draggingSlider = slider;
             updatePreviewAtPointer(slider, e.clientX);
@@ -490,6 +537,10 @@ export function setupThumbnailPreview(): void {
     });
 
     const onRouteChange = () => {
+        cachedSeekSlider = null;
+        cachedSeekContainer = null;
+        cachedPlayerContainer = null;
+        lastSeekSliderLookupAt = 0;
         if (!updateInPlayerRoute()) {
             draggingSlider = null;
             hidePreview();

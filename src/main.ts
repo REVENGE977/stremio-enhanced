@@ -314,35 +314,8 @@ app.on("ready", async () => {
         logger.error("Failed to create necessary directories: " + err);
     }
 
-    if (!process.argv.includes("--no-stremio-server")) {
-        if (!await StremioService.isProcessRunning()) {
-            const platform = process.platform;
-
-            // If the user is on Windows, give the option to either use Stremio Service or server.js
-            if (platform === "win32") {
-                if (existsSync(useStremioServiceFlagPath)) {
-                    await useStremioService();
-                } else if (existsSync(useServerJSFlagPath)) {
-                    await useServerJS();
-                } else {
-                    await chooseStreamingServer();
-                }
-                // For macOS and Linux, just give the instruction to use server.js
-            } else if (platform === "darwin" || platform === "linux") {
-                await useServerJS();
-            }
-        } else {
-            logger.info("Stremio Service is already running.");
-        }
-    } else logger.info("Launching without Stremio streaming server.");
-
-    // Start local subtitle encoding proxy before creating the window or mpv commands.
-    await subtitleProxyController.start();
-
-    // Initialize embedded libmpv & IPC BEFORE creating the BrowserWindow so preload detects ShellVideo immediately.
-    await mpvPlayerController.init(userDataPath);
+    // Register all IPC handlers immediately so the renderer can talk to main as soon as it boots.
     mpvPlayerController.initIPC();
-
     setupPluginSettingsAPI();
     setupPluginAlertAPI();
     setupServiceController(userDataPath);
@@ -352,7 +325,6 @@ app.on("ready", async () => {
     });
     setupMacApplicationMenu();
     pipController.initIPC();
-    createWindow();
     if (transparencyEnabled) initWindowControlsIPC();
     setupWindowTransparency(transparencyFlagPath);
     gpuController.initIPC(userDataPath);
@@ -360,19 +332,52 @@ app.on("ready", async () => {
     downloadController.initIPC();
     gamepadController.initIPC(() => mainWindow);
 
+    // Kick off local subtitle proxy and off-thread embedded libmpv initialization concurrently.
+    // BrowserWindow creation does NOT block on libmpv init (IS_AVAILABLE awaits initPromise if
+    // preload arrives early), allowing Chromium + web.stremio.com to boot in parallel with libmpv.
+    void subtitleProxyController.start();
+    void mpvPlayerController.init(userDataPath);
+
+    const noStreamingServer = process.argv.includes("--no-stremio-server");
+    const needsFirstRunServerChoice =
+        !noStreamingServer &&
+        process.platform === "win32" &&
+        !existsSync(useStremioServiceFlagPath) &&
+        !existsSync(useServerJSFlagPath);
+
+    if (noStreamingServer) {
+        logger.info("Launching without Stremio streaming server.");
+    } else if (needsFirstRunServerChoice) {
+        if (!await isStreamingServerRunningFast()) {
+            await chooseStreamingServer();
+        } else {
+            logger.info("Stremio Service is already running.");
+        }
+    } else {
+        void ensureStreamingServerStarted().catch((err) => {
+            logger.error("Failed to start streaming server: " + err);
+        });
+    }
+
+    createWindow();
+
     // macOS: protocol URLs are sent via 'open-url'
     app.on('open-url', (event, url) => {
         event.preventDefault();
-        handleStremioURL(url);
+        void handleStremioURL(url);
     });
 
-    if (!process.env.FLATPAK_ID && !app.isDefaultProtocolClient('stremio')) {
-        app.setAsDefaultProtocolClient('stremio');
+    if (!process.env.FLATPAK_ID) {
+        setImmediate(() => {
+            if (!app.isDefaultProtocolClient('stremio')) {
+                app.setAsDefaultProtocolClient('stremio');
+            }
+        });
     }
 
     // Handle any URL passed on first launch (Windows/Linux)
     const launchUrl = process.argv.find(arg => arg.startsWith('stremio://'));
-    if (launchUrl) handleStremioURL(launchUrl);
+    if (launchUrl) void handleStremioURL(launchUrl);
 
     app.on("activate", () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -383,6 +388,33 @@ app.on("ready", async () => {
         }
     });
 });
+
+async function isStreamingServerRunningFast(): Promise<boolean> {
+    // Fast loopback HTTP probe (~1-2ms) avoids spawning tasklist.exe (~200ms) when server is already up.
+    if (await StreamingServer.isOnline(400)) {
+        return true;
+    }
+    return StremioService.isProcessRunning();
+}
+
+async function ensureStreamingServerStarted(): Promise<void> {
+    if (await isStreamingServerRunningFast()) {
+        logger.info("Stremio Service is already running.");
+        return;
+    }
+    const platform = process.platform;
+    if (platform === "win32") {
+        if (existsSync(useStremioServiceFlagPath)) {
+            await useStremioService();
+        } else if (existsSync(useServerJSFlagPath)) {
+            await useServerJS();
+        } else {
+            await chooseStreamingServer();
+        }
+    } else if (platform === "darwin" || platform === "linux") {
+        await useServerJS();
+    }
+}
 
 // Handle the choice of streaming server on Windows. This is only used for Windows. macOS and Linux will always use server.js to avoid problems.
 async function chooseStreamingServer() {
@@ -409,37 +441,61 @@ async function chooseStreamingServer() {
     }
 }
 
-async function useServerJS() {
-    // Check for server.js updates from Cargo.toml first
+async function promptServerJsUpdate(restartAfter: boolean): Promise<void> {
     const updateRequested = await StreamingServer.checkServerJsUpdate();
-    if (updateRequested) {
-        const serverDir = StreamingServer.getStreamingServerDir();
-        const downloadUrl = StreamingServer.latestServerJsUrl || SERVER_JS_URL;
-        let finishedUpdatePrompt = false;
-        while (!finishedUpdatePrompt) {
-            const result = await Helpers.showAlert(
-                "info",
-                "Update Streaming Server",
-                `To update the streaming server, download the new server.js and replace the existing file:\n\n` +
-                `1. Download server.js from:\n${downloadUrl}\n\n` +
-                `2. Right click the page, select "Save As", and save it as "server.js".\n\n` +
-                `3. Replace the file in:\n${serverDir}\n\n` +
-                `Click "Done" once replaced, or "Skip for now" to continue with your current server.js.`,
-                ["Open Folder", "Download", "Done", "Skip for now"]
-            );
-            if (result === 0) {
-                StreamingServer.openStreamingServerDir();
-            } else if (result === 1) {
-                shell.openExternal(downloadUrl);
-            } else if (result === 2) {
-                finishedUpdatePrompt = true;
-            } else {
-                // User skipped replacing server.js; keep existing version.txt
-                StreamingServer.prepareServerUpdate("");
-                finishedUpdatePrompt = true;
-            }
+    if (!updateRequested) return;
+
+    if (restartAfter && StreamingServer.isManagedProcessRunning()) {
+        StreamingServer.stop();
+    }
+
+    const serverDir = StreamingServer.getStreamingServerDir();
+    const downloadUrl = StreamingServer.latestServerJsUrl || SERVER_JS_URL;
+    let finishedUpdatePrompt = false;
+    while (!finishedUpdatePrompt) {
+        const result = await Helpers.showAlert(
+            "info",
+            "Update Streaming Server",
+            `To update the streaming server, download the new server.js and replace the existing file:\n\n` +
+            `1. Download server.js from:\n${downloadUrl}\n\n` +
+            `2. Right click the page, select "Save As", and save it as "server.js".\n\n` +
+            `3. Replace the file in:\n${serverDir}\n\n` +
+            `Click "Done" once replaced, or "Skip for now" to continue with your current server.js.`,
+            ["Open Folder", "Download", "Done", "Skip for now"]
+        );
+        if (result === 0) {
+            StreamingServer.openStreamingServerDir();
+        } else if (result === 1) {
+            shell.openExternal(downloadUrl);
+        } else if (result === 2) {
+            finishedUpdatePrompt = true;
+        } else {
+            // User skipped replacing server.js; keep existing version.txt
+            StreamingServer.prepareServerUpdate("");
+            finishedUpdatePrompt = true;
         }
     }
+
+    if (restartAfter) {
+        StreamingServer.start();
+    }
+}
+
+async function useServerJS() {
+    // Fast path: when server.js and FFmpeg are already present on disk, launch the server
+    // immediately and check GitHub for updates asynchronously in the background so startup
+    // never blocks on a remote HTTPS request.
+    if (StreamingServer.isLocalServerReadyFast()) {
+        logger.info("Running server.js directly...");
+        StreamingServer.start();
+        void promptServerJsUpdate(true).catch((err) => {
+            logger.warn("Background server.js update check failed: " + err);
+        });
+        return;
+    }
+
+    // Check for server.js updates from Cargo.toml first
+    await promptServerJsUpdate(false);
 
     // First, try to ensure streaming server files are available
     logger.info("Checking for streaming server files...");
@@ -601,14 +657,17 @@ app.on('browser-window-created', (_, window) => {
     });
 });
 
-function handleStremioURL(url: string) {
+async function handleStremioURL(url: string) {
     try {
         console.log('Received stremio:// URL:', url);
 
         if (mainWindow && url.endsWith("/manifest.json")) {
             mainWindow.loadURL(URLS.STREMIO_WEB_ADD_ADDON + encodeURIComponent(url));
-        } else if (mpvPlayerController.isAvailable()) {
-            mpvPlayerController.setPendingDeeplink(url);
+        } else {
+            const ready = mpvPlayerController.isAvailable() || await mpvPlayerController.whenInitialized();
+            if (ready) {
+                mpvPlayerController.setPendingDeeplink(url);
+            }
         }
     } catch (err) {
         console.error('Invalid stremio:// URL', err);

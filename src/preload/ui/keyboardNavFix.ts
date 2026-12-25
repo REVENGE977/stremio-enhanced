@@ -82,6 +82,35 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     let lastNavOrigin = null;
     let pendingSpatialTarget = null;
     let lastContentFocus = null;
+    let cachedStyleEl = null;
+    let lastNavBarScanAt = 0;
+    let cachedInterfaceScale = 1;
+    let cachedInterfaceScaleAt = 0;
+    let cachedTopOverlayBottom = 0;
+    let cachedTopOverlayScale = 0;
+    let cachedTopOverlayAt = 0;
+    const reducedMotionQuery = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    const HAS_CHECK_VISIBILITY = typeof Element !== 'undefined' && typeof Element.prototype.checkVisibility === 'function';
+    const CHECK_VISIBILITY_OPTS = {
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+        opacityProperty: true,
+        visibilityProperty: true
+    };
+    const ROUTE_CONTAINERS_LIVE = document.getElementsByClassName('route-container');
+
+    function isInertOrAriaHiddenAncestor(el) {
+        let p = el.parentElement;
+        while (p && p !== document.documentElement) {
+            if (p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') {
+                return true;
+            }
+            p = p.parentElement;
+        }
+        return false;
+    }
 
     function isPlayerRoute() {
         const hash = window.location.hash || '';
@@ -100,11 +129,26 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     }
 
     function getInterfaceScale() {
+        const now = performance.now();
+        if (now - cachedInterfaceScaleAt < 1500) {
+            return cachedInterfaceScale;
+        }
+        cachedInterfaceScaleAt = now;
         const raw = parseFloat(
             window.getComputedStyle(document.documentElement).getPropertyValue('--interface-scale')
         );
-        return Number.isFinite(raw) && raw > 0 ? raw : 1;
+        cachedInterfaceScale = Number.isFinite(raw) && raw > 0 ? raw : 1;
+        return cachedInterfaceScale;
     }
+
+    window.addEventListener('resize', () => {
+        cachedInterfaceScaleAt = 0;
+        cachedTopOverlayAt = 0;
+    }, { passive: true });
+    window.addEventListener('hashchange', () => {
+        lastNavBarScanAt = 0;
+        cachedTopOverlayAt = 0;
+    }, { passive: true });
 
     function toInterfaceRect(rect, scale) {
         if (scale === 1) {
@@ -146,10 +190,8 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     function findHorizontalRowCandidate(origin, row, dir) {
         if (!(origin instanceof Element) || !(row instanceof Element)) return null;
         if (dir !== 'left' && dir !== 'right') return null;
-        const candidates = Array.from(row.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
-            (el) => el !== origin && isCandidateVisibleForSpatialNav(el)
-        );
-        if (!candidates.length) return null;
+        const all = row.querySelectorAll(FOCUSABLE_SELECTOR);
+        if (!all.length) return null;
 
         const originRect = origin.getBoundingClientRect();
         const originCx = originRect.left + originRect.width / 2;
@@ -158,9 +200,11 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         let best = null;
         let bestScore = Infinity;
 
-        for (let i = 0; i < candidates.length; i++) {
-            const el = candidates[i];
-            const r = el.getBoundingClientRect();
+        for (let i = 0; i < all.length; i++) {
+            const el = all[i];
+            if (el === origin) continue;
+            const r = getVisibleRectForSpatialNav(el);
+            if (!r) continue;
             const cx = r.left + r.width / 2;
             const cy = r.top + r.height / 2;
 
@@ -184,44 +228,57 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     }
 
     function isActiveRouteElement(el) {
+        const count = ROUTE_CONTAINERS_LIVE.length;
+        if (count <= 1) return true;
+        const activeRc = ROUTE_CONTAINERS_LIVE[count - 1];
+        if (activeRc.contains(el)) return true;
         const rc = el.closest('.route-container');
         if (!rc || !rc.parentElement) return true;
         return rc === rc.parentElement.lastElementChild;
     }
 
-    function isCandidateVisibleForSpatialNav(el) {
-        if (!(el instanceof Element)) return false;
-        if (!el.isConnected) return false;
-        if (el.hasAttribute('disabled')) return false;
-        if (el.getAttribute('aria-disabled') === 'true') return false;
-        if (el.getAttribute('aria-hidden') === 'true') return false;
-        if (el.closest('[inert], [aria-hidden="true"]')) return false;
-        if (!isActiveRouteElement(el)) return false;
+    function getVisibleRectForSpatialNav(el) {
+        if (!(el instanceof Element)) return null;
+        if (!el.isConnected) return null;
+        if (el.hasAttribute('disabled')) return null;
+        if (el.getAttribute('aria-disabled') === 'true') return null;
+        if (el.getAttribute('aria-hidden') === 'true') return null;
+        if (!isActiveRouteElement(el)) return null;
 
-        if (el.getClientRects().length === 0) return false;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return false;
-
-        const style = window.getComputedStyle(el);
-        if (
-            style.display === 'none' ||
-            style.visibility === 'hidden' ||
-            style.visibility === 'collapse' ||
-            parseFloat(style.opacity) === 0
-        ) {
-            return false;
-        }
-
-        let anc = el.parentElement;
-        while (anc && anc !== document.documentElement) {
-            const ancStyle = window.getComputedStyle(anc);
-            if (parseFloat(ancStyle.opacity) === 0) {
-                return false;
+        if (HAS_CHECK_VISIBILITY) {
+            // Native C++ Blink visibility pass checks display:none, visibility:hidden/collapse,
+            // and opacity:0 across the entire ancestor chain without JS getComputedStyle loops.
+            if (!el.checkVisibility(CHECK_VISIBILITY_OPTS)) return null;
+        } else {
+            if (el.getClientRects().length === 0) return null;
+            const style = window.getComputedStyle(el);
+            if (
+                style.display === 'none' ||
+                style.visibility === 'hidden' ||
+                style.visibility === 'collapse' ||
+                parseFloat(style.opacity) === 0
+            ) {
+                return null;
             }
-            anc = anc.parentElement;
+            let anc = el.parentElement;
+            while (anc && anc !== document.documentElement) {
+                const ancStyle = window.getComputedStyle(anc);
+                if (parseFloat(ancStyle.opacity) === 0) {
+                    return null;
+                }
+                anc = anc.parentElement;
+            }
         }
 
-        return true;
+        if (el.hasAttribute('inert') || isInertOrAriaHiddenAncestor(el)) return null;
+
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        return rect;
+    }
+
+    function isCandidateVisibleForSpatialNav(el) {
+        return getVisibleRectForSpatialNav(el) !== null;
     }
 
     function getActiveModalContainer() {
@@ -244,7 +301,10 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         );
     }
 
-    function ensureNavBarsFocusable() {
+    function ensureNavBarsFocusable(force) {
+        const now = performance.now();
+        if (!force && now - lastNavBarScanAt < 500) return;
+        lastNavBarScanAt = now;
         const navItems = document.querySelectorAll(
             '[class*="vertical-nav-bar"] [class*="nav-tab-button"], ' +
             '[class*="horizontal-nav-bar"] [class*="back-button"], ' +
@@ -253,11 +313,10 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         for (let i = 0; i < navItems.length; i++) {
             const item = navItems[i];
             if (!(item instanceof HTMLElement)) continue;
+            if (item.tabIndex >= 0) continue;
             if (!isCandidateVisibleForSpatialNav(item)) continue;
             if (item.querySelector(FOCUSABLE_SELECTOR)) continue;
-            if (item.tabIndex < 0) {
-                item.setAttribute('tabindex', '0');
-            }
+            item.setAttribute('tabindex', '0');
         }
     }
 
@@ -303,9 +362,9 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     }
 
     function getActiveContentRoot() {
-        const routeContainers = document.querySelectorAll('.route-container');
-        if (routeContainers.length > 0) {
-            return routeContainers[routeContainers.length - 1];
+        const count = ROUTE_CONTAINERS_LIVE.length;
+        if (count > 0) {
+            return ROUTE_CONTAINERS_LIVE[count - 1];
         }
         return document.body;
     }
@@ -485,19 +544,27 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
     function getTopOverlayBottom(scale) {
         const s = scale || 1;
+        const now = performance.now();
+        if (cachedTopOverlayScale === s && now - cachedTopOverlayAt < 500) {
+            return cachedTopOverlayBottom;
+        }
         const vpHeight = window.innerHeight / s;
         let maxBottom = 0;
         const bars = document.querySelectorAll('[class*="horizontal-nav-bar"], #title-bar, .title-bar');
         for (let i = 0; i < bars.length; i++) {
             const bar = bars[i];
-            if (!isCandidateVisibleForSpatialNav(bar)) continue;
-            const r = toInterfaceRect(bar.getBoundingClientRect(), s);
+            const rRaw = getVisibleRectForSpatialNav(bar);
+            if (!rRaw) continue;
+            const r = toInterfaceRect(rRaw, s);
             if (r.height > 0 && r.top <= 80 && r.bottom < vpHeight * 0.45) {
                 if (r.bottom > maxBottom) {
                     maxBottom = r.bottom;
                 }
             }
         }
+        cachedTopOverlayBottom = maxBottom;
+        cachedTopOverlayScale = s;
+        cachedTopOverlayAt = now;
         return maxBottom;
     }
 
@@ -568,9 +635,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
         const isInsideTopBar = Boolean(el.closest('[class*="horizontal-nav-bar"], #title-bar, .title-bar'));
         const overlayBottom = (isInsideTopBar || stayHorizontalOnly) ? 0 : getTopOverlayBottom(scale);
-        const prefersReduced =
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const prefersReduced = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
         const behavior = prefersReduced ? 'auto' : 'smooth';
 
         const padTop = Math.max(20, headerExtraTop);
@@ -755,8 +820,12 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     }
 
     function injectSpatialNavStyle() {
+        if (cachedStyleEl && cachedStyleEl.isConnected && (!document.head || cachedStyleEl.parentNode === document.head)) {
+            return;
+        }
         const existing = document.getElementById(STYLE_ID);
         if (existing) {
+            cachedStyleEl = existing;
             if (document.head && existing.parentNode !== document.head) {
                 document.head.appendChild(existing);
             }
@@ -766,6 +835,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         if (!parent) return;
         const style = document.createElement('style');
         style.id = STYLE_ID;
+        cachedStyleEl = style;
         // --spatial-navigation-action is non-inherited in WICG spatial-navigation-polyfill
         style.textContent = [
             ':root, *, *::before, *::after {',
@@ -1065,17 +1135,18 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         }
         if (!scope) return null;
 
-        const candidates = Array.from(scope.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
-            (el) => el !== origin && (!excludeNav || !isNavOrModalElement(el)) && isCandidateVisibleForSpatialNav(el)
-        );
-        if (!candidates.length) return null;
+        const all = scope.querySelectorAll(FOCUSABLE_SELECTOR);
+        if (!all.length) return null;
 
         let best = null;
         let bestScore = Infinity;
 
-        for (let i = 0; i < candidates.length; i++) {
-            const el = candidates[i];
-            const r = el.getBoundingClientRect();
+        for (let i = 0; i < all.length; i++) {
+            const el = all[i];
+            if (el === origin) continue;
+            if (excludeNav && isNavOrModalElement(el)) continue;
+            const r = getVisibleRectForSpatialNav(el);
+            if (!r) continue;
             const cx = r.left + r.width / 2;
             const cy = r.top + r.height / 2;
 

@@ -34,6 +34,7 @@ class StreamingServer {
     private static serverProcess: ChildProcess | null = null;
     private static serverLogStream: ReturnType<typeof createWriteStream> | null = null;
     private static pendingServerJsVersion: string | null = null;
+    private static systemBinaryCache = new Map<string, string | null>();
 
     private static getFFmpegUrl(): string {
         const platform =
@@ -73,9 +74,9 @@ class StreamingServer {
         return this.serverProcess !== null && !this.serverProcess.killed;
     }
 
-    public static async isOnline(): Promise<boolean> {
+    public static async isOnline(timeoutMs = 1500): Promise<boolean> {
         return new Promise((resolve) => {
-            const req = http.get("http://127.0.0.1:11470/settings", { timeout: 1500 }, (res) => {
+            const req = http.get("http://127.0.0.1:11470/settings", { timeout: timeoutMs }, (res) => {
                 res.resume();
                 resolve((res.statusCode ?? 0) > 0 && (res.statusCode ?? 0) < 500);
             });
@@ -87,6 +88,13 @@ class StreamingServer {
                 resolve(false);
             });
         });
+    }
+
+    public static isLocalServerReadyFast(): boolean {
+        if (!existsSync(this.serverScriptPath)) return false;
+        const ffmpegPath = this.getFFmpegPath();
+        const ffprobePath = this.getFFprobePath();
+        return existsSync(ffmpegPath) && existsSync(ffprobePath);
     }
 
     public static async getStatus(
@@ -188,16 +196,24 @@ class StreamingServer {
         if (process.platform === "win32") {
             return null;
         }
+        if (this.systemBinaryCache.has(binary)) {
+            const cached = this.systemBinaryCache.get(binary) ?? null;
+            if (!cached || existsSync(cached)) {
+                return cached;
+            }
+        }
         try {
             const result = execFileSync("which", [binary], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
             const path = result.trim();
             if (path && existsSync(path)) {
                 this.logger.info(`Found system ${binary} at: ${path}`);
+                this.systemBinaryCache.set(binary, path);
                 return path;
             }
         } catch {
             // which command failed, binary not found
         }
+        this.systemBinaryCache.set(binary, null);
         return null;
     }
 
@@ -596,12 +612,15 @@ class StreamingServer {
                 }
 
                 const settingsPath = join(dir, "server-settings.json");
+                let existingRaw: string | null = null;
                 let settings: Record<string, any> = {};
 
                 if (existsSync(settingsPath)) {
                     try {
-                        settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+                        existingRaw = readFileSync(settingsPath, "utf8");
+                        settings = JSON.parse(existingRaw);
                     } catch {
+                        existingRaw = null;
                         settings = {};
                     }
                 }
@@ -639,8 +658,11 @@ class StreamingServer {
                     cacheSize: targetCache
                 };
 
-                writeFileSync(settingsPath, JSON.stringify(updatedSettings, null, 4), "utf8");
-                this.logger.info(`Optimized streaming server settings in: ${settingsPath}`);
+                const nextRaw = JSON.stringify(updatedSettings, null, 4);
+                if (existingRaw !== nextRaw) {
+                    writeFileSync(settingsPath, nextRaw, "utf8");
+                    this.logger.info(`Optimized streaming server settings in: ${settingsPath}`);
+                }
             } catch (err) {
                 this.logger.warn(`Could not optimize server settings in ${dir}: ${err}`);
             }

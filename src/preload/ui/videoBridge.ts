@@ -606,9 +606,12 @@ export function setupVideoBridge(): HTMLVideoElement {
 
                 Document.prototype.querySelector = function (selectors) {
                     const result = origDocQS.call(this, selectors);
-                    if (!result && typeof selectors === 'string' && isPlayerHash()) {
-                        const v = document.getElementById('stremio-shell-bridge-video');
+                    if (!result && typeof selectors === 'string' && selectors.includes('video') && isPlayerHash()) {
+                        const v = (cachedBridgeVideo && cachedBridgeVideo.isConnected)
+                            ? cachedBridgeVideo
+                            : document.getElementById('stremio-shell-bridge-video');
                         if (v) {
+                            cachedBridgeVideo = v;
                             const asksForVideoTag =
                                 selectors === 'video' ||
                                 selectors.endsWith(' video') ||
@@ -627,9 +630,12 @@ export function setupVideoBridge(): HTMLVideoElement {
 
                 Element.prototype.querySelector = function (selectors) {
                     const result = origElemQS.call(this, selectors);
-                    if (!result && typeof selectors === 'string' && isPlayerHash()) {
-                        const v = document.getElementById('stremio-shell-bridge-video');
+                    if (!result && typeof selectors === 'string' && selectors.includes('video') && isPlayerHash()) {
+                        const v = (cachedBridgeVideo && cachedBridgeVideo.isConnected)
+                            ? cachedBridgeVideo
+                            : document.getElementById('stremio-shell-bridge-video');
                         if (v && (selectors === 'video' || selectors.endsWith(' video'))) {
+                            cachedBridgeVideo = v;
                             if (this.matches?.('[class*="player-container"]') || this.closest?.('[class*="player-container"]')) {
                                 return v;
                             }
@@ -840,6 +846,9 @@ export function setupVideoBridge(): HTMLVideoElement {
             }, true);
 
             const patchVideo = () => {
+                if (cachedBridgeVideo && cachedBridgeVideo.isConnected && cachedBridgeVideo.__enhancedMainPatched) {
+                    return cachedBridgeVideo;
+                }
                 const v = document.getElementById('stremio-shell-bridge-video');
                 if (v) cachedBridgeVideo = v;
                 if (!v || v.__enhancedMainPatched) return v;

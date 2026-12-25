@@ -416,6 +416,7 @@ const joinClasses = (...classes: Array<string | null | undefined>): string =>
 let navGroupConfig: { title: string; items: NavItem[] } | null = null;
 let navObserver: MutationObserver | null = null;
 let observedSettingsContent: Element | null = null;
+let navSyncRaf: number | null = null;
 
 function createDeveloperFooter(attrName: string, groupClass?: string, labelClass?: string): HTMLElement {
     const group = document.createElement("div");
@@ -560,16 +561,30 @@ function injectHubNav(title: string, items: NavItem[]): boolean {
 function observeSettingsNav(content: Element): void {
     if (observedSettingsContent === content && navObserver) return;
     navObserver?.disconnect();
+    if (navSyncRaf !== null) {
+        cancelAnimationFrame(navSyncRaf);
+        navSyncRaf = null;
+    }
     observedSettingsContent = content;
     navObserver = new MutationObserver(() => {
         if (!observedSettingsContent?.isConnected) {
             navObserver?.disconnect();
             navObserver = null;
             observedSettingsContent = null;
+            if (navSyncRaf !== null) {
+                cancelAnimationFrame(navSyncRaf);
+                navSyncRaf = null;
+            }
             return;
         }
-        settingsBuilder.syncNav();
-        settingsSearch.sync(observedSettingsContent);
+        // Coalesce burst DOM mutations in Settings into a single animation-frame sync.
+        if (navSyncRaf !== null) return;
+        navSyncRaf = requestAnimationFrame(() => {
+            navSyncRaf = null;
+            if (!observedSettingsContent?.isConnected) return;
+            settingsBuilder.syncNav();
+            settingsSearch.sync(observedSettingsContent);
+        });
     });
     settingsSearch.attach(content);
     navObserver.observe(content, { childList: true, subtree: true });

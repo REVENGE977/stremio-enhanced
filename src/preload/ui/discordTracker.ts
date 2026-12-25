@@ -3,19 +3,20 @@ import PlaybackState from "../../utils/PlaybackState";
 import DiscordPresence from "../../core/DiscordPresence";
 import { SELECTORS } from "../../constants";
 
-let rpcWatcherTimer: ReturnType<typeof setInterval> | null = null;
 let activeVideoEl: HTMLVideoElement | null = null;
+let activeSourceChangeListener: (() => void) | null = null;
 let navEpoch = 0;
 
 function detachPlayerTracking(): void {
-    if (rpcWatcherTimer) {
-        clearInterval(rpcWatcherTimer);
-        rpcWatcherTimer = null;
-    }
     if (activeVideoEl) {
         activeVideoEl.onplaying = null;
         activeVideoEl.onpause = null;
         activeVideoEl.onseeked = null;
+        if (activeSourceChangeListener) {
+            activeVideoEl.removeEventListener('loadstart', activeSourceChangeListener);
+            activeVideoEl.removeEventListener('loadedmetadata', activeSourceChangeListener);
+            activeSourceChangeListener = null;
+        }
         activeVideoEl = null;
     }
 }
@@ -147,6 +148,15 @@ export const discordTracker = {
                 activeVideoEl.onplaying = null;
                 activeVideoEl.onpause = null;
                 activeVideoEl.onseeked = null;
+                if (activeSourceChangeListener) {
+                    activeVideoEl.removeEventListener('loadstart', activeSourceChangeListener);
+                    activeVideoEl.removeEventListener('loadedmetadata', activeSourceChangeListener);
+                    activeSourceChangeListener = null;
+                }
+            } else if (activeVideoEl && activeSourceChangeListener) {
+                activeVideoEl.removeEventListener('loadstart', activeSourceChangeListener);
+                activeVideoEl.removeEventListener('loadedmetadata', activeSourceChangeListener);
+                activeSourceChangeListener = null;
             }
             activeVideoEl = video;
             video.onplaying = handlePlaying;
@@ -171,29 +181,23 @@ export const discordTracker = {
                 handlePlaying();
             }
 
-            if (!rpcWatcherTimer) {
-                rpcWatcherTimer = setInterval(() => {
-                    if (!location.href.includes('#/player')) {
-                        detachPlayerTracking();
-                        return;
-                    }
-
-                    const v = document.querySelector('video') as HTMLVideoElement | null;
-                    if (!v) return;
-
-                    const currentSource = v.currentSrc || v.src;
-                    const state = (window as any).__rpc_state || {};
-
-                    if (state.sourceKey && state.sourceKey !== currentSource) {
-                        discordTracker._checkWatching();
-                    }
-
-                    (window as any).__rpc_state = {
-                        ...state,
-                        sourceKey: currentSource
-                    };
-                }, 2000);
-            }
+            // Event-driven source change detection (replaces 2s setInterval DOM polling).
+            activeSourceChangeListener = () => {
+                if (!location.href.includes('#/player')) {
+                    detachPlayerTracking();
+                    return;
+                }
+                const currentSource = video.currentSrc || video.src;
+                const state = (window as any).__rpc_state || {};
+                if (state.sourceKey && currentSource && state.sourceKey !== currentSource) {
+                    (window as any).__rpc_state = { ...state, sourceKey: currentSource };
+                    discordTracker._checkWatching();
+                } else if (currentSource && state.sourceKey !== currentSource) {
+                    (window as any).__rpc_state = { ...state, sourceKey: currentSource };
+                }
+            };
+            video.addEventListener('loadstart', activeSourceChangeListener);
+            video.addEventListener('loadedmetadata', activeSourceChangeListener);
 
             if (!video.paused && !video.ended) {
                 handlePlaying();

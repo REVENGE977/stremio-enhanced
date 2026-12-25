@@ -9,9 +9,20 @@ let observer: MutationObserver | null = null;
 let styleObserver: MutationObserver | null = null;
 let cachedPlayerContainer: HTMLElement | null = null;
 let cachedVideoContainer: HTMLElement | null = null;
+let observedStyleTargets: HTMLElement[] = [];
 
 function isElementTransparent(el: HTMLElement | null): boolean {
     return Boolean(el && el.isConnected && el.style.getPropertyValue('background-color') === 'transparent');
+}
+
+function isTransparencySatisfied(): boolean {
+    return (
+        isTransparent &&
+        isElementTransparent(document.documentElement) &&
+        isElementTransparent(document.body) &&
+        isElementTransparent(cachedPlayerContainer) &&
+        isElementTransparent(cachedVideoContainer)
+    );
 }
 
 export function enforcePlayerTransparency(force?: boolean): void {
@@ -142,27 +153,42 @@ export function setupTransparencyBridge(): void {
                 const target = document.getElementById('app') || document.body;
                 if (target) {
                     observer = new MutationObserver(() => {
+                        // O(1) short-circuit during playback when containers are already connected & transparent.
+                        if (isPlayerRoute() && isTransparencySatisfied()) return;
                         scheduleEnforce();
                     });
                     observer.observe(target, { childList: true, subtree: true });
                 }
             }
-            if (!styleObserver) {
-                styleObserver = new MutationObserver(() => {
-                    scheduleEnforce();
-                });
-            }
-            styleObserver.disconnect();
-            const roots: Array<HTMLElement | null> = [
+            const nextTargets: HTMLElement[] = [];
+            for (const el of [
                 document.documentElement,
                 document.body,
                 document.getElementById('app'),
                 cachedPlayerContainer,
-            ];
-            for (const el of roots) {
+            ]) {
                 if (el && el.isConnected) {
+                    nextTargets.push(el);
+                }
+            }
+            const targetsUnchanged =
+                styleObserver !== null &&
+                nextTargets.length === observedStyleTargets.length &&
+                nextTargets.every((el, idx) => el === observedStyleTargets[idx]);
+
+            if (!targetsUnchanged) {
+                if (!styleObserver) {
+                    styleObserver = new MutationObserver(() => {
+                        if (isPlayerRoute() && isTransparencySatisfied()) return;
+                        scheduleEnforce();
+                    });
+                } else {
+                    styleObserver.disconnect();
+                }
+                for (const el of nextTargets) {
                     styleObserver.observe(el, { attributes: true, attributeFilter: ['style'] });
                 }
+                observedStyleTargets = nextTargets;
             }
         } else {
             if (observer) {
@@ -173,6 +199,7 @@ export function setupTransparencyBridge(): void {
                 styleObserver.disconnect();
                 styleObserver = null;
             }
+            observedStyleTargets = [];
         }
     };
 

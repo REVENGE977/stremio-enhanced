@@ -20,6 +20,7 @@ export function mpvSubScaleToPercent(scale: number): number {
 
 let initialized = false;
 let observer: MutationObserver | null = null;
+let observerIncludesStyle = false;
 let enhanceScheduled = false;
 let applyHtmlSubtitlesScheduled = false;
 let currentSubScale: number | null = null;
@@ -27,6 +28,9 @@ let currentPercent = 100;
 let subtitleSizeStep = DEFAULT_SUBTITLE_SIZE_STEP;
 let hasKnownScale = false;
 let editingInput: HTMLInputElement | null = null;
+let cachedVideoContainer: HTMLElement | null = null;
+let cachedControlBar: HTMLElement | null = null;
+let cachedSubMenu: HTMLElement | null = null;
 
 interface SizeControlRefs {
     decBtn: HTMLElement;
@@ -93,17 +97,38 @@ function scheduleApplyHtmlSubtitlesSize(): void {
     });
 }
 
+function getVideoContainer(): HTMLElement | null {
+    if (cachedVideoContainer && cachedVideoContainer.isConnected) {
+        return cachedVideoContainer;
+    }
+    cachedVideoContainer = document.querySelector<HTMLElement>('[class*="video-container"]');
+    return cachedVideoContainer;
+}
+
+function getControlBar(): HTMLElement | null {
+    if (cachedControlBar && cachedControlBar.isConnected) {
+        return cachedControlBar;
+    }
+    cachedControlBar = document.querySelector<HTMLElement>('[class*="control-bar"]');
+    return cachedControlBar;
+}
+
 function applyHtmlSubtitlesSize(): void {
     if (currentSubScale === null || !isPlayerRoute()) return;
 
     const targetSize = percentToHtmlFontSize(currentPercent);
     const root =
-        document.querySelector<HTMLElement>('[class*="video-container"]') ||
+        getVideoContainer() ||
         document.querySelector<HTMLElement>('[class*="player-container"]');
     if (!root) return;
 
     const candidates = root.querySelectorAll<HTMLElement>('[style*="font-size"], [class*="subtitle"]');
-    for (const el of Array.from(candidates)) {
+    for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        // Skip elements already set to targetSize before running expensive closest()/getComputedStyle checks.
+        if (el.style.getPropertyValue('font-size') === targetSize && el.style.getPropertyPriority('font-size') === 'important') {
+            continue;
+        }
         if (isInsideExcludedUi(el)) continue;
 
         const hasInlineFontSize = Boolean(el.style.fontSize);
@@ -125,9 +150,7 @@ function applyHtmlSubtitlesSize(): void {
             if (!inOverlay) continue;
         }
 
-        if (el.style.getPropertyValue('font-size') !== targetSize || el.style.getPropertyPriority('font-size') !== 'important') {
-            el.style.setProperty('font-size', targetSize, 'important');
-        }
+        el.style.setProperty('font-size', targetSize, 'important');
     }
 }
 
@@ -139,6 +162,9 @@ export function setSubtitleScaleState(subScale: number | null): void {
             Math.min(SUBTITLE_SIZE_MAX_PERCENT, mpvSubScaleToPercent(subScale))
         );
         hasKnownScale = true;
+    }
+    if (initialized) {
+        syncObserver();
     }
     applyHtmlSubtitlesSize();
     scheduleEnhanceSubtitlesMenu();
@@ -290,6 +316,9 @@ function applySubtitlePercent(percent: number, refs?: SizeControlRefs | null): v
     currentPercent = clamped;
     currentSubScale = scale;
     hasKnownScale = true;
+    if (initialized) {
+        syncObserver();
+    }
 
     if (refs) {
         refs.valueEl.textContent = `${clamped}%`;
@@ -437,10 +466,13 @@ function bindValueClick(valueEl: HTMLElement, getRefs: () => SizeControlRefs | n
 }
 
 function getSubtitlesMenuElement(): HTMLElement | null {
-    return (
+    if (cachedSubMenu && cachedSubMenu.isConnected) {
+        return cachedSubMenu;
+    }
+    cachedSubMenu =
         document.querySelector<HTMLElement>('[class*="subtitles-menu-container-"]') ||
-        document.querySelector<HTMLElement>('[class*="subtitles-menu-"]')
-    );
+        document.querySelector<HTMLElement>('[class*="subtitles-menu-"]');
+    return cachedSubMenu;
 }
 
 function enhanceSubtitlesMenu(): void {
@@ -485,46 +517,105 @@ function scheduleEnhanceSubtitlesMenu(): void {
     });
 }
 
+function nodeMayContainSubtitlesMenu(node: Node): boolean {
+    if (!(node instanceof HTMLElement)) return false;
+    const cls = typeof node.className === 'string' ? node.className : '';
+    if (cls.includes('subtitles-menu')) return true;
+    if (cls.includes('menu-') || cls.includes('layer-') || cls.includes('popup')) {
+        return Boolean(node.querySelector('[class*="subtitles-menu"]'));
+    }
+    return false;
+}
+
 function syncObserver(): void {
     if (isPlayerRoute()) {
-        if (observer || !document.body) return;
+        const wantStyleAttr = currentSubScale !== null;
+        if (observer && observerIncludesStyle === wantStyleAttr) return;
+        if (!document.body) return;
+        if (observer) {
+            observer.disconnect();
+            observer = null;
+        }
         const target = document.getElementById('app') || document.body;
+        observerIncludesStyle = wantStyleAttr;
         observer = new MutationObserver((mutations) => {
             if (!isPlayerRoute()) {
                 syncObserver();
                 return;
             }
-            let sawChildChange = false;
-            let sawNonStyleAttr = false;
-            let sawVideoStyle = false;
-            for (const m of mutations) {
+            const hasSubOverride = currentSubScale !== null;
+            const controlBar = getControlBar();
+            const videoContainer = hasSubOverride ? getVideoContainer() : null;
+            const activeSubMenu = cachedSubMenu && cachedSubMenu.isConnected ? cachedSubMenu : null;
+
+            let sawVideoChange = false;
+            let sawMenuChange = false;
+
+            for (let i = 0; i < mutations.length; i++) {
+                const m = mutations[i];
                 const targetEl = m.target instanceof HTMLElement ? m.target : m.target.parentElement;
-                if (m.type === 'childList') {
-                    if (targetEl && isInsideExcludedUi(targetEl)) {
-                        continue;
+                if (!targetEl) continue;
+
+                // Fast O(1) skip for seekbar/time/control-bar ticks (the #1 source of player mutations).
+                if (controlBar && controlBar.contains(targetEl)) {
+                    continue;
+                }
+
+                if (m.type === 'attributes') {
+                    if (m.attributeName === 'style') {
+                        if (hasSubOverride && videoContainer && videoContainer.contains(targetEl) && !isInsideExcludedUi(targetEl)) {
+                            sawVideoChange = true;
+                        }
+                    } else if (activeSubMenu && activeSubMenu.contains(targetEl)) {
+                        sawMenuChange = true;
+                    } else if (!activeSubMenu && typeof targetEl.className === 'string' && targetEl.className.includes('subtitles-menu')) {
+                        sawMenuChange = true;
                     }
-                    sawChildChange = true;
-                } else if (m.attributeName === 'style') {
-                    if (targetEl && !isInsideExcludedUi(targetEl) && targetEl.closest('[class*="video-container"]')) {
-                        sawVideoStyle = true;
+                    continue;
+                }
+
+                // childList mutation
+                if (hasSubOverride && !sawVideoChange) {
+                    if (videoContainer ? videoContainer.contains(targetEl) : !isInsideExcludedUi(targetEl)) {
+                        sawVideoChange = true;
                     }
-                } else if (targetEl && targetEl.closest('[class*="subtitles-menu"]')) {
-                    sawNonStyleAttr = true;
+                }
+                if (!sawMenuChange) {
+                    if (activeSubMenu && activeSubMenu.contains(targetEl)) {
+                        sawMenuChange = true;
+                    } else if (m.addedNodes.length > 0) {
+                        for (let j = 0; j < m.addedNodes.length; j++) {
+                            if (nodeMayContainSubtitlesMenu(m.addedNodes[j])) {
+                                sawMenuChange = true;
+                                break;
+                            }
+                        }
+                    }
                 }
             }
-            if (sawChildChange || sawVideoStyle) {
+
+            if (sawVideoChange) {
                 scheduleApplyHtmlSubtitlesSize();
             }
-            if (sawChildChange || sawNonStyleAttr) {
+            if (sawMenuChange) {
                 scheduleEnhanceSubtitlesMenu();
             }
         });
-        observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled', 'style'] });
+        observer.observe(target, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: wantStyleAttr ? ['class', 'disabled', 'style'] : ['class', 'disabled'],
+        });
         scheduleApplyHtmlSubtitlesSize();
         scheduleEnhanceSubtitlesMenu();
     } else if (observer) {
         observer.disconnect();
         observer = null;
+        observerIncludesStyle = false;
+        cachedVideoContainer = null;
+        cachedControlBar = null;
+        cachedSubMenu = null;
     }
 }
 

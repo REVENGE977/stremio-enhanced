@@ -189,6 +189,104 @@ class Helpers {
             .replace(/'/g, '&#39;');
     }
 
+    private static evalBridgeInstalled = false;
+    private static evalSeq = 0;
+    private static pendingEvals = new Map<string, (detail: unknown) => void>();
+
+    private static ensureEvalBridge(): void {
+        if (this.evalBridgeInstalled && document.getElementById('enhanced-eval-bridge')) {
+            return;
+        }
+        if (!this.evalBridgeInstalled) {
+            this.evalBridgeInstalled = true;
+            window.addEventListener('stremio-enhanced-eval-res', (event: Event) => {
+                const detail = (event as CustomEvent).detail as { id?: string; value?: unknown } | undefined;
+                if (!detail || typeof detail.id !== 'string') return;
+                const resolver = this.pendingEvals.get(detail.id);
+                if (resolver) {
+                    this.pendingEvals.delete(detail.id);
+                    resolver(detail.value);
+                }
+            });
+        }
+        if (document.getElementById('enhanced-eval-bridge')) return;
+        const script = document.createElement('script');
+        script.id = 'enhanced-eval-bridge';
+        script.textContent = `
+            (() => {
+                if (window.__stremioEnhancedEvalBridgeInstalled) return;
+                window.__stremioEnhancedEvalBridgeInstalled = true;
+
+                if (!window.__permanentCore) {
+                    window.__permanentCore = { getState: null, dispatch: null };
+                }
+
+                const reply = (id, value) => {
+                    window.dispatchEvent(new CustomEvent('stremio-enhanced-eval-res', { detail: { id, value } }));
+                };
+
+                window.addEventListener('stremio-enhanced-eval-req', (evt) => {
+                    let payload = evt.detail;
+                    if (typeof payload === 'string') {
+                        try { payload = JSON.parse(payload); } catch { return; }
+                    }
+                    if (!payload || typeof payload.id !== 'string' || typeof payload.js !== 'string') return;
+                    const { id, js } = payload;
+
+                    const liveCore = window.core || window.services?.core;
+                    if (liveCore) {
+                        if (liveCore.getState && !window.__permanentCore.getState) {
+                            window.__permanentCore.getState = liveCore.getState.bind(liveCore);
+                        }
+                        if (liveCore.dispatch && !window.__permanentCore.dispatch) {
+                            window.__permanentCore.dispatch = liveCore.dispatch.bind(liveCore);
+                        }
+                    }
+
+                    let attempts = 0;
+                    const executeQuery = () => {
+                        const currentCore = window.core || window.services?.core;
+                        const activeGetState = currentCore?.getState || window.__permanentCore?.getState;
+                        const activeDispatch = currentCore?.dispatch || window.__permanentCore?.dispatch;
+
+                        if (!activeGetState && !activeDispatch) {
+                            if (attempts++ >= 300) {
+                                reply(id, { error: 'Core unavailable' });
+                                return;
+                            }
+                            setTimeout(executeQuery, 30);
+                            return;
+                        }
+
+                        try {
+                            const core = {
+                                getState: activeGetState,
+                                dispatch: activeDispatch
+                            };
+
+                            const result = eval(js);
+
+                            if (result instanceof Promise) {
+                                result.then((awaitedResult) => {
+                                    reply(id, awaitedResult);
+                                }).catch((err) => {
+                                    reply(id, { error: err instanceof Error ? err.message : String(err) });
+                                });
+                            } else {
+                                reply(id, result);
+                            }
+                        } catch (evalError) {
+                            reply(id, { error: evalError instanceof Error ? evalError.message : String(evalError) });
+                        }
+                    };
+
+                    executeQuery();
+                });
+            })();
+        `;
+        (document.head || document.documentElement).appendChild(script);
+    }
+
     /**
      * Execute JavaScript in the context of Stremio's core services
      * @param js - JavaScript code to execute
@@ -197,92 +295,27 @@ class Helpers {
     public static _eval(js: string, timeoutMs = 10000): Promise<unknown> {
         return new Promise((resolve, reject) => {
             try {
-                const uniqueId = `stremio-enhanced-${Math.random().toString(36).slice(2, 11)}`;
-                const script = document.createElement('script');
+                this.ensureEvalBridge();
+                const uniqueId = `se-${++this.evalSeq}-${Math.random().toString(36).slice(2, 8)}`;
                 let settled = false;
-
-                const cleanup = () => {
-                    clearTimeout(timeoutId);
-                    script.remove();
-                    window.removeEventListener(uniqueId, handler);
-                };
-
-                const handler = (data: Event) => {
-                    if (settled) return;
-                    settled = true;
-                    cleanup();
-                    resolve((data as CustomEvent).detail);
-                };
 
                 const timeoutId = setTimeout(() => {
                     if (settled) return;
                     settled = true;
-                    cleanup();
+                    this.pendingEvals.delete(uniqueId);
                     resolve({ error: 'Core unavailable' });
                 }, timeoutMs);
 
-                window.addEventListener(uniqueId, handler);
+                this.pendingEvals.set(uniqueId, (value: unknown) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timeoutId);
+                    resolve(value);
+                });
 
-                script.appendChild(
-                    document.createTextNode(`
-                        (() => {
-                            if (!window.__permanentCore) {
-                                window.__permanentCore = { getState: null, dispatch: null };
-                            }
-
-                            var liveCore = window.core || window.services?.core;
-                            if (liveCore) {
-                                if (liveCore.getState && !window.__permanentCore.getState) {
-                                    window.__permanentCore.getState = liveCore.getState.bind(liveCore);
-                                }
-                                if (liveCore.dispatch && !window.__permanentCore.dispatch) {
-                                    window.__permanentCore.dispatch = liveCore.dispatch.bind(liveCore);
-                                }
-                            }
-
-                            var attempts = 0;
-                            const executeQuery = () => {
-                                var currentCore = window.core || window.services?.core;
-                                var activeGetState = currentCore?.getState || window.__permanentCore?.getState;
-                                var activeDispatch = currentCore?.dispatch || window.__permanentCore?.dispatch;
-
-                                if (!activeGetState && !activeDispatch) {
-                                    if (attempts++ >= 300) {
-                                        window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: 'Core unavailable' } }));
-                                        return;
-                                    }
-                                    setTimeout(executeQuery, 30);
-                                    return;
-                                }
-
-                                try {
-                                    const core = {
-                                        getState: activeGetState,
-                                        dispatch: activeDispatch
-                                    };
-
-                                    var result = eval(${JSON.stringify(js)});
-
-                                    if (result instanceof Promise) {
-                                        result.then((awaitedResult) => {
-                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: awaitedResult }));
-                                        }).catch((err) => {
-                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: err instanceof Error ? err.message : String(err) } }));
-                                        });
-                                    } else {
-                                        window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: result }));
-                                    }
-                                } catch (evalError) {
-                                    window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: evalError instanceof Error ? evalError.message : String(evalError) } }));
-                                }
-                            };
-
-                            executeQuery();
-                        })();
-                    `),
-                );
-
-                document.head.appendChild(script);
+                window.dispatchEvent(new CustomEvent('stremio-enhanced-eval-req', {
+                    detail: JSON.stringify({ id: uniqueId, js }),
+                }));
             } catch (err) {
                 reject(err);
             }

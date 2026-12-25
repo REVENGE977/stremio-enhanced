@@ -11,6 +11,9 @@ import Helpers from "../utils/Helpers";
 
 class ModManager {
     private static logger = getLogger("ModManager");
+    private static readonly REGISTRY_CACHE_TTL_MS = 60_000;
+    private static registryCache: { data: { plugins: unknown[]; themes: unknown[] }; expiresAt: number } | null = null;
+    private static registryInFlight: Promise<{ plugins: unknown[]; themes: unknown[] }> | null = null;
 
     private static resolveSafeModPath(fileName: string, type: "plugin" | "theme"): string | null {
         const expectedExt = type === "plugin" ? FILE_EXTENSIONS.PLUGIN : FILE_EXTENSIONS.THEME;
@@ -38,20 +41,32 @@ class ModManager {
         return readFileSync(pluginPath, "utf-8");
     }
 
-    public static getInstalledThemes(): string[] {
-        const dirPath = Properties.themesPath;
+    private static listFilesInDir(dirPath: string): string[] {
         if (!existsSync(dirPath)) return [];
-        return readdirSync(dirPath).filter((f) => {
-            try { return statSync(join(dirPath, f)).isFile(); } catch { return false; }
-        });
+        const entries = readdirSync(dirPath, { withFileTypes: true });
+        const files: string[] = [];
+        for (const entry of entries) {
+            if (entry.isFile()) {
+                files.push(entry.name);
+            } else if (entry.isSymbolicLink()) {
+                try {
+                    if (statSync(join(dirPath, entry.name)).isFile()) {
+                        files.push(entry.name);
+                    }
+                } catch {
+                    // ignore broken symlinks
+                }
+            }
+        }
+        return files;
+    }
+
+    public static getInstalledThemes(): string[] {
+        return this.listFilesInDir(Properties.themesPath);
     }
 
     public static getInstalledPlugins(): string[] {
-        const dirPath = Properties.pluginsPath;
-        if (!existsSync(dirPath)) return [];
-        return readdirSync(dirPath).filter((f) => {
-            try { return statSync(join(dirPath, f)).isFile(); } catch { return false; }
-        });
+        return this.listFilesInDir(Properties.pluginsPath);
     }
 
     public static isThemeInstalled(fileName: string): boolean {
@@ -68,10 +83,29 @@ class ModManager {
         });
     }
 
-    public static async fetchMods(): Promise<{ plugins: unknown[]; themes: unknown[] }> {
-        const response = await fetch(URLS.REGISTRY);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
+    public static async fetchMods(forceRefresh = false): Promise<{ plugins: unknown[]; themes: unknown[] }> {
+        const now = Date.now();
+        if (!forceRefresh && this.registryCache && now < this.registryCache.expiresAt) {
+            return this.registryCache.data;
+        }
+        if (!forceRefresh && this.registryInFlight) {
+            return this.registryInFlight;
+        }
+        const req = (async () => {
+            const response = await fetch(URLS.REGISTRY);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json() as { plugins: unknown[]; themes: unknown[] };
+            this.registryCache = { data, expiresAt: Date.now() + this.REGISTRY_CACHE_TTL_MS };
+            return data;
+        })();
+        this.registryInFlight = req;
+        try {
+            return await req;
+        } finally {
+            if (this.registryInFlight === req) {
+                this.registryInFlight = null;
+            }
+        }
     }
 
     private static isSafeHttpUrl(rawUrl: string): boolean {

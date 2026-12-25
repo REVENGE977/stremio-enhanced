@@ -14,7 +14,17 @@ const FETCH_TIMEOUT_MS = 10_000;
 const RAW_PROBE_TIMEOUT_MS = 5_000;
 const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024; // 10 MB
 const UTF8_CACHE_MAX_ENTRIES = 200;
+const RESPONSE_CACHE_MAX_ENTRIES = 64;
+const RESPONSE_CACHE_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
+const RESPONSE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const utf8Encoder = new TextEncoder();
+
+interface CachedSubtitleResponse {
+    status: number;
+    contentType: string;
+    body: Buffer;
+    expiresAt: number;
+}
 
 /**
  * Localhost-only HTTP proxy that fixes UTF-8-as-Windows-1252 subtitle encoding corruption:
@@ -29,6 +39,8 @@ class SubtitleProxyController {
     private port: number | null = null;
     private readonly token = crypto.randomBytes(16).toString('hex');
     private readonly rawUtf8Cache = new Map<string, boolean>();
+    private readonly responseCache = new Map<string, CachedSubtitleResponse>();
+    private responseCacheBytes = 0;
     private hookInstalled = false;
 
     public start(): Promise<void> {
@@ -80,6 +92,8 @@ class SubtitleProxyController {
             this.port = null;
         }
         this.rawUtf8Cache.clear();
+        this.responseCache.clear();
+        this.responseCacheBytes = 0;
     }
 
     public wrapUrl(rawUrl: string): string {
@@ -168,6 +182,48 @@ class SubtitleProxyController {
             }
         }
         this.rawUtf8Cache.set(rawSubs5Url, valid);
+    }
+
+    private getCachedResponse(key: string): CachedSubtitleResponse | null {
+        const entry = this.responseCache.get(key);
+        if (!entry) return null;
+        if (Date.now() > entry.expiresAt) {
+            this.responseCache.delete(key);
+            this.responseCacheBytes = Math.max(0, this.responseCacheBytes - entry.body.byteLength);
+            return null;
+        }
+        // Refresh LRU order
+        this.responseCache.delete(key);
+        this.responseCache.set(key, entry);
+        return entry;
+    }
+
+    private setCachedResponse(key: string, status: number, contentType: string, body: Buffer): void {
+        if (body.byteLength > RESPONSE_CACHE_MAX_BYTES / 2) return;
+        const existing = this.responseCache.get(key);
+        if (existing) {
+            this.responseCache.delete(key);
+            this.responseCacheBytes = Math.max(0, this.responseCacheBytes - existing.body.byteLength);
+        }
+        while (
+            this.responseCache.size >= RESPONSE_CACHE_MAX_ENTRIES ||
+            this.responseCacheBytes + body.byteLength > RESPONSE_CACHE_MAX_BYTES
+        ) {
+            const oldestKey = this.responseCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            const oldest = this.responseCache.get(oldestKey);
+            this.responseCache.delete(oldestKey);
+            if (oldest) {
+                this.responseCacheBytes = Math.max(0, this.responseCacheBytes - oldest.body.byteLength);
+            }
+        }
+        this.responseCache.set(key, {
+            status,
+            contentType,
+            body,
+            expiresAt: Date.now() + RESPONSE_CACHE_TTL_MS,
+        });
+        this.responseCacheBytes += body.byteLength;
     }
 
     private async fetchBytes(url: string, timeoutMs: number): Promise<{
@@ -277,6 +333,22 @@ class SubtitleProxyController {
             return;
         }
 
+        const cachedResponse = this.getCachedResponse(targetUrl);
+        if (cachedResponse) {
+            res.writeHead(cachedResponse.status, {
+                'Content-Type': cachedResponse.contentType,
+                'Content-Length': cachedResponse.body.byteLength,
+                'Access-Control-Allow-Origin': '*',
+                'Cache-Control': 'private, max-age=300',
+            });
+            if (req.method === 'HEAD') {
+                res.end();
+            } else {
+                res.end(cachedResponse.body);
+            }
+            return;
+        }
+
         // Option 1: For subs*.strem.io/.../subencoding-stremio-utf8/..., probe the raw file
         // without re-encoding and prefer it whenever it is strictly valid UTF-8.
         let effectiveUrl = targetUrl;
@@ -343,18 +415,24 @@ class SubtitleProxyController {
             }
         }
 
+        const responseBuffer = Buffer.from(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength);
+        const cacheable = upstream.status >= 200 && upstream.status < 300;
+        if (cacheable) {
+            this.setCachedResponse(targetUrl, upstream.status, contentType, responseBuffer);
+        }
+
         const headers: Record<string, string | number> = {
             'Content-Type': contentType,
-            'Content-Length': bodyBytes.byteLength,
+            'Content-Length': responseBuffer.byteLength,
             'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'no-store',
+            'Cache-Control': cacheable ? 'private, max-age=300' : 'no-store',
         };
 
         res.writeHead(upstream.status, headers);
         if (req.method === 'HEAD') {
             res.end();
         } else {
-            res.end(Buffer.from(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength));
+            res.end(responseBuffer);
         }
     }
 }

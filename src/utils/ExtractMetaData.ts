@@ -1,4 +1,4 @@
-import { readFileSync } from "fs";
+import { closeSync, openSync, readFileSync, readSync } from "fs";
 import {
     MetaData,
     MetadataKey,
@@ -6,6 +6,9 @@ import {
     ALL_METADATA_KEYS,
 } from "../interfaces/MetaData";
 import logger from "./logger";
+
+const HEADER_READ_BYTES = 8192;
+const headerScratch = Buffer.allocUnsafe(HEADER_READ_BYTES);
 
 class ExtractMetaData {
     /**
@@ -52,7 +55,22 @@ class ExtractMetaData {
 
     public static extractMetadataFromFile(filePath: string): MetaData | null {
         try {
-            const fileContent = readFileSync(filePath, 'utf8');
+            let fileContent: string;
+            const fd = openSync(filePath, 'r');
+            let bytesRead = 0;
+            try {
+                bytesRead = readSync(fd, headerScratch, 0, HEADER_READ_BYTES, 0);
+            } finally {
+                closeSync(fd);
+            }
+
+            const head = headerScratch.toString('utf8', 0, bytesRead);
+            if (bytesRead < HEADER_READ_BYTES || head.includes('*/')) {
+                fileContent = head;
+            } else {
+                fileContent = readFileSync(filePath, 'utf8');
+            }
+
             const metadata = this.parseMetadataFromContent(fileContent);
             
             if (!metadata) {

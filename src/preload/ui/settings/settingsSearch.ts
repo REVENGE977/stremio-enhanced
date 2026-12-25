@@ -10,8 +10,9 @@ interface EnhancedSearchEntry {
     id: string;
     category: string;
     label: string;
+    labelLower: string;
     crumb: string;
-    keywords: string;
+    haystack: string;
 }
 
 const CHEVRON_SVG = `<svg viewBox="0 0 512 512" aria-hidden="true"><path d="M184 112l144 144-144 144" style="fill:none;stroke:currentcolor;stroke-linecap:round;stroke-linejoin:round;stroke-width:48"></path></svg>`;
@@ -28,39 +29,152 @@ let attachedContent: Element | null = null;
 let inputListener: ((e: Event) => void) | null = null;
 let keydownListener: ((e: Event) => void) | null = null;
 let hitTimer: number | null = null;
+let cachedEntries: EnhancedSearchEntry[] | null = null;
+let cachedPageEl: HTMLElement | null = null;
+let pageObserver: MutationObserver | null = null;
+let cachedSearchInput: HTMLInputElement | null = null;
+let cachedChevronSvg: Element | null = null;
+const delegatedGroups = new WeakMap<Element, {
+    content: Element;
+    entryByLink: WeakMap<Element, EnhancedSearchEntry>;
+}>();
+const injectedLinksByGroup = new WeakMap<Element, HTMLAnchorElement[]>();
+
+function getChevronTemplate(): Element | null {
+    if (cachedChevronSvg) return cachedChevronSvg;
+    const wrap = document.createElement("span");
+    wrap.innerHTML = CHEVRON_SVG;
+    const svg = wrap.firstElementChild;
+    if (svg) {
+        svg.classList.add("enhanced-search-result-chevron");
+        cachedChevronSvg = svg;
+    }
+    return cachedChevronSvg;
+}
+
+function ensureGroupDelegation(groupEl: Element, content: Element): WeakMap<Element, EnhancedSearchEntry> {
+    const existing = delegatedGroups.get(groupEl);
+    if (existing) {
+        existing.content = content;
+        return existing.entryByLink;
+    }
+    const state = { content, entryByLink: new WeakMap<Element, EnhancedSearchEntry>() };
+    delegatedGroups.set(groupEl, state);
+
+    const handleActivate = (e: Event) => {
+        if (e instanceof MouseEvent && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
+            return;
+        }
+        const target = e.target instanceof Element ? e.target.closest<HTMLElement>(`a[${RESULT_ATTR}]`) : null;
+        if (!target) return;
+        const entry = state.entryByLink.get(target);
+        if (!entry) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const searchInput = getSearchInput(state.content);
+        if (searchInput) {
+            clearReactSearchInput(searchInput);
+        }
+        state.content.classList.remove("enhanced-searching");
+        location.hash = `${ENHANCED_ROUTE}/${entry.category}`;
+        revealSearchTarget(entry);
+    };
+
+    groupEl.addEventListener("click", handleActivate);
+    groupEl.addEventListener("keydown", (e) => {
+        if ((e as KeyboardEvent).key === "Enter" || (e as KeyboardEvent).key === " ") {
+            handleActivate(e);
+        }
+    });
+
+    return state.entryByLink;
+}
 
 function cleanText(text: string | null | undefined): string {
     return (text ?? "").replace(/\s+/g, " ").trim();
 }
 
+function invalidateEntriesCache(): void {
+    cachedEntries = null;
+}
+
+function ensurePageCacheObserver(page: HTMLElement | null): void {
+    if (page === cachedPageEl && (page === null || pageObserver !== null)) {
+        return;
+    }
+    pageObserver?.disconnect();
+    pageObserver = null;
+    cachedPageEl = page;
+    cachedEntries = null;
+    if (page) {
+        pageObserver = new MutationObserver(() => {
+            cachedEntries = null;
+        });
+        pageObserver.observe(page, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["hidden", "style"],
+        });
+    }
+}
+
 function getSearchInput(content: Element): HTMLInputElement | null {
+    if (cachedSearchInput && cachedSearchInput.isConnected && content.contains(cachedSearchInput)) {
+        return cachedSearchInput;
+    }
     const inputs = Array.from(content.querySelectorAll<HTMLInputElement>(SELECTORS.SETTINGS_SEARCH_INPUT));
     for (const input of inputs) {
-        if (!input.closest("#enhanced")) return input;
+        if (!input.closest("#enhanced")) {
+            cachedSearchInput = input;
+            return input;
+        }
     }
+    cachedSearchInput = null;
     return null;
 }
 
+function makeEntry(id: string, category: string, label: string, crumb: string, keywords: string): EnhancedSearchEntry {
+    const labelLower = label.toLowerCase();
+    return {
+        id,
+        category,
+        label,
+        labelLower,
+        crumb,
+        haystack: `${labelLower} ${crumb.toLowerCase()} ${keywords.toLowerCase()}`,
+    };
+}
+
 function collectSearchEntries(): EnhancedSearchEntry[] {
+    const page = document.getElementById("enhanced");
+    ensurePageCacheObserver(page);
+    if (cachedEntries) {
+        return cachedEntries;
+    }
+
     const entries: EnhancedSearchEntry[] = [];
     const seen = new Set<string>();
-    const page = document.getElementById("enhanced");
 
     // Always index Enhanced categories themselves so searching page names works immediately
     for (const item of navSummaries) {
         const key = `cat:${item.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        entries.push({
-            id: key,
-            category: item.id,
-            label: item.label,
-            crumb: "Stremio Enhanced",
-            keywords: `${item.id} ${item.label} ${item.summary ?? ""}`.toLowerCase(),
-        });
+        entries.push(makeEntry(
+            key,
+            item.id,
+            item.label,
+            "Stremio Enhanced",
+            `${item.id} ${item.label} ${item.summary ?? ""}`
+        ));
     }
 
-    if (!page) return entries;
+    if (!page) {
+        cachedEntries = entries;
+        return entries;
+    }
 
     let autoIdx = 0;
     const ensureTargetId = (el: HTMLElement, category: string, hint: string): string => {
@@ -102,13 +216,13 @@ function collectSearchEntries(): EnhancedSearchEntry[] {
                 const key = `id:${targetId}`;
                 if (!seen.has(key)) {
                     seen.add(key);
-                    entries.push({
-                        id: targetId,
+                    entries.push(makeEntry(
+                        targetId,
                         category,
                         label,
-                        crumb: `Stremio Enhanced › ${categoryTitle}`,
-                        keywords: `${category} ${categoryTitle} ${label} ${desc} ${buttonTexts.join(" ")} ${selectOptions.join(" ")}`.toLowerCase(),
-                    });
+                        `Stremio Enhanced › ${categoryTitle}`,
+                        `${category} ${categoryTitle} ${label} ${desc} ${buttonTexts.join(" ")} ${selectOptions.join(" ")}`
+                    ));
                 }
             } else {
                 // Action button rows without a heading label (e.g. Open Themes Folder, Check for Client Updates)
@@ -119,13 +233,13 @@ function collectSearchEntries(): EnhancedSearchEntry[] {
                     const key = `id:${targetId}`;
                     if (!seen.has(key)) {
                         seen.add(key);
-                        entries.push({
-                            id: targetId,
+                        entries.push(makeEntry(
+                            targetId,
                             category,
-                            label: btnLabel,
-                            crumb: `Stremio Enhanced › ${categoryTitle}`,
-                            keywords: `${category} ${categoryTitle} ${btnLabel} ${cleanText(btn.getAttribute("title"))}`.toLowerCase(),
-                        });
+                            btnLabel,
+                            `Stremio Enhanced › ${categoryTitle}`,
+                            `${category} ${categoryTitle} ${btnLabel} ${cleanText(btn.getAttribute("title"))}`
+                        ));
                     }
                 }
             }
@@ -141,13 +255,13 @@ function collectSearchEntries(): EnhancedSearchEntry[] {
             const key = `id:${targetId}`;
             if (!seen.has(key)) {
                 seen.add(key);
-                entries.push({
-                    id: targetId,
+                entries.push(makeEntry(
+                    targetId,
                     category,
-                    label: name,
-                    crumb: `Stremio Enhanced › ${categoryTitle} › Shaders`,
-                    keywords: `shader upscaling glsl ${category} ${categoryTitle} ${name} ${desc}`.toLowerCase(),
-                });
+                    name,
+                    `Stremio Enhanced › ${categoryTitle} › Shaders`,
+                    `shader upscaling glsl ${category} ${categoryTitle} ${name} ${desc}`
+                ));
             }
         }
 
@@ -163,31 +277,40 @@ function collectSearchEntries(): EnhancedSearchEntry[] {
             const key = `id:${targetId}`;
             if (!seen.has(key)) {
                 seen.add(key);
-                entries.push({
-                    id: targetId,
+                entries.push(makeEntry(
+                    targetId,
                     category,
-                    label: name,
-                    crumb: `Stremio Enhanced › ${categoryTitle}`,
-                    keywords: `${category} ${categoryTitle} ${name} ${desc}`.toLowerCase(),
-                });
+                    name,
+                    `Stremio Enhanced › ${categoryTitle}`,
+                    `${category} ${categoryTitle} ${name} ${desc}`
+                ));
             }
         }
     }
 
+    cachedEntries = entries;
     return entries;
 }
 
 function matchEntries(entries: EnhancedSearchEntry[], query: string): EnhancedSearchEntry[] {
     const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return [];
+    const fullQuery = tokens.join(" ");
 
     const scored: Array<{ entry: EnhancedSearchEntry; score: number }> = [];
-    for (const entry of entries) {
-        const haystack = `${entry.label} ${entry.crumb} ${entry.keywords}`.toLowerCase();
-        if (!tokens.every((token) => haystack.includes(token))) continue;
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const haystack = entry.haystack;
+        let matched = true;
+        for (let t = 0; t < tokens.length; t++) {
+            if (!haystack.includes(tokens[t])) {
+                matched = false;
+                break;
+            }
+        }
+        if (!matched) continue;
 
-        const labelLower = entry.label.toLowerCase();
-        const fullQuery = tokens.join(" ");
+        const labelLower = entry.labelLower;
         let score = 0;
         if (labelLower === fullQuery) score = 100;
         else if (labelLower.startsWith(fullQuery)) score = 75;
@@ -199,7 +322,12 @@ function matchEntries(entries: EnhancedSearchEntry[], query: string): EnhancedSe
         scored.push({ entry, score });
     }
 
-    scored.sort((a, b) => b.score - a.score || a.entry.label.localeCompare(b.entry.label));
+    scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (a.entry.labelLower < b.entry.labelLower) return -1;
+        if (a.entry.labelLower > b.entry.labelLower) return 1;
+        return 0;
+    });
     return scored.map((s) => s.entry);
 }
 
@@ -252,84 +380,59 @@ function revealSearchTarget(entry: EnhancedSearchEntry): void {
     window.requestAnimationFrame(() => attempt(10));
 }
 
+interface ResultRowTemplate {
+    linkClass: string;
+    textClass: string;
+    labelClass: string;
+    crumbClass: string;
+    chevronTemplate: Node | null;
+}
+
+function createRowTemplate(sampleNative: HTMLElement | null): ResultRowTemplate {
+    if (sampleNative) {
+        return {
+            linkClass: sampleNative.className,
+            textClass: sampleNative.querySelector('div[class*="text-"]')?.className ?? "enhanced-search-result-text",
+            labelClass: sampleNative.querySelector('div[class*="label-"]')?.className ?? "enhanced-search-result-label",
+            crumbClass: sampleNative.querySelector('div[class*="crumb-"]')?.className ?? "enhanced-search-result-crumb",
+            chevronTemplate: sampleNative.querySelector("svg"),
+        };
+    }
+    return {
+        linkClass: "enhanced-search-result",
+        textClass: "enhanced-search-result-text",
+        labelClass: "enhanced-search-result-label",
+        crumbClass: "enhanced-search-result-crumb",
+        chevronTemplate: getChevronTemplate(),
+    };
+}
+
 function buildResultElement(
     entry: EnhancedSearchEntry,
-    sampleNative: HTMLElement | null,
-    content: Element
+    tpl: ResultRowTemplate
 ): HTMLAnchorElement {
     const link = document.createElement("a");
     link.href = `${ENHANCED_ROUTE}/${entry.category}`;
     link.setAttribute(RESULT_ATTR, "true");
     link.setAttribute("data-enhanced-category", entry.category);
     link.setAttribute("tabindex", "0");
+    link.className = tpl.linkClass;
 
-    if (sampleNative) {
-        link.className = sampleNative.className;
-        const sampleText = sampleNative.querySelector('div[class*="text-"]');
-        const sampleLabel = sampleNative.querySelector('div[class*="label-"]');
-        const sampleCrumb = sampleNative.querySelector('div[class*="crumb-"]');
-        const sampleChevron = sampleNative.querySelector("svg");
+    const textWrap = document.createElement("div");
+    textWrap.className = tpl.textClass;
+    const labelEl = document.createElement("div");
+    labelEl.className = tpl.labelClass;
+    labelEl.textContent = entry.label;
+    const crumbEl = document.createElement("div");
+    crumbEl.className = tpl.crumbClass;
+    crumbEl.textContent = entry.crumb;
+    textWrap.appendChild(labelEl);
+    textWrap.appendChild(crumbEl);
+    link.appendChild(textWrap);
 
-        const textWrap = document.createElement("div");
-        textWrap.className = sampleText?.className ?? "enhanced-search-result-text";
-        const labelEl = document.createElement("div");
-        labelEl.className = sampleLabel?.className ?? "enhanced-search-result-label";
-        labelEl.textContent = entry.label;
-        const crumbEl = document.createElement("div");
-        crumbEl.className = sampleCrumb?.className ?? "enhanced-search-result-crumb";
-        crumbEl.textContent = entry.crumb;
-        textWrap.appendChild(labelEl);
-        textWrap.appendChild(crumbEl);
-        link.appendChild(textWrap);
-
-        if (sampleChevron) {
-            link.appendChild(sampleChevron.cloneNode(true));
-        }
-    } else {
-        link.className = "enhanced-search-result";
-        const textWrap = document.createElement("div");
-        textWrap.className = "enhanced-search-result-text";
-        const labelEl = document.createElement("div");
-        labelEl.className = "enhanced-search-result-label";
-        labelEl.textContent = entry.label;
-        const crumbEl = document.createElement("div");
-        crumbEl.className = "enhanced-search-result-crumb";
-        crumbEl.textContent = entry.crumb;
-        textWrap.appendChild(labelEl);
-        textWrap.appendChild(crumbEl);
-        link.appendChild(textWrap);
-
-        const chevronWrap = document.createElement("span");
-        chevronWrap.innerHTML = CHEVRON_SVG;
-        const svg = chevronWrap.firstElementChild;
-        if (svg) {
-            svg.classList.add("enhanced-search-result-chevron");
-            link.appendChild(svg);
-        }
+    if (tpl.chevronTemplate) {
+        link.appendChild(tpl.chevronTemplate.cloneNode(true));
     }
-
-    const navigateToEntry = (e: Event) => {
-        if (e instanceof MouseEvent && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
-            return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-
-        const searchInput = getSearchInput(content);
-        if (searchInput) {
-            clearReactSearchInput(searchInput);
-        }
-        content.classList.remove("enhanced-searching");
-        location.hash = `${ENHANCED_ROUTE}/${entry.category}`;
-        revealSearchTarget(entry);
-    };
-
-    link.addEventListener("click", navigateToEntry);
-    link.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            navigateToEntry(e);
-        }
-    });
 
     return link;
 }
@@ -369,6 +472,11 @@ function updateResultsCount(
 export const settingsSearch = {
     setNavSummaries: (items: EnhancedNavSummary[]): void => {
         navSummaries = items;
+        invalidateEntriesCache();
+    },
+
+    invalidateCache: (): void => {
+        invalidateEntriesCache();
     },
 
     attach: (content: Element): void => {
@@ -382,6 +490,7 @@ export const settingsSearch = {
         }
 
         attachedContent = content;
+        cachedSearchInput = null;
 
         inputListener = (e: Event) => {
             const target = e.target as HTMLElement | null;
@@ -412,9 +521,15 @@ export const settingsSearch = {
 
         const searchInput = getSearchInput(root);
         const query = (searchInput?.value ?? "").trim();
-        const resultsEl = root.querySelector<HTMLElement>(SELECTORS.SETTINGS_RESULTS);
+        if (!query) {
+            if (root.classList.contains("enhanced-searching")) {
+                root.classList.remove("enhanced-searching");
+            }
+            return;
+        }
 
-        const isSearching = query.length > 0 && Boolean(resultsEl);
+        const resultsEl = root.querySelector<HTMLElement>(SELECTORS.SETTINGS_RESULTS);
+        const isSearching = Boolean(resultsEl);
         root.classList.toggle("enhanced-searching", isSearching);
 
         if (!resultsEl || !isSearching) return;
@@ -434,8 +549,16 @@ export const settingsSearch = {
         }
         resultsEl.setAttribute(RENDER_KEY_ATTR, renderKey);
 
-        // Remove previously injected Enhanced rows
-        groupEl.querySelectorAll(`[${RESULT_ATTR}]`).forEach((el) => el.remove());
+        // Remove previously injected Enhanced rows without scanning the DOM via querySelectorAll.
+        const prevLinks = injectedLinksByGroup.get(groupEl);
+        if (prevLinks && prevLinks.length > 0) {
+            for (let i = 0; i < prevLinks.length; i++) {
+                prevLinks[i].remove();
+            }
+            prevLinks.length = 0;
+        } else {
+            groupEl.querySelectorAll(`[${RESULT_ATTR}]`).forEach((el) => el.remove());
+        }
 
         const emptyEl = resultsEl.querySelector<HTMLElement>(SELECTORS.SETTINGS_RESULTS_EMPTY);
         if (matches.length > 0) {
@@ -444,11 +567,18 @@ export const settingsSearch = {
                 emptyEl.style.display = "none";
             }
 
-            const sampleNative = nativeRows[0] ?? null;
+            const entryByLink = ensureGroupDelegation(groupEl, root);
+            const tpl = createRowTemplate(nativeRows[0] ?? null);
             const fragment = document.createDocumentFragment();
-            for (const entry of matches) {
-                fragment.appendChild(buildResultElement(entry, sampleNative, root));
+            const nextLinks: HTMLAnchorElement[] = [];
+            for (let i = 0; i < matches.length; i++) {
+                const entry = matches[i];
+                const el = buildResultElement(entry, tpl);
+                entryByLink.set(el, entry);
+                nextLinks.push(el);
+                fragment.appendChild(el);
             }
+            injectedLinksByGroup.set(groupEl, nextLinks);
             groupEl.appendChild(fragment);
         } else if (emptyEl && emptyEl.hasAttribute(HIDDEN_EMPTY_ATTR)) {
             emptyEl.style.display = emptyEl.getAttribute(HIDDEN_EMPTY_ATTR) || "";
