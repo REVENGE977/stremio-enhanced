@@ -395,6 +395,12 @@ function bundleMac(arch, force) {
 	function enqueueLib(srcPath, destName) {
 		if (copied.has(destName)) return;
 		const realSrc = fs.realpathSync(srcPath);
+		const depArchs = getMachOArchs(realSrc);
+		if (depArchs.length > 0 && !depArchs.includes(expectedArch)) {
+			throw new Error(
+				`Architecture mismatch: ${realSrc} has [${depArchs.join(', ')}], expected ${expectedArch} (for mac-${arch}).`
+			);
+		}
 		const destPath = path.join(outDir, destName);
 		fs.copyFileSync(realSrc, destPath);
 		fs.chmodSync(destPath, 0o755);

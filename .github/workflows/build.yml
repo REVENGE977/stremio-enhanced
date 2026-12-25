@@ -19,7 +19,7 @@ jobs:
           - os: macos-15-intel
             target: mac
             arch: x64
-          - os: macos-15
+          - os: macos-15-intel
             target: mac
             arch: arm64
           - os: windows-latest
@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: ${{ runner.os }}-${{ matrix.arch }}-node-modules-v2-${{ hashFiles('**/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.arch }}-node-modules-v3-${{ hashFiles('**/package-lock.json') }}
 
       - name: Install Linux native build and libmpv dependencies
         if: matrix.target == 'linux'
@@ -65,15 +65,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf
 
-      - name: Install macOS arm64 libmpv via Homebrew
-        if: matrix.target == 'mac' && matrix.arch == 'arm64'
-        run: brew install mpv
-
-      - name: Download prebuilt macOS x64 libmpv dylibs (IINA)
-        if: matrix.target == 'mac' && matrix.arch == 'x64'
+      - name: Download prebuilt macOS libmpv dylibs (IINA)
+        if: matrix.target == 'mac'
         run: |
           set -euo pipefail
-          BASE_URL="https://iina.io/dylibs/latest/x86_64"
+          IINA_ARCH="${{ matrix.arch == 'x64' && 'x86_64' || matrix.arch }}"
+          BASE_URL="https://iina.io/dylibs/latest/$IINA_ARCH"
           OUT_DIR="/tmp/iina-libmpv"
           mkdir -p "$OUT_DIR"
           curl -fsSL "$BASE_URL/filelist.txt" \
@@ -83,6 +80,8 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-node-modules.outputs.cache-hit != 'true' && (matrix.target != 'win' || matrix.arch != 'arm64')
+        env:
+          CROSS_COMPILE_ARCH: ${{ matrix.target == 'mac' && matrix.arch == 'arm64' && 'arm64' || '' }}
         run: npm ci --omit=optional
 
       - name: Install dependencies (Windows arm64, skip SDL source build)
@@ -172,6 +171,33 @@ jobs:
           npx @electron/rebuild -f --arch=${{ matrix.arch }} -o electron-libmpv
         env:
           PYTHON: python3
+
+      - name: Verify macOS native binary architectures
+        if: matrix.target == 'mac'
+        run: |
+          set -euo pipefail
+          EXPECTED_ARCH="${{ matrix.arch == 'x64' && 'x86_64' || matrix.arch }}"
+          check_arch() {
+            local file="$1"
+            if [[ ! -f "$file" ]]; then
+              echo "Missing expected native binary: $file" >&2
+              exit 1
+            fi
+            local archs
+            archs="$(lipo -archs "$file")"
+            echo "$file -> [$archs]"
+            if [[ " $archs " != *" $EXPECTED_ARCH "* ]]; then
+              echo "Architecture mismatch for $file: got [$archs], expected $EXPECTED_ARCH" >&2
+              exit 1
+            fi
+          }
+          check_arch "node_modules/electron-libmpv/build/Release/electron-libmpv.node"
+          check_arch "node_modules/@kmamal/sdl/dist/sdl.node"
+          shopt -s nullglob
+          for lib in node_modules/@kmamal/sdl/dist/*.dylib; do
+            [[ -L "$lib" ]] && continue
+            check_arch "$lib"
+          done
 
       - name: Build the app
         run: npm run dist
