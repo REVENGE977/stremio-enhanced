@@ -37,24 +37,32 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: Cache Node.js modules
+      - name: Cache npm cache
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.npm
-            node_modules
-          key: ${{ runner.os }}-flatpak-${{ matrix.arch }}-node-modules-${{ hashFiles('**/package-lock.json') }}
+          path: ~/.npm
+          key: ${{ runner.os }}-flatpak-${{ matrix.arch }}-npm-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-flatpak-${{ matrix.arch }}-node-modules-
+            ${{ runner.os }}-flatpak-${{ matrix.arch }}-npm-
+
+      - name: Cache Node.js modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-flatpak-${{ matrix.arch }}-node-modules-v2-${{ hashFiles('**/package-lock.json') }}
 
       - name: Install Linux build dependencies and Flatpak
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf flatpak flatpak-builder ostree
 
-      - name: Install Node dependencies and rebuild native modules
+      - name: Install Node dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci --omit=optional
+
+      - name: Rebuild native modules
         run: |
-          npm install --no-optional
           npm install -g @electron/rebuild
           npx @electron/rebuild -f --arch=${{ matrix.arch }} -o electron-libmpv
         env:

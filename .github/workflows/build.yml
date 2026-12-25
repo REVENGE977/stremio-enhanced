@@ -44,15 +44,20 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: Cache Node.js modules
+      - name: Cache npm cache
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.npm
-            node_modules
-          key: ${{ runner.os }}-${{ matrix.arch }}-node-modules-${{ hashFiles('**/package-lock.json') }}
+          path: ~/.npm
+          key: ${{ runner.os }}-${{ matrix.arch }}-npm-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-node-modules-
+            ${{ runner.os }}-${{ matrix.arch }}-npm-
+
+      - name: Cache Node.js modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-${{ matrix.arch }}-node-modules-v2-${{ hashFiles('**/package-lock.json') }}
 
       - name: Install Linux native build and libmpv dependencies
         if: matrix.target == 'linux'
@@ -77,12 +82,12 @@ jobs:
           echo "ELECTRON_LIBMPV_PATH=$OUT_DIR/libmpv.2.dylib" >> "$GITHUB_ENV"
 
       - name: Install dependencies
-        if: matrix.target != 'win' || matrix.arch != 'arm64'
-        run: npm install --no-optional
+        if: steps.cache-node-modules.outputs.cache-hit != 'true' && (matrix.target != 'win' || matrix.arch != 'arm64')
+        run: npm ci --omit=optional
 
       - name: Install dependencies (Windows arm64, skip SDL source build)
-        if: matrix.target == 'win' && matrix.arch == 'arm64'
-        run: npm install --no-optional --ignore-scripts
+        if: steps.cache-node-modules.outputs.cache-hit != 'true' && matrix.target == 'win' && matrix.arch == 'arm64'
+        run: npm ci --omit=optional --ignore-scripts
 
       - name: Build @kmamal/sdl with prebuilt ARM64 SDL2 (Windows arm64)
         if: matrix.target == 'win' && matrix.arch == 'arm64'
