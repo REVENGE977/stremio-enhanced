@@ -15,6 +15,7 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --device=input
+  - --require-version=1.16.0
   - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=xdg-run/app/com.discordapp.Discord:create
   - --filesystem=xdg-download

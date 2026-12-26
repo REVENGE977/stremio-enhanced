@@ -1,6 +1,6 @@
 <p align="center">
 	<a href="https://stremio.com/">
-		<img src="https://github.com/REVENGE977/stremio-enhanced/raw/main/images/icon.png" alt="Stremio Enhanced Icon" width="112">
+		<img src="https://github.com/REVENGE977/stremio-enhanced/raw/main/images/icon.png" alt="Stremio Enhanced Icon" width="150">
 	</a>
 	<h1 align="center">Stremio Enhanced</h1>
 	<h5 align="center">This is a community project and is <b>NOT</b> affiliated with Stremio in any way.</h5>
@@ -43,6 +43,7 @@
     - [Customization](#customization)
     - [Controls \& Integrations](#controls--integrations)
 - [📥 Downloads](#-downloads)
+    - [Package Managers (Windows)](#package-managers-windows)
 - [⚙️ Build From Source](#️-build-from-source)
 - [🎨 Themes and Plugins](#-themes-and-plugins)
   - [🌐 Community Plugins \& Themes](#-community-plugins--themes)
@@ -127,14 +128,81 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
 </table>
 
 ## 📥 Downloads
-You can download the latest version from [the releases tab](https://github.com/REVENGE977/stremio-enhanced/releases). 
 
-If you're on **Windows**, you can also install via winget:
+Choose your operating system below to download the latest release (**v1.3.2**). Not sure which file to pick? Click the **highlighted button** for your platform.
+
+<table>
+  <tr>
+    <th width="33%" align="center">Windows</th>
+    <th width="33%" align="center">macOS</th>
+    <th width="33%" align="center">Linux</th>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <br>
+      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.Setup.1.3.2-x64.exe">
+        <img src="https://img.shields.io/badge/Download-Installer-7B5BF5?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0yIDJoOS41djkuNUgyem0xMC41IDBIMjJ2OS41aC05LjV6TTIgMTIuNWg5LjVWMjJIMnptMTAuNSAwSDIyVjIyaC05LjV6Ii8%2BPC9zdmc%2B" alt="Download for Windows (64-bit Installer)">
+      </a>
+      <br>
+      <sub><b>Recommended</b> — Windows 10/11 (64-bit)</sub>
+      <br><br>
+      <sub>
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.1.3.2-x64.exe">Portable (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.Setup.arm64.1.3.2.exe">ARM64 Installer</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.arm64.1.3.2.exe">ARM64 Portable</a>
+      </sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top">
+      <br>
+      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2-arm64.dmg">
+        <img src="https://img.shields.io/badge/Download-Apple_Silicon-7B5BF5?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS (Apple Silicon)">
+      </a>
+      <br>
+      <sub><b>Recommended</b> — M-series Macs</sub>
+      <br><br>
+      <sub>
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2.dmg">Intel Mac (x64)</a> ·
+        <a href="#-faq">Gatekeeper help</a>
+      </sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top">
+      <br>
+      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2.AppImage">
+        <img src="https://img.shields.io/badge/Download-AppImage-7B5BF5?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux (x64 AppImage)">
+      </a>
+      <br>
+      <sub><b>Recommended</b> — Most Linux PCs (64-bit)</sub>
+      <br><br>
+      <sub>
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2-arm64.AppImage">ARM64 AppImage</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2.tar.gz">.tar.gz (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-arm64.tar.gz">.tar.gz (ARM64)</a>
+      </sub>
+      <br><br>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>Looking for unpacked builds, older versions, or changelogs? Browse <a href="https://github.com/REVENGE977/stremio-enhanced/releases">all releases</a>.</sub>
+</p>
+
+> [!TIP]
+> **Not sure which build to choose?**
+> - **Windows:** Pick **Installer** for most PCs. Use **Portable** if you don't want to install it, or **ARM64** if you're on a Snapdragon/ARM laptop.
+> - **macOS:** Most Macs made in 2020 or later use **Apple Silicon** (M1–M4); older Macs use **Intel**. Because the app isn't notarized, see the [FAQ](#-faq) if macOS blocks it on first launch.
+> - **Linux:** **AppImage** runs on most distros without installing (make it executable in file properties or with `chmod +x`). You can pick the **Flatpak** if you prefer it
+
+#### Package Managers (Windows)
+
+If you're on **Windows**, you can also install via [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/):
 ```ps
 winget install REVENGE.StremioEnhanced
 ```
 
-You can also install Stremio Service (which Stremio Enhanced can use to stream content if you choose to) via winget:
+You can also install Stremio Service (which Stremio Enhanced can use to stream content if you choose to) via WinGet:
 ```ps
 winget install Stremio.StremioService
 ```
@@ -229,9 +297,24 @@ These plugins and themes are fetched from the [Stremio Enhanced Registry](https:
 </details>
 
 <details>
-<summary><b>Why does macOS block the app from opening?</b></summary>
+<summary><b>Why does macOS block the app from opening and how do I bypass it?</b></summary>
 
-On macOS, you'll need to bypass Gatekeeper to run the app because it is not signed.
+Because Stremio Enhanced is not signed/notarized with a paid Apple Developer certificate, macOS Gatekeeper may warn that Apple cannot verify the app (or say it is *"damaged and can't be opened"*). You only need to allow it once using either method below:
+
+**Option 1 — System Settings (easiest):**
+1. Open the `.dmg` file and drag **Stremio Enhanced** into your **Applications** folder.
+2. Try to open **Stremio Enhanced** once, then click **Done** (or **Cancel**) on the warning popup.
+3. Open **System Settings** → **Privacy & Security**.
+4. Scroll down to the **Security** section, find the notice about **Stremio Enhanced**, and click **Open Anyway**.
+5. Confirm with your Mac password or Touch ID, then click **Open**.
+
+**Option 2 — Terminal (if macOS says the app is "damaged" or doesn't show "Open Anyway"):**
+1. Make sure **Stremio Enhanced** is in your **Applications** folder.
+2. Open the **Terminal** app, paste the command below, and press <kbd>Return</kbd>:
+   ```bash
+   xattr -cr "/Applications/Stremio Enhanced.app"
+   ```
+3. Launch **Stremio Enhanced** normally from **Applications**.
 
 </details>
 
