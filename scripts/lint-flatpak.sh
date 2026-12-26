@@ -15,8 +15,33 @@ if ! flatpak info --user org.flatpak.Builder//stable >/dev/null 2>&1; then
     flatpak install --user --noninteractive -y flathub org.flatpak.Builder//stable
 fi
 
+run_lint_with_retry() {
+    local max_attempts=4
+    local delay=5
+    local attempt=1
+    local output=""
+    local status=0
+
+    while true; do
+        status=0
+        output="$("$@" 2>&1)" || status=$?
+        printf '%s\n' "${output}"
+        if [[ ${status} -eq 0 ]]; then
+            return 0
+        fi
+        if (( attempt < max_attempts )) && grep -qE 'Unexpected status code: (429|5[0-9]{2})|timed out|Temporary failure|Could not resolve|Connection reset' <<< "${output}"; then
+            echo "[lint-flatpak] Transient network error (attempt ${attempt}/${max_attempts}); retrying in ${delay}s..." >&2
+            sleep "${delay}"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+            continue
+        fi
+        return "${status}"
+    done
+}
+
 echo "[lint-flatpak] Linting AppStream metainfo..."
-flatpak run --user --filesystem="${ROOT_DIR}" --command=flatpak-builder-lint org.flatpak.Builder \
+run_lint_with_retry flatpak run --user --filesystem="${ROOT_DIR}" --command=flatpak-builder-lint org.flatpak.Builder \
     appstream "${ROOT_DIR}/flatpak/${APP_ID}.metainfo.xml"
 
 echo "[lint-flatpak] Linting Flathub manifest..."
