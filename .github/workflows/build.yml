@@ -2,32 +2,84 @@ name: Build and Publish Electron App
 
 on:
   workflow_dispatch:
+    inputs:
+      build_linux:
+        description: 'Build Linux (AppImage, tar.gz)'
+        type: boolean
+        default: true
+      build_macos:
+        description: 'Build macOS (DMG)'
+        type: boolean
+        default: true
+      build_windows:
+        description: 'Build Windows (Setup, Portable)'
+        type: boolean
+        default: true
+      build_flatpak:
+        description: 'Build Flatpak (.flatpak)'
+        type: boolean
+        default: true
+      publish_release:
+        description: 'Publish GitHub Release'
+        type: boolean
+        default: true
+      release_tag:
+        description: 'Release tag (optional; defaults to current tag or vYYYYMMDDHHMMSS)'
+        type: string
+        required: false
+        default: ''
+      release_title:
+        description: 'Release title (optional; defaults to tag name)'
+        type: string
+        required: false
+        default: ''
 
 jobs:
+  configure:
+    name: Configure build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      build_matrix: ${{ steps.matrix.outputs.build_matrix }}
+      has_build: ${{ steps.matrix.outputs.has_build }}
+    steps:
+      - name: Build matrix from inputs
+        id: matrix
+        env:
+          BUILD_LINUX: ${{ inputs.build_linux }}
+          BUILD_MACOS: ${{ inputs.build_macos }}
+          BUILD_WINDOWS: ${{ inputs.build_windows }}
+        run: |
+          set -euo pipefail
+          MATRIX=$(jq -cn \
+            --arg linux "$BUILD_LINUX" \
+            --arg macos "$BUILD_MACOS" \
+            --arg windows "$BUILD_WINDOWS" \
+            '{include: [
+              (if $linux == "true" then
+                {"os": "ubuntu-24.04", "target": "linux", "arch": "x64"},
+                {"os": "ubuntu-24.04-arm", "target": "linux", "arch": "arm64"}
+              else empty end),
+              (if $macos == "true" then
+                {"os": "macos-15-intel", "target": "mac", "arch": "x64"},
+                {"os": "macos-15-intel", "target": "mac", "arch": "arm64"}
+              else empty end),
+              (if $windows == "true" then
+                {"os": "windows-latest", "target": "win", "arch": "x64"},
+                {"os": "windows-11-arm", "target": "win", "arch": "arm64"}
+              else empty end)
+            ]}')
+          HAS_BUILD=$(jq -r '(.include | length) > 0' <<< "$MATRIX")
+          echo "build_matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "has_build=$HAS_BUILD" >> "$GITHUB_OUTPUT"
+          echo "Selected build matrix: $MATRIX"
+
   build:
     name: Build ${{ matrix.target }} - ${{ matrix.arch }}
+    needs: configure
+    if: needs.configure.outputs.has_build == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux
-            arch: x64
-          - os: ubuntu-24.04-arm
-            target: linux
-            arch: arm64
-          - os: macos-15-intel
-            target: mac
-            arch: x64
-          - os: macos-15-intel
-            target: mac
-            arch: arm64
-          - os: windows-latest
-            target: win
-            arch: x64
-          - os: windows-11-arm
-            target: win
-            arch: arm64
+      matrix: ${{ fromJson(needs.configure.outputs.build_matrix) }}
 
 
     steps:
@@ -319,38 +371,162 @@ jobs:
           name: unpacked-folders-${{ matrix.target }}-${{ matrix.arch }}
           path: release-artifacts/*.zip
 
-  release:
-    needs: build
-    runs-on: ubuntu-latest
+  flatpak:
+    name: Build Flatpak (${{ matrix.arch }})
+    if: inputs.build_flatpak
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+            flatpak_arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            flatpak_arch: aarch64
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Create Git tag
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '23.x'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Cache npm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-${{ matrix.arch }}-npm-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.arch }}-npm-
+
+      - name: Cache Node.js modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.arch }}-node-modules-v3-${{ hashFiles('**/package-lock.json') }}
+
+      - name: Install Linux build dependencies and Flatpak
         run: |
-          TAG_NAME="v$(date +'%Y%m%d%H%M%S')"
-          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_ENV
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git tag $TAG_NAME
-          git remote set-url origin https://x-access-token:${{ secrets.GH_PAT }}@github.com/${{ github.repository }}
-          git push origin $TAG_NAME
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgles-dev libgbm-dev libmpv2 patchelf flatpak flatpak-builder ostree
+
+      - name: Install Node dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci --omit=optional
+
+      - name: Rebuild native modules
+        run: |
+          npm install -g @electron/rebuild
+          npx @electron/rebuild -f --arch=${{ matrix.arch }} -o electron-libmpv
+        env:
+          PYTHON: python3
+
+      - name: Build unpacked Electron app
+        run: |
+          npm run dist
+          node ./scripts/bundle-libmpv.js --platform linux --arch ${{ matrix.arch }}
+          npx electron-builder --linux dir --${{ matrix.arch }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and lint Flatpak bundle
+        run: bash ./scripts/build-flatpak.sh --arch ${{ matrix.arch }} --skip-electron-build --lint
+
+      - name: Upload Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: stremio-enhanced-flatpak-${{ matrix.flatpak_arch }}
+          path: release-builds/*.flatpak
+          if-no-files-found: error
+
+  release:
+    needs: [configure, build, flatpak]
+    if: >-
+      always() &&
+      !cancelled() &&
+      inputs.publish_release &&
+      needs.configure.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.flatpak.result == 'success' || needs.flatpak.result == 'skipped') &&
+      (needs.build.result == 'success' || needs.flatpak.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PAT }}
+
+      - name: Resolve or create Git tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="$(printf '%s' "${RELEASE_TAG:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [[ -z "$TAG_NAME" ]]; then
+            if [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" ]]; then
+              TAG_NAME="${GITHUB_REF_NAME}"
+            else
+              TAG_NAME="v$(date +'%Y%m%d%H%M%S')"
+            fi
+          fi
+
+          RELEASE_NAME="$(printf '%s' "${RELEASE_TITLE:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [[ -z "$RELEASE_NAME" ]]; then
+            RELEASE_NAME="$TAG_NAME"
+          fi
+
+          {
+            echo "TAG_NAME=$TAG_NAME"
+            echo "RELEASE_NAME=$RELEASE_NAME"
+          } >> "$GITHUB_ENV"
+
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/${TAG_NAME}" >/dev/null
+          LS_STATUS=$?
+          set -e
+          if [[ $LS_STATUS -eq 0 ]]; then
+            echo "Tag ${TAG_NAME} already exists on origin; reusing existing tag."
+          elif [[ $LS_STATUS -eq 2 ]]; then
+            git config --global user.name "github-actions[bot]"
+            git config --global user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -f "$TAG_NAME"
+            git push origin "refs/tags/${TAG_NAME}"
+          else
+            echo "Failed to check remote tags (exit code $LS_STATUS)." >&2
+            exit "$LS_STATUS"
+          fi
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
 
+      - name: List downloaded release artifacts
+        run: find release-artifacts -type f | sort
+
       - name: Upload GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
+          name: ${{ env.RELEASE_NAME }}
           files: |
             release-artifacts/**/*.exe
             release-artifacts/**/*.dmg
             release-artifacts/**/*.AppImage
             release-artifacts/**/*.tar.gz
             release-artifacts/**/*.snap
+            release-artifacts/**/*.flatpak
             release-artifacts/**/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}

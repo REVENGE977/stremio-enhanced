@@ -177,6 +177,8 @@ Choose your operating system below to download the latest release (**v1.3.2**). 
       <br><br>
       <sub>
         <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2-arm64.AppImage">ARM64 AppImage</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-x86_64.flatpak">Flatpak (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-aarch64.flatpak">Flatpak (ARM64)</a> ·
         <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2.tar.gz">.tar.gz (x64)</a> ·
         <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-arm64.tar.gz">.tar.gz (ARM64)</a>
       </sub>
