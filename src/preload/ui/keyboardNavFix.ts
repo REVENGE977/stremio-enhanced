@@ -51,6 +51,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         '[class*="meta-item-"]:not([class*="meta-item-link-"])',
         '[class*="video-container-"]',
         '[class*="addon-container-"]',
+        '.enhanced-mod-card',
         '.marketplace-item-card',
         '.enhanced-option',
         '.enhanced-shader-card'
@@ -68,6 +69,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         '[class*="statistics-menu-container-"]',
         '[class*="side-drawer-"]',
         '[class*="modal-dialog-container-"]',
+        '.enhanced-modal-dialog',
         '[id^="alert-modal-"]',
         '[id$="-settings-modal"]',
         '[id^="prompt-modal-"]',
@@ -921,7 +923,7 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         if (/^(INPUT|TEXTAREA|SELECT|A|BUTTON)$/.test(target.tagName) || target.isContentEditable) return;
         if (!target.closest('#enhanced, [id$="-settings-modal"], [id^="enhanced-"]')) return;
 
-        if (target.matches('.toggle-container-lZfHP, .enhanced-button, .modActionBtn, .button-container-zVLH6, [role="button"], [role="switch"]')) {
+        if (target.matches('.enhanced-toggle, .enhanced-button, .enhanced-action-btn, .enhanced-icon-action, .enhanced-modal-btn, .modActionBtn, [role="button"], [role="switch"]')) {
             e.preventDefault();
             target.click();
         }

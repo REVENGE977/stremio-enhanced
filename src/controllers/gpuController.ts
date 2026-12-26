@@ -39,7 +39,6 @@ export const gpuController = {
 
         const enabledFeatures = [
             'PlatformHEVCDecoderSupport',
-            'AudioVideoTracks',
         ];
 
         if (process.platform !== 'darwin') {

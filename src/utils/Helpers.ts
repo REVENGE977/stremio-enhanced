@@ -1,14 +1,13 @@
-import { dialog } from "electron";
+import { dialog, webFrame } from "electron";
 import logger from "./logger";
-import { SELECTORS, TIMEOUTS } from "../constants";
-import { getToastTemplate } from "../components/toast/toast";
-import PlaybackState from "./PlaybackState";
+import { TIMEOUTS } from "../constants";
+import { showNativeToast } from "../preload/ui/stremioToastBridge";
 
-class Helpers {        
+class Helpers {
     public static async showAlert(
-        alertType: 'info' | 'warning' | 'error' | 'question' | 'none', 
-        title: string, 
-        message: string, 
+        alertType: "info" | "warning" | "error" | "question" | "none",
+        title: string,
+        message: string,
         buttons: string[]
     ): Promise<number> {
         const options: Electron.MessageBoxOptions = {
@@ -16,298 +15,150 @@ class Helpers {
             title,
             message,
             buttons,
-            cancelId: buttons.length > 1 ? 1 : 0
+            cancelId: buttons.length > 1 ? 1 : 0,
         };
-        
+
         try {
             const response = await dialog.showMessageBox(options);
             return response.response;
         } catch (error) {
-            logger.error('Error displaying alert: ' + (error as Error).message);
-            return -1; 
+            logger.error("Error displaying alert: " + (error as Error).message);
+            return -1;
         }
     }
-    
+
     public static waitForElm(selector: string, timeout: number = TIMEOUTS.ELEMENT_WAIT): Promise<Element> {
         return new Promise((resolve, reject) => {
             const existingElement = document.querySelector(selector);
             if (existingElement) {
                 return resolve(existingElement);
             }
-            
+
+            let settled = false;
             const observer = new MutationObserver(() => {
                 const element = document.querySelector(selector);
-                if (element) {
+                if (element && !settled) {
+                    settled = true;
+                    clearTimeout(timer);
                     observer.disconnect();
                     resolve(element);
                 }
             });
-            
+
             observer.observe(document.body, {
                 childList: true,
-                subtree: true
+                subtree: true,
             });
 
-            setTimeout(() => {
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
                 observer.disconnect();
                 reject(new Error(`Timeout waiting for element with selector: ${selector}`));
             }, timeout);
         });
     }
 
-    public static waitForElmByXPath(xpath: string, timeout: number = TIMEOUTS.ELEMENT_WAIT): Promise<Node> {
-        return new Promise((resolve, reject) => {
-            const evaluateXPath = (): Node | null => {
-                const result = document.evaluate(
-                    xpath, 
-                    document, 
-                    null, 
-                    XPathResult.FIRST_ORDERED_NODE_TYPE, 
-                    null
-                );
-                return result.singleNodeValue;
-            };
-    
-            const existingElement = evaluateXPath();
-            if (existingElement) {
-                return resolve(existingElement);
-            }
-            
-            const observer = new MutationObserver(() => {
-                const element = evaluateXPath();
-                if (element) {
-                    observer.disconnect();
-                    resolve(element);
-                }
-            });
-    
-            observer.observe(document.body, {
-                childList: true,
-                subtree: true
-            });
-    
-            setTimeout(() => {
-                observer.disconnect();
-                reject(new Error(`Timeout waiting for element with XPath: ${xpath}`));
-            }, timeout);
-        });
-    }    
-
-    public static waitForTitleChange(timeout: number = TIMEOUTS.ELEMENT_WAIT): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const headElement = document.querySelector('head');
-            if (!headElement) {
-                return reject(new Error('Head element not found'));
-            }
-
-            const observer = new MutationObserver(() => {
-                observer.disconnect();
-                resolve(document.title);
-            });
-            
-            observer.observe(headElement, {
-                subtree: true,
-                childList: true,
-            });
-            
-            setTimeout(() => {
-                observer.disconnect();
-                reject(new Error('Timeout waiting for document.title to change'));
-            }, timeout);
-        });
-    }
-
-    public static async getStreamURL(): Promise<string | undefined> {
-        const playerState = await PlaybackState.getPlayerState();
-        if (!playerState) {
-            logger.error("Failed to get player state.");
-            return undefined;
-        }
-        return playerState.stream?.content?.url;
-    }
-    
-    public static async getNextVideo() {
-        const playerState = await PlaybackState.getPlayerState();
-        if (!playerState) {
-            logger.error("Failed to get player state.");
-            return undefined;
-        }
-    
-        return playerState?.nextVideo?.deepLinks.player;
-    }
-
-    /**
-     * Patches React DOM methods in the PAGE context to prevent
-     * crashes when the browser modifies DOM nodes during audio track switches.
-     * Uses script injection to bypass Electron's contextIsolation.
-     */
-    public static patchReactDom() {
-        if (document.getElementById('enhanced-react-dom-patch')) return;
-
-        const script = document.createElement('script');
-        script.id = 'enhanced-react-dom-patch';
-        
-        script.textContent = `
-            if (!window._patchedReactDomPage) {
-                var originalRemoveChild = Node.prototype.removeChild;
-
-                var isInPlayer = function() {
-                    return location.href.includes('#/player');
-                };
-
-                Node.prototype.removeChild = function(child) {
-                    if (isInPlayer() && child && child.parentNode !== this) {
-                        return child;
-                    }
-                    return originalRemoveChild.call(this, child);
-                };
-
-                window._patchedReactDomPage = true;
-            }
-        `;
-        document.head.appendChild(script);
-    }
-
-    public static async createToast(toastId: string, title: string, message: string, status: "success" | "fail" | "info", timeoutMs:number = 3000) {
-        let template = await getToastTemplate(toastId, title, message, status);
-        let toastContainer = document.querySelector(SELECTORS.TOAST_CONTAINER);
-        if(toastContainer) {
-            toastContainer.insertAdjacentHTML('beforeend', template);
-            
-            setTimeout(() => {
-                document.getElementById(toastId)?.remove();
-            }, timeoutMs);
+    public static async createToast(
+        toastId: string,
+        title: string,
+        message: string,
+        status: "success" | "fail" | "info",
+        timeoutMs: number = 3000
+    ) {
+        const shown = await showNativeToast(toastId, title, message, status, timeoutMs);
+        if (!shown) {
+            logger.warn(`Could not display native Stremio toast (${toastId}): ToastProvider unavailable.`);
         }
     }
 
     public static escapeHtml(text: unknown): string {
-        return String(text ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        return String(text ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
     }
 
     /**
-     * Execute JavaScript in the context of Stremio's core services
-     * @param js - JavaScript code to execute
-     * @returns Promise with the result of the execution
+     * Execute JavaScript in Stremio Web's main world with `core` (`getState` / `dispatch`) in scope.
+     * Uses Electron's `webFrame.executeJavaScript` directly instead of `<script>` tag injection.
      */
-    public static _eval(js: string, timeoutMs = 10000): Promise<unknown> {
-        return new Promise((resolve, reject) => {
-            try {
-                const uniqueId = `stremio-enhanced-${Math.random().toString(36).slice(2, 11)}`;
-                const script = document.createElement('script');
-                let settled = false;
+    public static async _eval(js: string, timeoutMs = 10000): Promise<unknown> {
+        if (!webFrame || typeof webFrame.executeJavaScript !== "function") {
+            return { error: "Core unavailable" };
+        }
 
-                const cleanup = () => {
-                    clearTimeout(timeoutId);
-                    script.remove();
-                    window.removeEventListener(uniqueId, handler);
+        const safeTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.round(timeoutMs) : 10000;
+        const maxAttempts = Math.max(1, Math.min(300, Math.floor(safeTimeout / 30)));
+
+        const code = `
+            (async () => {
+                if (!window.__permanentCore) {
+                    window.__permanentCore = { getState: null, dispatch: null };
+                }
+
+                const readLiveCore = () => {
+                    const liveCore = window.core || (window.services && window.services.core);
+                    if (liveCore) {
+                        if (typeof liveCore.getState === 'function' && !window.__permanentCore.getState) {
+                            window.__permanentCore.getState = liveCore.getState.bind(liveCore);
+                        }
+                        if (typeof liveCore.dispatch === 'function' && !window.__permanentCore.dispatch) {
+                            window.__permanentCore.dispatch = liveCore.dispatch.bind(liveCore);
+                        }
+                    }
+                    const activeGetState = (liveCore && liveCore.getState) || window.__permanentCore.getState;
+                    const activeDispatch = (liveCore && liveCore.dispatch) || window.__permanentCore.dispatch;
+                    if (!activeGetState && !activeDispatch) return null;
+                    return { getState: activeGetState, dispatch: activeDispatch };
                 };
 
-                const handler = (data: Event) => {
-                    if (settled) return;
-                    settled = true;
-                    cleanup();
-                    resolve((data as CustomEvent).detail);
-                };
+                let core = readLiveCore();
+                for (let attempt = 0; !core && attempt < ${maxAttempts}; attempt++) {
+                    await new Promise((r) => setTimeout(r, 30));
+                    core = readLiveCore();
+                }
 
-                const timeoutId = setTimeout(() => {
-                    if (settled) return;
-                    settled = true;
-                    cleanup();
-                    resolve({ error: 'Core unavailable' });
-                }, timeoutMs);
+                if (!core) {
+                    return { error: 'Core unavailable' };
+                }
 
-                window.addEventListener(uniqueId, handler);
+                try {
+                    const result = eval(${JSON.stringify(js)});
+                    return result instanceof Promise ? await result : result;
+                } catch (evalError) {
+                    return { error: evalError instanceof Error ? evalError.message : String(evalError) };
+                }
+            })()
+        `;
 
-                script.appendChild(
-                    document.createTextNode(`
-                        (() => {
-                            if (!window.__permanentCore) {
-                                window.__permanentCore = { getState: null, dispatch: null };
-                            }
-
-                            var liveCore = window.core || window.services?.core;
-                            if (liveCore) {
-                                if (liveCore.getState && !window.__permanentCore.getState) {
-                                    window.__permanentCore.getState = liveCore.getState.bind(liveCore);
-                                }
-                                if (liveCore.dispatch && !window.__permanentCore.dispatch) {
-                                    window.__permanentCore.dispatch = liveCore.dispatch.bind(liveCore);
-                                }
-                            }
-
-                            var attempts = 0;
-                            const executeQuery = () => {
-                                var currentCore = window.core || window.services?.core;
-                                var activeGetState = currentCore?.getState || window.__permanentCore?.getState;
-                                var activeDispatch = currentCore?.dispatch || window.__permanentCore?.dispatch;
-
-                                if (!activeGetState && !activeDispatch) {
-                                    if (attempts++ >= 300) {
-                                        window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: 'Core unavailable' } }));
-                                        return;
-                                    }
-                                    setTimeout(executeQuery, 30);
-                                    return;
-                                }
-
-                                try {
-                                    const core = {
-                                        getState: activeGetState,
-                                        dispatch: activeDispatch
-                                    };
-
-                                    var result = eval(${JSON.stringify(js)});
-
-                                    if (result instanceof Promise) {
-                                        result.then((awaitedResult) => {
-                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: awaitedResult }));
-                                        }).catch((err) => {
-                                            window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: err instanceof Error ? err.message : String(err) } }));
-                                        });
-                                    } else {
-                                        window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: result }));
-                                    }
-                                } catch (evalError) {
-                                    window.dispatchEvent(new CustomEvent(${JSON.stringify(uniqueId)}, { detail: { error: evalError instanceof Error ? evalError.message : String(evalError) } }));
-                                }
-                            };
-
-                            executeQuery();
-                        })();
-                    `),
-                );
-
-                document.head.appendChild(script);
-            } catch (err) {
-                reject(err);
-            }
-        });
-    }
-
-    public static getElementByXpath(path: string): Node | null {
-        return document.evaluate(
-            path, 
-            document, 
-            null, 
-            XPathResult.FIRST_ORDERED_NODE_TYPE, 
-            null
-        ).singleNodeValue;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+            const timeoutPromise = new Promise<unknown>((resolve) => {
+                timer = setTimeout(() => resolve({ error: "Core unavailable" }), safeTimeout);
+            });
+            return await Promise.race([
+                webFrame.executeJavaScript(code).catch((err) => ({
+                    error: err instanceof Error ? err.message : String(err),
+                })),
+                timeoutPromise,
+            ]);
+        } finally {
+            if (timer !== null) clearTimeout(timer);
+        }
     }
 
     public static getFileNameFromUrl(url: string): string {
         try {
             const pathname = new URL(url).pathname;
-            const raw = pathname.split('/').pop() || '';
-            return raw.replace(/[/\\\0]/g, '');
+            const raw = pathname.split("/").pop() || "";
+            return raw.replace(/[/\\\0]/g, "");
         } catch {
             const clean = url.split(/[?#]/)[0];
-            const raw = clean.split(/[/\\]/).pop() || '';
-            return raw.replace(/[/\\\0]/g, '');
+            const raw = clean.split(/[/\\]/).pop() || "";
+            return raw.replace(/[/\\\0]/g, "");
         }
     }
 
@@ -315,8 +166,8 @@ class Helpers {
         const hours = Math.floor(seconds / 3600);
         const minutes = Math.floor((seconds % 3600) / 60);
         const remainingSeconds = Math.floor(seconds % 60);
-        
-        return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+
+        return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
     }
 
     /**
@@ -324,13 +175,13 @@ class Helpers {
      * @returns true if version1 > version2
      */
     public static isNewerVersion(version1: string, version2: string): boolean {
-        const normalize = (v: string): number[] => 
-            v.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
-        
+        const normalize = (v: string): number[] =>
+            v.replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
+
         const v1Parts = normalize(version1);
         const v2Parts = normalize(version2);
         const maxLength = Math.max(v1Parts.length, v2Parts.length);
-        
+
         for (let i = 0; i < maxLength; i++) {
             const v1 = v1Parts[i] ?? 0;
             const v2 = v2Parts[i] ?? 0;

@@ -1,6 +1,7 @@
 import { mpvPlayerAPI } from '../../api/mpvPlayer';
 import { ThumbnailPayload } from '../../../interfaces/PlayerEnhancements';
 import { getChapterAtTime, getChapters, isChapterMarkersEnabled } from './chapterMarkers';
+import { getMpvPlaybackState } from '../mpvPlaybackState';
 
 interface CachedThumbnail {
     dataUrl: string;
@@ -97,14 +98,12 @@ export function syncThumbnailPreviewToggle(): void {
 }
 
 function getDurationSeconds(): number {
-    const bridge = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
-    const bridgeDur = Number(bridge?.duration || 0);
-    return Number.isFinite(bridgeDur) && bridgeDur > 0 ? bridgeDur : 0;
+    const dur = getMpvPlaybackState().duration;
+    return Number.isFinite(dur) && dur > 0 ? dur : 0;
 }
 
 function getCurrentStreamKey(): string {
-    const bridge = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
-    return bridge?.src || bridge?.getAttribute('src') || '';
+    return getMpvPlaybackState().path;
 }
 
 function ensureStreamCacheScope(): string {

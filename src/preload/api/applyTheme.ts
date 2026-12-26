@@ -3,21 +3,19 @@ import { isAbsolute, relative, resolve } from "path";
 import { pathToFileURL } from "url";
 import Properties from "../../core/Properties";
 import { getLogger } from "../../utils/logger";
-import { STORAGE_KEYS } from "../../constants";
+import { CLASSES, STORAGE_KEYS } from "../../constants";
 import { alertAPI } from "./alert";
 import ExtractMetaData from "../../utils/ExtractMetaData";
 
 const logger = getLogger("applyThemeAPI");
 
 function setThemeButtonLabel(el: HTMLElement, label: string): void {
-    const labelEl = el.querySelector<HTMLElement>(".label-OnWh2");
+    const labelEl = el.querySelector<HTMLElement>(".enhanced-action-label");
     if (labelEl) {
         labelEl.textContent = label;
     } else {
         el.innerText = label;
     }
-    el.style.color = "white";
-    el.style.fontWeight = "bold";
 }
 
 export const applyThemeAPI = {
@@ -97,15 +95,8 @@ export const applyThemeAPI = {
 
             const currentThemeElement = document.getElementById(currentTheme);
             if (currentThemeElement) {
-                currentThemeElement.classList.remove("disabled");
-
-                if (currentTheme !== "Default") {
-                    currentThemeElement.classList.remove("uninstall-button-container-oV4Yo");
-                    currentThemeElement.classList.add("install-button-container-yfcq5");   
-                } else {
-                    currentThemeElement.style.backgroundColor = "var(--action-color, var(--secondary-accent-color))";
-                }
-
+                currentThemeElement.classList.remove("disabled", CLASSES.APPLIED_BUTTON);
+                currentThemeElement.classList.add(CLASSES.INSTALL_BUTTON);
                 setThemeButtonLabel(currentThemeElement, "Apply");
             }
         }
@@ -115,15 +106,8 @@ export const applyThemeAPI = {
 
         const newThemeElement = document.getElementById(theme);
         if (newThemeElement) {
-            newThemeElement.classList.add("disabled");
-
-            if (theme !== "Default") {
-                newThemeElement.classList.remove("install-button-container-yfcq5");
-                newThemeElement.classList.add("uninstall-button-container-oV4Yo");
-            } else {
-                newThemeElement.style.backgroundColor = "var(--surface-background-color, var(--overlay-color))";
-            }
-
+            newThemeElement.classList.remove(CLASSES.INSTALL_BUTTON);
+            newThemeElement.classList.add("disabled", CLASSES.APPLIED_BUTTON);
             setThemeButtonLabel(newThemeElement, "Applied");
         }
 

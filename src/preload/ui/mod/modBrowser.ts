@@ -35,7 +35,7 @@ function setupSearchBar(): void {
 
     searchInput.addEventListener("input", () => {
         const query = searchInput.value.trim().toLowerCase();
-        const items = modsList.querySelectorAll<HTMLElement>(".marketplace-item-card, [class*='addon-container-']");
+        const items = modsList.querySelectorAll<HTMLElement>(".marketplace-item-card, .enhanced-mod-card");
 
         items.forEach((item) => {
             const name = item.querySelector(".marketplace-title")?.textContent?.toLowerCase() || "";
@@ -62,7 +62,7 @@ export function syncMarketplaceInstalledState(): void {
         const installed = type === "Plugin"
             ? installedPlugins.has(fileName)
             : installedThemes.has(fileName);
-        const label = btn.querySelector(".label-OnWh2") || btn;
+        const label = btn.querySelector(".enhanced-action-label") || btn;
 
         if (installed) {
             btn.classList.remove(CLASSES.INSTALL_BUTTON);
@@ -123,7 +123,7 @@ export async function renderMarketplaceInline(forceReload = false): Promise<void
         ) => {
             const typeLower = type.toLowerCase() as "plugin" | "theme";
             const fileName = Helpers.getFileNameFromUrl(mod.download);
-            const label = btn.querySelector(".label-OnWh2") || btn;
+            const label = btn.querySelector(".enhanced-action-label") || btn;
 
             if (willInstall) {
                 const prevText = label.textContent;

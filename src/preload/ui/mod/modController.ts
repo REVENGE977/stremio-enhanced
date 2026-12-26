@@ -2,11 +2,10 @@ import { ipcRenderer, shell } from "electron";
 import ModManager from "../../../core/ModManager";
 import { settingsBuilder } from "../settings/settingsBuilder";
 import Properties from "../../../core/Properties";
-import helpers from '../../../utils/Helpers';
 import { getLogger } from "../../../utils/logger";
 import { STORAGE_KEYS, SELECTORS, CLASSES, FILE_EXTENSIONS } from "../../../constants";
 import { settingsAPI } from "../../api/settings";
-import { pluginOptionsModal } from "../../../components/plugin-settings-modal/pluginSettingsModal";
+import { openPluginSettingsModal } from "../../../components/plugin-settings-modal/pluginSettingsModal";
 
 const logger = getLogger("ModController");
 
@@ -159,165 +158,129 @@ export const modController = {
     },
 
     bindTogglePluginListener: (): void => {
-        helpers.waitForElm(SELECTORS.PLUGINS_CATEGORY).then(() => {
-            const container = document.querySelector(SELECTORS.PLUGINS_CATEGORY);
-            if (!container) return;
+        const container = document.querySelector<HTMLElement>(SELECTORS.PLUGINS_CATEGORY);
+        if (!container || container.dataset.enhancedPluginToggleBound === "true") return;
+        container.dataset.enhancedPluginToggleBound = "true";
 
-            container.addEventListener("click", (e) => {
-                const checkbox = (e.target as HTMLElement).closest(".plugin") as HTMLElement | null;
-                if (!checkbox) return;
+        container.addEventListener("click", (e) => {
+            const checkbox = (e.target as HTMLElement).closest(".plugin") as HTMLElement | null;
+            if (!checkbox) return;
 
-                checkbox.classList.toggle(CLASSES.CHECKED);
-                const pluginName = checkbox.getAttribute('name');
-                if (!pluginName) return;
+            checkbox.classList.toggle(CLASSES.CHECKED);
+            const isChecked = checkbox.classList.contains(CLASSES.CHECKED);
+            checkbox.setAttribute("aria-checked", isChecked ? "true" : "false");
+            const pluginName = checkbox.getAttribute("name");
+            if (!pluginName) return;
 
-                if (checkbox.classList.contains(CLASSES.CHECKED)) {
-                    modController.loadPlugin(pluginName);
-                } else {
-                    modController.unloadPlugin(pluginName);
-                    settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
-                    modController._showReloadWarning();
-                }
-            });
-        }).catch(err => logger.error(`Failed to setup plugin listeners: ${err}`));
+            if (isChecked) {
+                modController.loadPlugin(pluginName);
+            } else {
+                modController.unloadPlugin(pluginName);
+                settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
+                modController._showReloadWarning();
+            }
+        });
     },
 
     bindPluginOptionsListeners: (): void => {
-        helpers.waitForElm(SELECTORS.PLUGINS_CATEGORY).then(() => {
-            const container = document.querySelector(SELECTORS.PLUGINS_CATEGORY);
-            if (!container) return;
+        const container = document.querySelector<HTMLElement>(SELECTORS.PLUGINS_CATEGORY);
+        if (!container || container.dataset.enhancedPluginOptionsBound === "true") return;
+        container.dataset.enhancedPluginOptionsBound = "true";
 
-            container.addEventListener('click', async (e) => {
-                const target = e.target as HTMLElement;
-                const settingsBtn = target.closest('[id$="-settings"]');
+        container.addEventListener("click", async (e) => {
+            const target = e.target as HTMLElement;
+            const settingsBtn = target.closest('[id$="-settings"]');
 
-                if (settingsBtn) {
-                    const btnId = settingsBtn.getAttribute('id');
-                    if (!btnId) return;
+            if (settingsBtn) {
+                const btnId = settingsBtn.getAttribute("id");
+                if (!btnId) return;
 
-                    const pluginName = btnId.replace('-settings', '');
-                    const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0];
+                const pluginName = btnId.replace("-settings", "");
+                const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0];
 
-                    const schema = await settingsAPI.getRegisteredSettings(pluginBaseName);
-                    if (!schema) {
-                        logger.warn(`No schema found for ${pluginBaseName}`);
-                        return;
-                    }
-
-                    const currentValues: Record<string, any> = {};
-                    for (const setting of schema) {
-                        let userValue = await settingsAPI.getSetting(pluginBaseName, setting.key);
-                        if (userValue === undefined || userValue === null) userValue = setting.defaultValue;
-
-                        currentValues[setting.key] = userValue;
-                    }
-
-                    const modalHtml = pluginOptionsModal.getTemplate(pluginName, schema, currentValues);
-                    const modalId = `${pluginName.replace(/[^a-zA-Z0-9]/g, '')}-settings-modal`;
-                    
-                    document.getElementById(modalId)?.remove(); 
-
-                    document.body.insertAdjacentHTML('beforeend', modalHtml);
-
-                    const modalElement = document.getElementById(modalId);
-                    if (!modalElement) return;
-
-                    const toggles = modalElement.querySelectorAll('.plugin-setting-toggle');
-                    toggles.forEach(toggle => {
-                        toggle.addEventListener('click', () => {
-                            toggle.classList.toggle(CLASSES.CHECKED);
-                        });
-                    });
-
-                    const handleCloseAndSave = async () => {
-                        const pendingValues: Array<{ key: string; value: any }> = [];
-                        for (const setting of schema) {
-                            let value: any;
-                            const escapedKey = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-                                ? CSS.escape(setting.key)
-                                : setting.key.replace(/["\\]/g, '\\$&');
-                            const element = modalElement.querySelector(`[data-key="${escapedKey}"]`);
-                            if (!element) continue;
-
-                            if (setting.type === 'toggle') {
-                                value = element.classList.contains(CLASSES.CHECKED);
-                            } else if (setting.type === 'input' || setting.type === 'select') {
-                                value = (element as HTMLInputElement | HTMLSelectElement).value;
-                            }
-
-                            if (value !== undefined) {
-                                pendingValues.push({ key: setting.key, value });
-                            }
-                        }
-
-                        modalElement.remove();
-
-                        for (const { key, value } of pendingValues) {
-                            try {
-                                const currentValue = await settingsAPI.getSetting(pluginBaseName, key);
-                                if (currentValue !== value) {
-                                    await settingsAPI.saveSetting(pluginBaseName, key, value);
-                                }
-                            } catch (err) {
-                                logger.error(`Failed to save setting '${key}' for ${pluginBaseName}: ${err}`);
-                            }
-                        }
-                    };
-
-                    modalElement.querySelector('.close-button-container-cmxAp')?.addEventListener('click', handleCloseAndSave);
-                    document.getElementById(`${modalId}-close-btn`)?.addEventListener('click', handleCloseAndSave);
+                const schema = await settingsAPI.getRegisteredSettings(pluginBaseName);
+                if (!schema) {
+                    logger.warn(`No schema found for ${pluginBaseName}`);
+                    return;
                 }
-            });
-        }).catch(err => logger.error(`Failed to setup plugin options listeners: ${err}`));
+
+                const currentValues: Record<string, any> = {};
+                for (const setting of schema) {
+                    let userValue = await settingsAPI.getSetting(pluginBaseName, setting.key);
+                    if (userValue === undefined || userValue === null) userValue = setting.defaultValue;
+
+                    currentValues[setting.key] = userValue;
+                }
+
+                openPluginSettingsModal(pluginName, schema, currentValues, async (pendingValues) => {
+                    for (const { key, value } of pendingValues) {
+                        try {
+                            const currentValue = await settingsAPI.getSetting(pluginBaseName, key);
+                            if (currentValue !== value) {
+                                await settingsAPI.saveSetting(pluginBaseName, key, value);
+                            }
+                        } catch (err) {
+                            logger.error(`Failed to save setting '${key}' for ${pluginBaseName}: ${err}`);
+                        }
+                    }
+                });
+            }
+        });
     },
 
     bindFolderButtons: (): void => {
-        helpers.waitForElm("#openthemesfolderBtn").then(() => {
-            document.getElementById("openthemesfolderBtn")?.addEventListener("click", () => 
-                ModManager.openFolder(Properties.themesPath));
-        }).catch(() => {});
+        const themesBtn = document.getElementById("openthemesfolderBtn");
+        if (themesBtn && themesBtn.dataset.enhancedBound !== "true") {
+            themesBtn.dataset.enhancedBound = "true";
+            themesBtn.addEventListener("click", () => ModManager.openFolder(Properties.themesPath));
+        }
 
-        helpers.waitForElm("#openpluginsfolderBtn").then(() => {
-            document.getElementById("openpluginsfolderBtn")?.addEventListener("click", () => 
-                ModManager.openFolder(Properties.pluginsPath));
-        }).catch(() => {});
+        const pluginsBtn = document.getElementById("openpluginsfolderBtn");
+        if (pluginsBtn && pluginsBtn.dataset.enhancedBound !== "true") {
+            pluginsBtn.dataset.enhancedBound = "true";
+            pluginsBtn.addEventListener("click", () => ModManager.openFolder(Properties.pluginsPath));
+        }
     },
 
     bindToggleAllPluginsButton: (): void => {
-        helpers.waitForElm("#toggleallpluginsBtn").then(() => {
-            document.getElementById("toggleallpluginsBtn")?.addEventListener("click", () => {
-                const pluginCheckboxes = document.getElementsByClassName("plugin") as HTMLCollectionOf<HTMLElement>;
-                let enabledPlugins: string[] = [];
-                try {
-                    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
-                    if (Array.isArray(parsed)) enabledPlugins = parsed;
-                } catch {
-                    enabledPlugins = [];
+        const toggleAllBtn = document.getElementById("toggleallpluginsBtn");
+        if (!toggleAllBtn || toggleAllBtn.dataset.enhancedBound === "true") return;
+        toggleAllBtn.dataset.enhancedBound = "true";
+
+        toggleAllBtn.addEventListener("click", () => {
+            const pluginCheckboxes = document.getElementsByClassName("plugin") as HTMLCollectionOf<HTMLElement>;
+            let enabledPlugins: string[] = [];
+            try {
+                const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
+                if (Array.isArray(parsed)) enabledPlugins = parsed;
+            } catch {
+                enabledPlugins = [];
+            }
+
+            const shouldEnableAll = enabledPlugins.length === 0;
+
+            for (let i = 0; i < pluginCheckboxes.length; i++) {
+                const pluginName = pluginCheckboxes[i].getAttribute("name");
+                if (!pluginName) continue;
+
+                const isChecked = pluginCheckboxes[i].classList.contains(CLASSES.CHECKED);
+
+                if (shouldEnableAll && !isChecked) {
+                    pluginCheckboxes[i].classList.add(CLASSES.CHECKED);
+                    pluginCheckboxes[i].setAttribute("aria-checked", "true");
+                    modController.loadPlugin(pluginName);
+                } else if (!shouldEnableAll && isChecked) {
+                    pluginCheckboxes[i].classList.remove(CLASSES.CHECKED);
+                    pluginCheckboxes[i].setAttribute("aria-checked", "false");
+                    modController.unloadPlugin(pluginName);
+                    settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
                 }
-                
-                const shouldEnableAll = enabledPlugins.length === 0;
-                
-                for (let i = 0; i < pluginCheckboxes.length; i++) {
-                    const pluginName = pluginCheckboxes[i].getAttribute('name');
-                    if (!pluginName) continue;
-                    
-                    const isChecked = pluginCheckboxes[i].classList.contains(CLASSES.CHECKED);
-                    
-                    if (shouldEnableAll && !isChecked) {
-                        pluginCheckboxes[i].classList.add(CLASSES.CHECKED);
-                        modController.loadPlugin(pluginName);
-                    } else if (!shouldEnableAll && isChecked) {
-                        pluginCheckboxes[i].classList.remove(CLASSES.CHECKED);
-                        modController.unloadPlugin(pluginName);
-                        settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
-                    }
-                }
-                
-                if (!shouldEnableAll) {
-                    modController._showReloadWarning();
-                }
-            });
-        }).catch(() => {});
+            }
+
+            if (!shouldEnableAll) {
+                modController._showReloadWarning();
+            }
+        });
     },
         
     checkForItemUpdatesUI: async (itemFile: string): Promise<void> => {

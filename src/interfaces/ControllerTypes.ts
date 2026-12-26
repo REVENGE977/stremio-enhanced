@@ -65,6 +65,8 @@ export type PlayerAction =
     | 'toggleFullscreen'
     | 'toggleStats'
     | 'cycleAspectRatio'
+    | 'cycleAudioMode'
+    | 'openSubtitleSync'
     | 'openShaderMenu';
 
 export interface ConnectedControllerInfo {

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Rectangle, screen } from "electron";
-import { join } from "path";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { getLogger } from "./logger";
 import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from "./WindowFullscreen";
 
@@ -82,19 +82,42 @@ export class WindowStateManager {
 			
 			this.saveTimer = setTimeout(() => {
 				this.saveState();
-			}, 500);
+			}, 250);
+		};
+		
+		const saveImmediate = () => {
+			if (this.shouldIgnoreState?.()) return;
+			updateState();
+			this.saveState();
+		};
+		
+		const onBeforeQuit = () => {
+			if (!window.isDestroyed() && window.isVisible() && !this.shouldIgnoreState?.()) {
+				updateState();
+			}
+			this.saveState();
 		};
 		
 		window.on("resize", triggerSave);
 		window.on("move", triggerSave);
-		window.on("maximize", triggerSave);
-		window.on("unmaximize", triggerSave);
-		onWindowFullscreenChange(window, triggerSave);
+		window.on("resized", saveImmediate);
+		window.on("moved", saveImmediate);
+		window.on("maximize", saveImmediate);
+		window.on("unmaximize", saveImmediate);
+		onWindowFullscreenChange(window, saveImmediate);
 		window.on("close", () => {
 			if (!this.shouldIgnoreState?.()) {
 				updateState();
 			}
 			this.saveState();
+		});
+		app.on("before-quit", onBeforeQuit);
+		window.on("closed", () => {
+			app.removeListener("before-quit", onBeforeQuit);
+			if (this.saveTimer) {
+				clearTimeout(this.saveTimer);
+				this.saveTimer = null;
+			}
 		});
 		
 		if (restoreDarwinFullScreen) {
@@ -191,6 +214,10 @@ export class WindowStateManager {
 		}
 		
 		try {
+			const dir = dirname(this.stateFilePath);
+			if (!existsSync(dir)) {
+				mkdirSync(dir, { recursive: true });
+			}
 			writeFileSync(
 				this.stateFilePath,
 				JSON.stringify(this.state, null, 2),

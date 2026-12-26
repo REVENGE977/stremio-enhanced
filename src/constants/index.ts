@@ -11,7 +11,6 @@ export const SELECTORS = {
     // Matched by class-name prefix, because the hash suffixes change with every Stremio Web build.
     SETTINGS_CONTENT: '[class*="settings-content-"]',
     NAV_MENU: '[class*="settings-content-"] > nav',
-    NAV_GROUP: '[class*="settings-content-"] > nav > div[class*="group-"]',
     SETTINGS_PANE: '[class*="settings-content-"] > [class*="pane-"]',
     SETTINGS_PAGE_CONTAINER: '[class*="settings-content-"] > [class*="pane-"] > [class*="page-container-"]',
     SETTINGS_PAGE: '[class*="settings-content-"] > [class*="pane-"] > [class*="page-container-"] > [class*="page-"]',
@@ -22,39 +21,24 @@ export const SELECTORS = {
     SETTINGS_RESULTS_GROUP: 'section[class*="group-"], [class*="group-"]',
     SETTINGS_RESULTS_COUNT: '[class*="count-"]',
     SETTINGS_RESULTS_EMPTY: '[class*="empty-"]',
-    ENHANCED_SECTION: '#enhanced',
     THEMES_CATEGORY: '#enhanced > [data-category="themes"]',
     PLUGINS_CATEGORY: '#enhanced > [data-category="plugins"]',
-    MARKETPLACE_CATEGORY: '#enhanced > [data-category="marketplace"]',
-    PLAYER_CATEGORY: '#enhanced > [data-category="player"]',
-    CONTROLLER_CATEGORY: '#enhanced > [data-category="controller"]',
-    GENERAL_CATEGORY: '#enhanced > [data-category="general"]',
-    SERVER_CATEGORY: '#enhanced > [data-category="server"]',
-    UPDATES_CATEGORY: '#enhanced > [data-category="updates"]',
     ROUTE_CONTAINER: '.route-container:last-child .route-content',
-    META_DETAILS_CONTAINER: '[class*="metadetails-container-"]',
-    DESCRIPTION_CONTAINER: '[class*="description-container-"]',
-    ADDONS_LIST_CONTAINER: '[class*="addons-list-container-"]',
-    ADDON_CONTAINER: '[class*="addon-container-"]',
-    NAME_CONTAINER: '[class*="name-container-"]',
-    DESCRIPTION_ITEM: '[class*="description-container-"]',
-    TYPES_CONTAINER: '[class*="types-container-"]',
     SEARCH_INPUT: '[class*="search-input-"]',
-    HORIZONTAL_NAV: '[class*="horizontal-nav-bar-container-"]',
-    TOAST_ITEM: '[class*="toast-item-container-"]',
-    TOAST_CONTAINER: '[class*="toasts-container-"]',
 } as const;
 
 // CSS Classes used for styling
 export const CLASSES = {
-    // Option rows on the Enhanced pages use Stremio Enhanced's own classes (see settingsStyles.ts).
+    // Option rows, toggles, buttons, and cards use Stremio Enhanced's own stable classes
+    // styled via Stremio Web CSS variables (see settingsStyles.ts and uiControlsStyles.ts).
     OPTION: 'enhanced-option',
     CONTENT: 'enhanced-option-content',
     BUTTON: 'enhanced-button',
-    BUTTON_CONTAINER: 'button-container-zVLH6',
+    TOGGLE: 'enhanced-toggle',
     SELECTED: 'selected-S7SeK',
-    INSTALL_BUTTON: 'install-button-container-yfcq5',
-    UNINSTALL_BUTTON: 'uninstall-button-container-oV4Yo',
+    INSTALL_BUTTON: 'is-install',
+    UNINSTALL_BUTTON: 'is-uninstall',
+    APPLIED_BUTTON: 'is-applied',
     CHECKED: 'checked',
 } as const;
 

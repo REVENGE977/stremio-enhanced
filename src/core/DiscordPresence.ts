@@ -11,9 +11,14 @@ class DiscordPresence {
     private static ready = false;
     private static reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private static readyCallback: (() => void) | null = null;
+    private static activityObserver: ((activity: SetActivity) => void) | null = null;
 
     public static onReady(cb: (() => void) | null): void {
         this.readyCallback = cb;
+    }
+
+    public static onActivity(cb: ((activity: SetActivity) => void) | null): void {
+        this.activityObserver = cb;
     }
 
     public static start(): void {
@@ -174,6 +179,13 @@ class DiscordPresence {
     }
 
     private static _updateActivity(newActivity: SetActivity): void {
+        if (this.activityObserver) {
+            try {
+                this.activityObserver(newActivity);
+            } catch {
+                // Ignore test observer errors
+            }
+        }
         if (!this.rpc || !this.enabled) return;
         if (!this.ready) return;
 

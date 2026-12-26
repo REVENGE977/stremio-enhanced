@@ -145,21 +145,16 @@ async function launchExternal(player: ExternalPlayer): Promise<void> {
             return;
         }
 
-        // Capture Stremio's raw player selection & libraryItem BEFORE navigating back
-        const rawPlayerState = await Helpers._eval('core.getState("player")') as {
-            selected?: unknown;
-            libraryItem?: { state?: { timeOffset?: number; duration?: number } };
-        } | null;
-
-        const savedOffsetMs = rawPlayerState?.libraryItem?.state?.timeOffset ?? 0;
-        const savedDurationMs = rawPlayerState?.libraryItem?.state?.duration ?? 0;
+        // Use Stremio's player selection & libraryItem captured in the same core.getState("player") call
+        const savedOffsetMs = playerState.libraryItem?.state?.timeOffset ?? 0;
+        const savedDurationMs = playerState.libraryItem?.state?.duration ?? 0;
         const startTimeSec =
             savedOffsetMs > 5000 && (savedDurationMs <= 0 || savedOffsetMs / savedDurationMs < 0.9)
                 ? savedOffsetMs / 1000
                 : undefined;
 
         activeExternalContext = {
-            selected: rawPlayerState?.selected ?? null,
+            selected: playerState.selected ?? null,
             runtimeSeconds: parseRuntimeSeconds(playerState.metaDetails?.runtime),
             savedDurationMs: savedDurationMs > 0 ? savedDurationMs : undefined,
         };
@@ -168,6 +163,26 @@ async function launchExternal(player: ExternalPlayer): Promise<void> {
         const streamSubs = playerState.stream.content.subtitles || [];
         const externalSubs = playerState.subtitles || [];
         const allSubs = [...streamSubs, ...externalSubs];
+
+        // Prioritize the user's preferred subtitle language from Stremio profile so external players
+        // like VLC load it as the primary --sub-file track.
+        let prefLang = '';
+        try {
+            const profile = JSON.parse(localStorage.getItem('profile') || '{}');
+            prefLang = String(profile?.settings?.subtitlesLanguage || '').toLowerCase();
+        } catch {
+            // Ignore profile parse errors
+        }
+        if (prefLang && allSubs.length > 1) {
+            const pref2 = prefLang.slice(0, 2);
+            allSubs.sort((a, b) => {
+                const aLang = String(a?.lang || '').toLowerCase();
+                const bLang = String(b?.lang || '').toLowerCase();
+                const aScore = aLang === prefLang ? 2 : (aLang.startsWith(pref2) ? 1 : 0);
+                const bScore = bLang === prefLang ? 2 : (bLang.startsWith(pref2) ? 1 : 0);
+                return bScore - aScore;
+            });
+        }
 
         logger.info(`Launching ${player} with stream URL: ${streamUrl}`);
 

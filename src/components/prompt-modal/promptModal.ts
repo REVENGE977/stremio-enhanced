@@ -1,22 +1,68 @@
-import TemplateCache from '../../utils/templateCache';
-import Helpers from '../../utils/Helpers';
+import { createModal } from "../modal/modal";
+import { createTextInput } from "../ui-controls/uiControls";
 
-export function getPromptModalTemplate(
-    promptId: string, 
+/**
+ * Displays an in-page text prompt modal and resolves with the entered text or null if cancelled.
+ */
+export function showPromptModal(
+    promptId: string,
     title: string,
     message: string,
-    defaultValue?: string
-): string {
-    const modalId = `prompt-modal-${Helpers.escapeHtml(promptId)}`;
-    const escapedTitle = Helpers.escapeHtml(title);
-    const escapedMessage = Helpers.escapeHtml(message);
-    const escapedDefault = Helpers.escapeHtml(defaultValue ?? "");
+    defaultValue: string = ""
+): Promise<string | null> {
+    return new Promise((resolve) => {
+        const safeId = String(promptId || "prompt").replace(/[^a-zA-Z0-9_-]/g, "");
+        const modalId = `prompt-modal-${safeId}`;
 
-    const html = TemplateCache.load(__dirname, 'prompt-modal')
-        .replace(/\{\{\s*modalId\s*\}\}/g, () => modalId)
-        .replace(/\{\{\s*title\s*\}\}/g, () => escapedTitle)
-        .replace(/\{\{\s*message\s*\}\}/g, () => escapedMessage)
-        .replace(/\{\{\s*defaultValue\s*\}\}/g, () => escapedDefault);
+        let settled = false;
+        const finish = (value: string | null) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
 
-    return html;
+        const input = createTextInput({
+            id: `${modalId}-input`,
+            value: defaultValue ?? "",
+        });
+
+        const handle = createModal({
+            id: modalId,
+            title,
+            subtitle: message,
+            body: input,
+            size: "md",
+            onDismiss: () => finish(null),
+            buttons: [
+                {
+                    id: `${modalId}-cancel`,
+                    label: "Cancel",
+                    variant: "secondary",
+                    onClick: () => finish(null),
+                },
+                {
+                    id: `${modalId}-save`,
+                    label: "Submit",
+                    variant: "primary",
+                    onClick: () => finish(input.value),
+                },
+            ],
+        });
+
+        input.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                finish(input.value);
+                handle.close();
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                finish(null);
+                handle.close();
+            }
+        });
+
+        input.focus();
+        input.select();
+    });
 }

@@ -2,6 +2,7 @@ import { webFrame } from 'electron';
 import Helpers from '../../../utils/Helpers';
 import { mpvPlayerAPI } from '../../api/mpvPlayer';
 import { ChapterInfo } from '../../../interfaces/PlayerEnhancements';
+import { getMpvPlaybackState } from '../mpvPlaybackState';
 
 let chapters: ChapterInfo[] = [];
 let chapterMarkersEnabled = true;
@@ -41,15 +42,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function getDurationSeconds(): number {
-    const bridge = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
-    const bridgeDur = Number(bridge?.duration || 0);
-    return Number.isFinite(bridgeDur) && bridgeDur > 0 ? bridgeDur : 0;
+    const dur = getMpvPlaybackState().duration;
+    return Number.isFinite(dur) && dur > 0 ? dur : 0;
 }
 
 function getCurrentTimeSeconds(): number {
-    const bridge = document.getElementById('stremio-shell-bridge-video') as HTMLVideoElement | null;
-    const bridgeTime = Number(bridge?.currentTime || 0);
-    return Number.isFinite(bridgeTime) && bridgeTime >= 0 ? bridgeTime : 0;
+    const timePos = getMpvPlaybackState().timePos;
+    return Number.isFinite(timePos) && timePos >= 0 ? timePos : 0;
 }
 
 export function isChapterMarkersEnabled(): boolean {

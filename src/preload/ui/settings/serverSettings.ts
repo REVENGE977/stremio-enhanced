@@ -3,6 +3,7 @@ import { CLASSES, IPC_CHANNELS, SERVER_JS_URL, STORAGE_KEYS, URLS } from "../../
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
+import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 import { reloadServer } from "../../setup/initialization";
 import type { StreamingServerStatus } from "../../../utils/StreamingServer";
 
@@ -11,7 +12,6 @@ const logger = getLogger("ServerSettings");
 let isCheckingServer = false;
 
 function showToast(id: string, title: string, message: string, status: "success" | "fail" | "info"): void {
-    document.getElementById(id)?.remove();
     void Helpers.createToast(id, title, message, status, 4000);
 }
 
@@ -226,23 +226,6 @@ export async function checkServerJsUpdateAndSetup(isManual = false): Promise<voi
     }
 }
 
-function createOptionButton(id: string, text: string, title?: string): HTMLElement {
-    const btn = document.createElement("div");
-    btn.id = id;
-    btn.setAttribute("tabindex", "0");
-    btn.setAttribute("role", "button");
-    btn.setAttribute("title", title || text);
-    btn.classList.add(CLASSES.BUTTON, CLASSES.BUTTON_CONTAINER, "button");
-    btn.textContent = text;
-    btn.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            btn.click();
-        }
-    });
-    return btn;
-}
-
 export function buildServerCategoryContent(category: HTMLElement): void {
     const optionRow = document.createElement("div");
     optionRow.className = CLASSES.OPTION;
@@ -250,9 +233,19 @@ export function buildServerCategoryContent(category: HTMLElement): void {
     contentDiv.className = CLASSES.CONTENT;
     contentDiv.style.flexWrap = "wrap";
 
-    const openServerBtn = createOptionButton("openserverfolderBtn", "Open Server Folder", "Open Streaming Server Folder");
-    const checkServerUpdatesBtn = createOptionButton("checkserverupdatesBtn", "Check for Server Updates");
-    const serverActionBtn = createOptionButton("enhanced-server-action-btn", "Reload Server");
+    const openServerBtn = createButton({
+        id: "openserverfolderBtn",
+        label: "Open Server Folder",
+        title: "Open Streaming Server Folder",
+    });
+    const checkServerUpdatesBtn = createButton({
+        id: "checkserverupdatesBtn",
+        label: "Check for Server Updates",
+    });
+    const serverActionBtn = createButton({
+        id: "enhanced-server-action-btn",
+        label: "Reload Server",
+    });
     serverActionBtn.style.display = "none";
 
     contentDiv.appendChild(openServerBtn);
@@ -334,40 +327,17 @@ export function buildServerCategoryContent(category: HTMLElement): void {
 
     // Kill Stremio Service on exit toggle
     const autokillInitial = localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false";
-    const autokillOption = document.createElement("div");
-    autokillOption.className = CLASSES.OPTION;
-    autokillOption.style.marginTop = "0.75rem";
-    autokillOption.innerHTML = `
-        <div class="enhanced-option-heading">
-            <div class="enhanced-option-label">Kill Stremio Service on exit</div>
-            <div class="enhanced-option-description">Automatically terminate Stremio Service when closing Stremio Enhanced.</div>
-        </div>
-        <div class="enhanced-option-content">
-            <div tabindex="0" role="switch" title="Kill Stremio Service on exit"
-                class="toggle-container-lZfHP button-container-zVLH6${autokillInitial ? ` ${CLASSES.CHECKED}` : ""}"
-                aria-checked="${autokillInitial ? "true" : "false"}"
-                id="autokillService"
-                style="cursor: pointer;">
-                <div class="toggle-toOWM"></div>
-            </div>
-        </div>
-    `;
-    const autokillToggle = autokillOption.querySelector<HTMLElement>("#autokillService");
-    const toggleAutokill = () => {
-        if (!autokillToggle) return;
-        autokillToggle.classList.toggle(CLASSES.CHECKED);
-        const isChecked = autokillToggle.classList.contains(CLASSES.CHECKED);
-        autokillToggle.setAttribute("aria-checked", isChecked ? "true" : "false");
-        logger.info(`Kill Stremio Service on exit toggled ${isChecked ? "ON" : "OFF"}`);
-        localStorage.setItem(STORAGE_KEYS.AUTOKILL_SERVICE, isChecked ? "true" : "false");
-        ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, isChecked);
-    };
-    autokillToggle?.addEventListener("click", toggleAutokill);
-    autokillToggle?.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            toggleAutokill();
-        }
+    const { row: autokillOption } = createToggleOption({
+        id: "autokillService",
+        label: "Kill Stremio Service on exit",
+        description: "Automatically terminate Stremio Service when closing Stremio Enhanced.",
+        checked: autokillInitial,
+        marginTop: "0.75rem",
+        onChange: (isChecked) => {
+            logger.info(`Kill Stremio Service on exit toggled ${isChecked ? "ON" : "OFF"}`);
+            localStorage.setItem(STORAGE_KEYS.AUTOKILL_SERVICE, isChecked ? "true" : "false");
+            ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, isChecked);
+        },
     });
 
     category.appendChild(optionRow);

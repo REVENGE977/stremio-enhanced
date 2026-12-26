@@ -156,9 +156,9 @@ function collectSearchEntries(): EnhancedSearchEntry[] {
             categoryEl.querySelectorAll<HTMLElement>("#enhanced-themes-list [name$='-box'], #enhanced-plugins-list [name$='-box']")
         );
         for (const card of modCards) {
-            const name = cleanText(card.querySelector('[class*="name-"]')?.textContent);
+            const name = cleanText(card.querySelector('.enhanced-mod-name, [class*="name-"]')?.textContent);
             if (!name) continue;
-            const desc = cleanText(card.querySelector('[class*="description-"]')?.textContent);
+            const desc = cleanText(card.querySelector('.enhanced-mod-desc, [class*="description-"]')?.textContent);
             const targetId = ensureTargetId(card, category, name);
             const key = `id:${targetId}`;
             if (!seen.has(key)) {

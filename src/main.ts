@@ -29,6 +29,7 @@ import DownloadLibrary from "./utils/DownloadLibrary";
 import { trayController, resolveAppIconPath } from "./controllers/trayController";
 import { gamepadController } from "./controllers/gamepadController";
 import { subtitleProxyController } from "./controllers/subtitleProxyController";
+import { testBridgeController } from "./controllers/testBridgeController";
 
 // Logs are written to stdout/stderr. When the app was started from a terminal or tool that has
 // since gone away, those writes fail with EPIPE; that must not crash the app.
@@ -39,6 +40,13 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 app.setName("stremio-enhanced");
+if (!app.commandLine.hasSwitch("user-data-dir")) {
+    const targetUserDataPath = join(app.getPath("appData"), "stremio-enhanced");
+    if (!existsSync(targetUserDataPath)) {
+        mkdirSync(targetUserDataPath, { recursive: true });
+    }
+    app.setPath("userData", targetUserDataPath);
+}
 const userDataPath = app.getPath('userData');
 
 export let mainWindow: BrowserWindow | null;
@@ -185,7 +193,6 @@ async function createWindow() {
         maximizable: true,
         fullscreenable: !useMacSimpleFullscreen,
         simpleFullscreen: useMacSimpleFullscreen,
-        useContentSize: true,
         icon: resolveAppIconPath(),
         frame: !transparencyEnabled,
         transparent: transparencyEnabled,
@@ -194,12 +201,13 @@ async function createWindow() {
         backgroundColor: transparencyEnabled ? "#00000000" : "#0c0b11",
     });
 
+    mainWindow.setMenu(null);
     configureWindowFullscreen(mainWindow, { useSimpleFullscreen: useMacSimpleFullscreen });
     windowState.manage(mainWindow);
     pipController.attachWindow(mainWindow);
     mpvPlayerController.attachWindow(mainWindow);
     subtitleProxyController.installWebRequestHook(mainWindow.webContents.session);
-    mainWindow.setMenu(null);
+    testBridgeController.attachWindow(mainWindow);
     mainWindow.loadURL(URLS.STREMIO_WEB);
 
     if (transparencyEnabled) {
@@ -352,6 +360,7 @@ app.on("ready", async () => {
     });
     setupMacApplicationMenu();
     pipController.initIPC();
+    testBridgeController.start(() => mainWindow, () => escExitFullscreenEnabled);
     createWindow();
     if (transparencyEnabled) initWindowControlsIPC();
     setupWindowTransparency(transparencyFlagPath);
@@ -520,6 +529,7 @@ app.on("before-quit", (event) => {
     mpvPlayerController.destroy();
     gamepadController.destroy();
     subtitleProxyController.stop();
+    testBridgeController.stop();
     StreamingServer.stop();
     DownloadLibrary.stop();
 

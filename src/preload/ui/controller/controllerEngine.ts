@@ -31,6 +31,7 @@ const PLAYER_DRAWER_SELECTOR = [
     '[class*="statistics-menu-container-"]',
     '[class*="side-drawer-"]',
     '[class*="modal-dialog-container-"]',
+    '.enhanced-modal-dialog',
     '#stremio-enhanced-shader-popover',
     '#enhanced-controller-select-modal',
     '[id^="alert-modal-"]',
@@ -39,6 +40,7 @@ const PLAYER_DRAWER_SELECTOR = [
 const MODAL_SELECTOR = [
     '#enhanced-controller-select-modal',
     '[class*="modal-dialog-container-"]',
+    '.enhanced-modal-dialog',
     '[id^="alert-modal-"]',
     '[id$="-settings-modal"]',
     '[id^="prompt-modal-"]',
@@ -992,6 +994,12 @@ export class ControllerEngine {
         }
         if (this.matchesAny(justPressed, b.cycleAspectRatio)) {
             this.sendPlayerKey("A", "A", { shiftKey: true });
+        }
+        if (this.matchesAny(justPressed, b.cycleAudioMode)) {
+            this.sendPlayerKey("N", "N", { ctrlKey: true, shiftKey: true });
+        }
+        if (this.matchesAny(justPressed, b.openSubtitleSync)) {
+            this.sendPlayerKey("S", "S", { ctrlKey: true, shiftKey: true });
         }
         if (this.matchesAny(justPressed, b.openShaderMenu)) {
             this.sendPlayerKey("U", "U", { ctrlKey: true, shiftKey: true });

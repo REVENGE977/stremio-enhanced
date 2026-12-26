@@ -7,6 +7,11 @@ import { getLogger } from '../utils/logger';
 import { IPC_CHANNELS } from '../constants';
 import { app, ipcMain, BrowserWindow, shell } from 'electron';
 import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer } from '../interfaces/ExternalPlayerTypes';
+import {
+    buildVlcSubtitleArgs,
+    cleanupExternalSubtitlesDir,
+    downloadSubtitlesForExternalPlayer,
+} from '../utils/ExternalSubtitleDownloader';
 
 const logger = getLogger("ExternalPlayerController");
 
@@ -54,6 +59,7 @@ interface ActiveSession {
     streamUrl: string;
     launchedAt: number;
     watchLaterDir: string;
+    subtitleTempDir: string | null;
     lastPosition: number | null;
     lastDuration: number | null;
 }
@@ -518,6 +524,9 @@ export const externalPlayerController = {
                         // Ignore kill errors if process already exited
                     }
                 }
+                if (activeSession?.subtitleTempDir) {
+                    cleanupExternalSubtitlesDir(activeSession.subtitleTempDir);
+                }
                 if (pollInterval) {
                     clearInterval(pollInterval);
                     pollInterval = null;
@@ -528,6 +537,7 @@ export const externalPlayerController = {
                     ? Math.floor(startTime)
                     : 0;
 
+                let subtitleTempDir: string | null = null;
                 let args: string[];
                 if (launchPlayer === 'mpv') {
                     if (process.platform !== 'win32' && existsSync(MPV_SOCKET)) {
@@ -556,8 +566,13 @@ export const externalPlayerController = {
                     if (resumeSec > 0) {
                         args.push(`--start-time=${resumeSec}`);
                     }
-                    for (const sub of safeSubtitles) {
-                        args.push(`--sub-file=${sub.url}`);
+                    // VLC's --sub-file only accepts local paths (passing an https:// URL causes VLC to
+                    // resolve it relative to CWD and show an MRL error), so download remote subs locally.
+                    if (safeSubtitles.length > 0) {
+                        const subsRoot = join(app.getPath('temp'), 'stremio-enhanced-ext-subs');
+                        const downloaded = await downloadSubtitlesForExternalPlayer(safeSubtitles, subsRoot);
+                        subtitleTempDir = downloaded.tempDir;
+                        args.push(...buildVlcSubtitleArgs(downloaded.files));
                     }
                 } else {
                     // PotPlayer
@@ -577,6 +592,7 @@ export const externalPlayerController = {
                     streamUrl,
                     launchedAt: Date.now(),
                     watchLaterDir,
+                    subtitleTempDir,
                     lastPosition: resumeSec > 0 ? resumeSec : null,
                     lastDuration: null,
                 };
@@ -608,6 +624,7 @@ export const externalPlayerController = {
 
                     child.on('error', (err) => {
                         logger.error(`Failed to launch ${launchPlayer}: ${err.message}`);
+                        cleanupExternalSubtitlesDir(subtitleTempDir);
                         if (activeChild === child) {
                             activeChild = null;
                             activeSession = null;
@@ -633,6 +650,7 @@ export const externalPlayerController = {
 
                     child.on('exit', async () => {
                         settle({ success: true });
+                        cleanupExternalSubtitlesDir(subtitleTempDir);
                         // only handle exit if this is still the active child
                         if (activeChild !== child) return;
                         activeChild = null;

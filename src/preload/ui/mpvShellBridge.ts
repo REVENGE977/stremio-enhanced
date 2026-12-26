@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, sharedTexture, webFrame } from 'electron';
-import { ENHANCED_API } from '../../constants';
+import { ENHANCED_API, STORAGE_KEYS } from '../../constants';
+import { VALID_EXTERNAL_PLAYERS } from '../../interfaces/ExternalPlayerTypes';
 import {
     isAllowedMpvCommandName,
     isAllowedMpvReadProperty,
@@ -56,6 +57,15 @@ function getPlatformIpcKey(): string {
     if (process.platform === 'win32') return 'WIN';
     if (process.platform === 'darwin') return 'MAC';
     return 'LINUX';
+}
+
+function isExternalPlayerEnabled(): boolean {
+    try {
+        const val = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER);
+        return Boolean(val && val !== 'disabled' && (VALID_EXTERNAL_PLAYERS as readonly string[]).includes(val));
+    } catch {
+        return false;
+    }
 }
 
 export function isPlayerRoute(): boolean {
@@ -567,6 +577,14 @@ export function setupMpvShellBridge(): boolean {
                         if (arg.length === 1 && arg[0] === 'stop') {
                             activeStream = false;
                             updateCanvasVisibility();
+                        } else if (arg[0] === 'loadfile') {
+                            // When an external player (VLC/MPV/PotPlayer) is configured, avoid opening
+                            // the stream in embedded libmpv only to abort it mid-seek milliseconds later.
+                            if (isExternalPlayerEnabled()) {
+                                activeStream = false;
+                                updateCanvasVisibility();
+                                return;
+                            }
                         }
                     } else if (method === 'mpv-set-prop') {
                         if (!Array.isArray(arg) || !isAllowedMpvSetPropertyName(arg[0])) {

@@ -211,30 +211,6 @@ export const SETTINGS_STYLES = `
     background: rgba(255, 255, 255, 0.16) !important;
     color: #fff !important;
 }
-.modActionBtn {
-    cursor: pointer;
-    user-select: none;
-    transition: all 0.2s ease-in-out;
-}
-.modActionBtn.install-button-container-yfcq5 {
-    background-color: var(--action-background-color, var(--action-color, var(--accent-color, var(--primary-accent-color, #735bf2))));
-    color: #fff;
-}
-.modActionBtn.install-button-container-yfcq5:hover {
-    filter: brightness(1.1);
-}
-.modActionBtn.uninstall-button-container-oV4Yo {
-    background-color: rgba(220, 38, 38, 0.78);
-    color: #fff;
-}
-.modActionBtn.uninstall-button-container-oV4Yo:hover {
-    background-color: rgba(220, 38, 38, 0.95);
-}
-.logo-WrsGF {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-}
 .enhanced-shader-group-title {
     color: var(--foreground-color-secondary, rgba(255, 255, 255, 0.6));
     font-size: 0.78rem;
@@ -335,8 +311,8 @@ export const SETTINGS_STYLES = `
     display: flex;
     min-width: 0;
 }
-#enhanced-plugins-list > [name$="-box"] > .addon-container-lC5KN,
-#enhanced-themes-list > [name$="-box"] > .addon-container-lC5KN {
+#enhanced-plugins-list > [name$="-box"] > .enhanced-mod-card,
+#enhanced-themes-list > [name$="-box"] > .enhanced-mod-card {
     width: 100%;
     margin-bottom: 0 !important;
 }
@@ -394,10 +370,10 @@ export const SETTINGS_STYLES = `
 #enhanced .enhanced-link:focus-visible,
 #enhanced .enhanced-icon-button:focus-visible,
 #enhanced .enhanced-shader-card:focus-visible,
-#enhanced .modActionBtn:focus-visible,
+#enhanced .enhanced-action-btn:focus-visible,
+#enhanced .enhanced-icon-action:focus-visible,
 #enhanced .marketplace-repo-btn:focus-visible,
-#enhanced .toggle-container-lZfHP:focus-visible,
-#enhanced .button-container-zVLH6:focus-visible,
+#enhanced .enhanced-toggle:focus-visible,
 #enhanced select:focus-visible,
 #enhanced input:focus-visible {
     outline: 2px solid var(--accent-color, var(--primary-accent-color, #7b5bf5)) !important;

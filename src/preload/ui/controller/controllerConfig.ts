@@ -42,6 +42,8 @@ export const DEFAULT_PLAYER_BINDINGS: Record<PlayerAction, CanonicalButton[]> = 
     toggleFullscreen: ["y"],
     toggleStats: ["select"],
     cycleAspectRatio: ["l3"],
+    cycleAudioMode: [],
+    openSubtitleSync: [],
     openShaderMenu: [],
 };
 
@@ -209,5 +211,7 @@ export const PLAYER_ACTION_LABELS: Record<PlayerAction, string> = {
     toggleFullscreen: "Toggle Fullscreen",
     toggleStats: "Toggle Stats for Nerds",
     cycleAspectRatio: "Cycle Aspect Ratio",
+    cycleAudioMode: "Cycle Audio Mode",
+    openSubtitleSync: "One-Click Subtitle Sync",
     openShaderMenu: "Open Quick Shader Menu",
 };

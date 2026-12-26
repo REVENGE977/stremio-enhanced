@@ -13,3 +13,4 @@ resources/libmpv
 flatpak-build
 flatpak-repo
 *.flatpak
+tests/e2e/screenshots

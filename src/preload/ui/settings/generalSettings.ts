@@ -11,6 +11,7 @@ import { externalPlayerAPI } from "../../api/externalPlayer";
 import { alertAPI } from "../../api/alert";
 import { controllerEngine } from "../controller/controllerEngine";
 import { loadControllerConfig } from "../controller/controllerConfig";
+import { createButton, createSelectOption, createToggleOption } from "../../../components/ui-controls/uiControls";
 
 const logger = getLogger("GeneralSettings");
 
@@ -31,7 +32,6 @@ const BACKUP_STORAGE_KEYS: readonly string[] = [
 ];
 
 function showToast(id: string, title: string, message: string, status: "success" | "fail" | "info"): void {
-    document.getElementById(id)?.remove();
     void Helpers.createToast(id, title, message, status, 4000);
 }
 
@@ -250,66 +250,6 @@ async function importEnhancedSetup(): Promise<void> {
     }
 }
 
-function createToggleOption(
-    id: string,
-    label: string,
-    description: string,
-    initialChecked: boolean,
-    onToggle: (nextChecked: boolean, toggleEl: HTMLElement) => void | Promise<void>
-): { row: HTMLElement; toggle: HTMLElement } {
-    const option = document.createElement("div");
-    option.className = CLASSES.OPTION;
-    option.innerHTML = `
-        <div class="enhanced-option-heading">
-            <div class="enhanced-option-label">${Helpers.escapeHtml(label)}</div>
-            <div class="enhanced-option-description">${Helpers.escapeHtml(description)}</div>
-        </div>
-        <div class="enhanced-option-content">
-            <div id="${id}" tabindex="0" role="switch" title="${Helpers.escapeHtml(label)}"
-                class="toggle-container-lZfHP button-container-zVLH6${initialChecked ? ` ${CLASSES.CHECKED}` : ""}"
-                aria-checked="${initialChecked ? "true" : "false"}"
-                style="cursor: pointer;">
-                <div class="toggle-toOWM"></div>
-            </div>
-        </div>
-    `;
-
-    const toggle = option.querySelector<HTMLElement>(`#${id}`)!;
-    const handleToggle = () => {
-        toggle.classList.toggle(CLASSES.CHECKED);
-        const isChecked = toggle.classList.contains(CLASSES.CHECKED);
-        toggle.setAttribute("aria-checked", isChecked ? "true" : "false");
-        void onToggle(isChecked, toggle);
-    };
-
-    toggle.addEventListener("click", handleToggle);
-    toggle.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            handleToggle();
-        }
-    });
-
-    return { row: option, toggle };
-}
-
-function createOptionButton(id: string, title: string): HTMLElement {
-    const btn = document.createElement("div");
-    btn.id = id;
-    btn.setAttribute("tabindex", "0");
-    btn.setAttribute("role", "button");
-    btn.setAttribute("title", title);
-    btn.classList.add(CLASSES.BUTTON, CLASSES.BUTTON_CONTAINER, "button");
-    btn.textContent = title;
-    btn.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            btn.click();
-        }
-    });
-    return btn;
-}
-
 export function buildGeneralCategoryContent(category: HTMLElement): void {
     const discordRpcInitial = localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) === "true";
     const currentExternalPlayer = (localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER) ?? "disabled") as ExternalPlayer;
@@ -318,12 +258,12 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
     const potplayerCustomPath = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH) ?? "";
 
     // Discord Rich Presence
-    const { row: discordRow } = createToggleOption(
-        "discordrichpresence",
-        "Discord Rich Presence",
-        "Show what you are watching on your Discord profile.",
-        discordRpcInitial,
-        (isChecked) => {
+    const { row: discordRow } = createToggleOption({
+        id: "discordrichpresence",
+        label: "Discord Rich Presence",
+        description: "Show what you are watching on your Discord profile.",
+        checked: discordRpcInitial,
+        onChange: (isChecked) => {
             logger.info(`Discord Rich Presence toggled ${isChecked ? "ON" : "OFF"}`);
             if (isChecked) {
                 localStorage.setItem(STORAGE_KEYS.DISCORD_RPC, "true");
@@ -334,45 +274,45 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
                 discordTracker.stop();
                 DiscordPresence.stop();
             }
-        }
-    );
+        },
+    });
     category.appendChild(discordRow);
 
     // Close to system tray
-    const { row: trayRow, toggle: trayToggle } = createToggleOption(
-        "closeToTray",
-        "Close to system tray",
-        "When enabled, clicking the close (X) button minimizes Stremio Enhanced to the system tray instead of exiting. Disable to fully close the app.",
-        localStorage.getItem(STORAGE_KEYS.CLOSE_TO_TRAY) !== "false",
-        (isChecked) => {
+    const { row: trayRow, setChecked: setTrayChecked } = createToggleOption({
+        id: "closeToTray",
+        label: "Close to system tray",
+        description: "When enabled, clicking the close (X) button minimizes Stremio Enhanced to the system tray instead of exiting. Disable to fully close the app.",
+        checked: localStorage.getItem(STORAGE_KEYS.CLOSE_TO_TRAY) !== "false",
+        onChange: (isChecked) => {
             logger.info(`Close to system tray toggled ${isChecked ? "ON" : "OFF"}`);
             localStorage.setItem(STORAGE_KEYS.CLOSE_TO_TRAY, isChecked ? "true" : "false");
             ipcRenderer.send(IPC_CHANNELS.SET_CLOSE_TO_TRAY, isChecked);
-        }
-    );
+        },
+    });
     category.appendChild(trayRow);
 
     // Window transparency
-    const { row: transparencyRow, toggle: transparencyToggle } = createToggleOption(
-        "enableTransparentThemes",
-        "Window transparency",
-        "Required for themes that support window transparency. Experimental and uses more resources (requires restart).",
-        false,
-        (isChecked) => {
+    const { row: transparencyRow, setChecked: setTransparencyChecked } = createToggleOption({
+        id: "enableTransparentThemes",
+        label: "Window transparency",
+        description: "Required for themes that support window transparency. Experimental and uses more resources (requires restart).",
+        checked: false,
+        onChange: (isChecked) => {
             logger.info(`Enable transparency toggled ${isChecked ? "ON" : "OFF"}`);
             setTransparencyStatusCache(isChecked);
             ipcRenderer.send(IPC_CHANNELS.SET_TRANSPARENCY, isChecked);
-        }
-    );
+        },
+    });
     category.appendChild(transparencyRow);
 
     // Hardware Acceleration
-    const { row: hwAccelRow, toggle: hwAccelToggle } = createToggleOption(
-        "hardwareAcceleration",
-        "Hardware Acceleration",
-        "Uses GPU acceleration for the UI and zero-copy embedded MPV playback. Disable only if you experience GPU driver issues or black screens (requires restart).",
-        true,
-        async (isChecked) => {
+    const { row: hwAccelRow, setChecked: setHwAccelChecked } = createToggleOption({
+        id: "hardwareAcceleration",
+        label: "Hardware Acceleration",
+        description: "Uses GPU acceleration for the UI and zero-copy embedded MPV playback. Disable only if you experience GPU driver issues or black screens (requires restart).",
+        checked: true,
+        onChange: async (isChecked) => {
             logger.info(`Hardware acceleration toggled ${isChecked ? "ON" : "OFF"}`);
             await gpuRendererAPI.setHardwareAcceleration(isChecked);
             await alertAPI.showAlert(
@@ -381,28 +321,24 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
                 "Your hardware acceleration setting has been saved. Please restart Stremio Enhanced to apply the changes.",
                 ["OK"]
             );
-        }
-    );
+        },
+    });
     category.appendChild(hwAccelRow);
 
     // External Player
-    const externalPlayerOption = document.createElement("div");
-    externalPlayerOption.className = CLASSES.OPTION;
-    externalPlayerOption.innerHTML = `
-        <div class="enhanced-option-heading">
-            <div class="enhanced-option-label">External Player</div>
-            <div class="enhanced-option-description">When enabled, streams will open in the selected external player instead of the built-in player.</div>
-        </div>
-        <div class="enhanced-option-content">
-            <select data-key="externalPlayer" id="external-player-dropdown" class="search-input-bAgAh text-input-hnLiz plugin-setting-select"
-                style="min-width: 170px; padding: 0 15px; cursor: pointer; background-color: rgba(255, 255, 255, 0.08); color: white; border: 1px solid transparent; border-radius: 20px; outline: none; appearance: auto; box-sizing: border-box; height: 42px;">
-                <option value="disabled" style="background-color: #1a1a1a; color: white;">Disabled (Default)</option>
-                <option value="vlc" style="background-color: #1a1a1a; color: white;">VLC</option>
-                <option value="mpv" style="background-color: #1a1a1a; color: white;">MPV</option>
-                <option value="potplayer" style="background-color: #1a1a1a; color: white;">PotPlayer</option>
-            </select>
-        </div>
-    `;
+    const { row: externalPlayerOption, select: dropdown } = createSelectOption({
+        id: "external-player-dropdown",
+        dataKey: "externalPlayer",
+        label: "External Player",
+        description: "When enabled, streams will open in the selected external player instead of the built-in player.",
+        value: currentExternalPlayer,
+        options: [
+            { value: "disabled", label: "Disabled (Default)" },
+            { value: "vlc", label: "VLC" },
+            { value: "mpv", label: "MPV" },
+            { value: "potplayer", label: "PotPlayer" },
+        ],
+    });
     category.appendChild(externalPlayerOption);
 
     const createPathOption = (
@@ -474,10 +410,8 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
     category.appendChild(mpvPathOption);
     category.appendChild(potplayerPathOption);
 
-    const dropdown = externalPlayerOption.querySelector<HTMLSelectElement>("#external-player-dropdown");
-    if (dropdown) {
-        dropdown.value = currentExternalPlayer;
-        dropdown.addEventListener("change", async () => {
+    dropdown.value = currentExternalPlayer;
+    dropdown.addEventListener("change", async () => {
             const selectedValue = dropdown.value;
             localStorage.setItem(STORAGE_KEYS.EXTERNAL_PLAYER, selectedValue);
             logger.info(`External player set to: ${selectedValue}`);
@@ -498,11 +432,10 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
                             `${selectedValue.toUpperCase()} was not found on your system. You can set a custom path to the player executable below.`,
                             ["OK"]
                         );
-                    }
                 }
             }
-        });
-    }
+        }
+    });
 
     // Backup & Restore (from stremio-shell-ng General section)
     const backupOption = document.createElement("div");
@@ -522,13 +455,15 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
     const backupContent = document.createElement("div");
     backupContent.className = CLASSES.CONTENT;
 
-    const exportBtn = createOptionButton("exportsettingsBtn", "Export Setup");
-    exportBtn.addEventListener("click", () => {
-        void exportEnhancedSetup();
+    const exportBtn = createButton({
+        id: "exportsettingsBtn",
+        label: "Export Setup",
+        onClick: () => { void exportEnhancedSetup(); },
     });
-    const importBtn = createOptionButton("importsettingsBtn", "Import Setup");
-    importBtn.addEventListener("click", () => {
-        void importEnhancedSetup();
+    const importBtn = createButton({
+        id: "importsettingsBtn",
+        label: "Import Setup",
+        onClick: () => { void importEnhancedSetup(); },
     });
 
     backupContent.appendChild(exportBtn);
@@ -543,13 +478,8 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
         getTransparencyStatus().catch(() => false),
         gpuRendererAPI.getHardwareAcceleration().catch(() => true),
     ]).then(([closeToTray, transparencyEnabled, hwAccelEnabled]) => {
-        trayToggle.classList.toggle(CLASSES.CHECKED, Boolean(closeToTray));
-        trayToggle.setAttribute("aria-checked", closeToTray ? "true" : "false");
-
-        transparencyToggle.classList.toggle(CLASSES.CHECKED, Boolean(transparencyEnabled));
-        transparencyToggle.setAttribute("aria-checked", transparencyEnabled ? "true" : "false");
-
-        hwAccelToggle.classList.toggle(CLASSES.CHECKED, Boolean(hwAccelEnabled));
-        hwAccelToggle.setAttribute("aria-checked", hwAccelEnabled ? "true" : "false");
+        setTrayChecked(Boolean(closeToTray));
+        setTransparencyChecked(Boolean(transparencyEnabled));
+        setHwAccelChecked(Boolean(hwAccelEnabled));
     }).catch(() => {});
 }

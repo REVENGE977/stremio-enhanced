@@ -5,6 +5,7 @@ import { CLASSES, STORAGE_KEYS, URLS } from "../../../constants";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
+import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 
 const logger = getLogger("UpdatesSettings");
 
@@ -32,7 +33,6 @@ function openExternalUrl(url: string): void {
 }
 
 function showToast(id: string, title: string, message: string, status: "success" | "fail" | "info"): void {
-    document.getElementById(id)?.remove();
     void Helpers.createToast(id, title, message, status, 4000);
 }
 
@@ -235,7 +235,7 @@ export async function checkClientUpdate(isManual = false): Promise<boolean> {
                     onClick: async (btnEl) => {
                         if (btnEl.style.pointerEvents === "none") return;
                         btnEl.style.pointerEvents = "none";
-                        const labelEl = btnEl.querySelector<HTMLElement>(".label-wbfsE") || btnEl;
+                        const labelEl = btnEl.querySelector<HTMLElement>(".enhanced-modal-btn-label") || btnEl;
                         await Updater.downloadAndExecuteUpdate(labelEl, remote.assets);
                         if (labelEl.innerText === "Download Failed") {
                             btnEl.style.pointerEvents = "auto";
@@ -281,23 +281,6 @@ export async function checkClientUpdate(isManual = false): Promise<boolean> {
     }
 }
 
-function createOptionButton(id: string, text: string, title?: string): HTMLElement {
-    const btn = document.createElement("div");
-    btn.id = id;
-    btn.setAttribute("tabindex", "0");
-    btn.setAttribute("role", "button");
-    btn.setAttribute("title", title || text);
-    btn.classList.add(CLASSES.BUTTON, CLASSES.BUTTON_CONTAINER, "button");
-    btn.textContent = text;
-    btn.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            btn.click();
-        }
-    });
-    return btn;
-}
-
 export function buildUpdatesCategoryContent(category: HTMLElement): void {
     const optionRow = document.createElement("div");
     optionRow.className = CLASSES.OPTION;
@@ -305,19 +288,24 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
     contentDiv.className = CLASSES.CONTENT;
     contentDiv.style.flexWrap = "wrap";
 
-    const checkClientUpdatesBtn = createOptionButton("checkclientupdatesBtn", "Check for Client Updates");
-    const viewPatchNotesBtn = createOptionButton("viewpatchnotesBtn", "View Patch Notes");
-    const openClientReleasesBtn = createOptionButton("openclientreleasesBtn", "View Releases", "View Releases on GitHub");
-
-    checkClientUpdatesBtn.addEventListener("click", () => {
-        void checkClientUpdate(true);
+    const checkClientUpdatesBtn = createButton({
+        id: "checkclientupdatesBtn",
+        label: "Check for Client Updates",
+        onClick: () => { void checkClientUpdate(true); },
     });
-    viewPatchNotesBtn.addEventListener("click", () => {
-        void showPatchNotesModal(Updater.getLatestClientRelease());
+    const viewPatchNotesBtn = createButton({
+        id: "viewpatchnotesBtn",
+        label: "View Patch Notes",
+        onClick: () => { void showPatchNotesModal(Updater.getLatestClientRelease()); },
     });
-    openClientReleasesBtn.addEventListener("click", () => {
-        const url = Updater.getLatestClientRelease()?.releaseUrl || URLS.RELEASES_PAGE;
-        openExternalUrl(url);
+    const openClientReleasesBtn = createButton({
+        id: "openclientreleasesBtn",
+        label: "View Releases",
+        title: "View Releases on GitHub",
+        onClick: () => {
+            const url = Updater.getLatestClientRelease()?.releaseUrl || URLS.RELEASES_PAGE;
+            openExternalUrl(url);
+        },
     });
 
     contentDiv.appendChild(checkClientUpdatesBtn);
@@ -336,39 +324,16 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
 
     // Preserve the existing startup update check preference in the new Client Updates section
     const checkOnStartup = localStorage.getItem(STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP) === "true";
-    const startupOption = document.createElement("div");
-    startupOption.className = CLASSES.OPTION;
-    startupOption.style.marginTop = "0.75rem";
-    startupOption.innerHTML = `
-        <div class="enhanced-option-heading">
-            <div class="enhanced-option-label">Check for updates on startup</div>
-            <div class="enhanced-option-description">Automatically check GitHub for newer releases when Stremio Enhanced launches.</div>
-        </div>
-        <div class="enhanced-option-content">
-            <div tabindex="0" role="switch" title="Check for updates on startup"
-                class="toggle-container-lZfHP button-container-zVLH6${checkOnStartup ? ` ${CLASSES.CHECKED}` : ""}"
-                aria-checked="${checkOnStartup ? "true" : "false"}"
-                id="checkForUpdatesOnStartup"
-                style="cursor: pointer;">
-                <div class="toggle-toOWM"></div>
-            </div>
-        </div>
-    `;
-    const startupToggle = startupOption.querySelector<HTMLElement>("#checkForUpdatesOnStartup");
-    const toggleStartup = () => {
-        if (!startupToggle) return;
-        startupToggle.classList.toggle(CLASSES.CHECKED);
-        const isChecked = startupToggle.classList.contains(CLASSES.CHECKED);
-        startupToggle.setAttribute("aria-checked", isChecked ? "true" : "false");
-        logger.info(`Check for updates on startup toggled ${isChecked ? "ON" : "OFF"}`);
-        localStorage.setItem(STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP, isChecked ? "true" : "false");
-    };
-    startupToggle?.addEventListener("click", toggleStartup);
-    startupToggle?.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            toggleStartup();
-        }
+    const { row: startupOption } = createToggleOption({
+        id: "checkForUpdatesOnStartup",
+        label: "Check for updates on startup",
+        description: "Automatically check GitHub for newer releases when Stremio Enhanced launches.",
+        checked: checkOnStartup,
+        marginTop: "0.75rem",
+        onChange: (isChecked) => {
+            logger.info(`Check for updates on startup toggled ${isChecked ? "ON" : "OFF"}`);
+            localStorage.setItem(STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP, isChecked ? "true" : "false");
+        },
     });
 
     category.appendChild(optionRow);

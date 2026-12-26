@@ -1,103 +1,111 @@
-import TemplateCache from '../../utils/templateCache';
-import PluginSettingSchema from '../../interfaces/PluginSettingSchema';
-import { FILE_EXTENSIONS } from '../../constants';
-import Helpers from '../../utils/Helpers';
+import PluginSettingSchema from "../../interfaces/PluginSettingSchema";
+import { FILE_EXTENSIONS } from "../../constants";
+import { createModal } from "../modal/modal";
+import { createOptionRow, createSelect, createTextInput, createToggle } from "../ui-controls/uiControls";
 
-export const pluginOptionsModal = {
-    
-    getTemplate: (
-        pluginName: string, 
-        schema: PluginSettingSchema[], 
-        currentValues: Record<string, any>
-    ): string => {
-        let template = TemplateCache.load(__dirname, 'plugin-settings-modal');
-        const modalId = `${pluginName.replace(/[^a-zA-Z0-9]/g, '')}-settings-modal`;
+/**
+ * Opens a settings modal for a plugin built from its registered schema,
+ * invoking `onSave` with the final setting values when the modal closes.
+ */
+export function openPluginSettingsModal(
+    pluginName: string,
+    schema: PluginSettingSchema[],
+    currentValues: Record<string, unknown>,
+    onSave: (values: Array<{ key: string; value: unknown }>) => void | Promise<void>
+): void {
+    const modalId = `${pluginName.replace(/[^a-zA-Z0-9]/g, "")}-settings-modal`;
+    const displayName = pluginName.replace(FILE_EXTENSIONS.PLUGIN, "");
 
-        let settingsHtml = '';
-        schema.forEach(setting => {
-            const currentValue = currentValues[setting.key] ?? '';
-            
-            if (setting.type === 'toggle') {
-                settingsHtml += pluginOptionsModal._buildToggle(setting, currentValue);
-            } else if (setting.type === 'input') {
-                settingsHtml += pluginOptionsModal._buildInput(setting, currentValue);
-            } else if (setting.type === 'select') {
-                settingsHtml += pluginOptionsModal._buildSelect(setting, currentValue);
-            }
-        });
+    const bodyContainer = document.createElement("div");
+    bodyContainer.style.display = "flex";
+    bodyContainer.style.flexDirection = "column";
+    bodyContainer.style.gap = "0.5rem";
 
-        const escapedPluginName = Helpers.escapeHtml(pluginName.replace(FILE_EXTENSIONS.PLUGIN, ""));
-        return template
-            .replace(/\{\{\s*modalId\s*\}\}/g, () => modalId)
-            .replace(/\{\{\s*pluginName\s*\}\}/g, () => escapedPluginName)
-            .replace(/\{\{\s*settingsHtml\s*\}\}/g, () => settingsHtml);
-    },
+    const readers: Array<{ key: string; read: () => unknown }> = [];
 
-    _buildToggle: (setting: PluginSettingSchema, currentValue: any): string => {
-        const isChecked = currentValue === true || currentValue === "true";
-        const checkedClass = isChecked ? 'checked' : '';
-        const label = Helpers.escapeHtml(setting.label);
-        const description = setting.description ? Helpers.escapeHtml(setting.description) : '';
-        const key = Helpers.escapeHtml(setting.key);
+    for (const setting of schema) {
+        const currentValue = currentValues[setting.key] ?? "";
 
-        return `
-        <div class="enhanced-option" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-            <div class="enhanced-option-heading" style="flex: 1; padding-right: 20px; min-width: 0;">
-                <div class="enhanced-option-label" style="font-size: 1.1em; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4;">${label}</div>
-                ${description ? `<div style="font-size: 0.85em; color: #a0a0a0; margin-top: 4px; white-space: normal; line-height: 1.4;">${description}</div>` : ''}
-            </div>
-            <div class="enhanced-option-content" style="flex-shrink: 0;">
-                <div tabindex="0" class="toggle-container-lZfHP button-container-zVLH6 plugin-setting-toggle ${checkedClass}" data-key="${key}" style="outline: none;">
-                    <div class="toggle-toOWM"></div>
-                </div>
-            </div>
-        </div>`;
-    },
-
-    _buildInput: (setting: PluginSettingSchema, currentValue: any): string => {
-        const label = Helpers.escapeHtml(setting.label);
-        const description = setting.description ? Helpers.escapeHtml(setting.description) : '';
-        const key = Helpers.escapeHtml(setting.key);
-        const value = Helpers.escapeHtml(currentValue);
-        return `
-            <div class="enhanced-option" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                <div class="enhanced-option-heading" style="flex: 1; padding-right: 20px; min-width: 0;">
-                    <div class="enhanced-option-label" style="font-size: 1.1em; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4;">${label}</div>
-                    ${description ? `<div style="font-size: 0.85em; color: #a0a0a0; margin-top: 4px; white-space: normal; line-height: 1.4;">${description}</div>` : ''}
-                </div>
-                
-                <div class="enhanced-option-content" style="flex-shrink: 0; width: 50%; max-width: 300px;">
-                    <label class="search-bar-k7MXd search-bar-container-p4tSt" style="width: 100%; padding: 0; margin: 0; display: block;">
-                        <input data-key="${key}" size="1" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false" tabindex="0" class="search-input-bAgAh text-input-hnLiz plugin-setting-input" type="text" placeholder="${label}" value="${value}" style="width: 100%; box-sizing: border-box; height: 42px; padding: 0 15px;">
-                    </label>
-                </div>
-            </div>`;
-    },
-
-    _buildSelect: (setting: PluginSettingSchema, currentValue: any): string => {
-        let optionsHtml = '';
-        if (setting.options) {
-            setting.options.forEach((opt: { label: string; value: any }) => {
-                const selected = (opt.value === currentValue) ? 'selected' : '';
-                optionsHtml += `<option value="${Helpers.escapeHtml(opt.value)}" ${selected} style="background-color: #1a1a1a; color: white;">${Helpers.escapeHtml(opt.label)}</option>`;
+        if (setting.type === "toggle") {
+            const checked = currentValue === true || currentValue === "true";
+            const toggle = createToggle({
+                title: setting.label,
+                checked,
+                className: "plugin-setting-toggle",
+                dataKey: setting.key,
+                onChange: () => {
+                    // state is managed by the toggle element itself until modal closes
+                },
             });
+            readers.push({ key: setting.key, read: () => toggle.isChecked() });
+            bodyContainer.appendChild(
+                createOptionRow({
+                    label: setting.label,
+                    description: setting.description,
+                    content: toggle.el,
+                })
+            );
+        } else if (setting.type === "input") {
+            const input = createTextInput({
+                value: String(currentValue ?? ""),
+                placeholder: setting.label,
+                className: "plugin-setting-input",
+                dataKey: setting.key,
+            });
+            input.style.width = "min(300px, 46vw)";
+            readers.push({ key: setting.key, read: () => input.value });
+            bodyContainer.appendChild(
+                createOptionRow({
+                    label: setting.label,
+                    description: setting.description,
+                    content: input,
+                })
+            );
+        } else if (setting.type === "select") {
+            const options = (setting.options ?? []).map((opt) => ({
+                value: String(opt.value),
+                label: opt.label,
+            }));
+            const select = createSelect({
+                options,
+                value: String(currentValue ?? ""),
+                className: "plugin-setting-select",
+                dataKey: setting.key,
+                minWidth: "200px",
+            });
+            readers.push({ key: setting.key, read: () => select.value });
+            bodyContainer.appendChild(
+                createOptionRow({
+                    label: setting.label,
+                    description: setting.description,
+                    content: select,
+                })
+            );
         }
-        const label = Helpers.escapeHtml(setting.label);
-        const description = setting.description ? Helpers.escapeHtml(setting.description) : '';
-        const key = Helpers.escapeHtml(setting.key);
-
-        return `
-        <div class="enhanced-option" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-            <div class="enhanced-option-heading" style="flex: 1; padding-right: 20px; min-width: 0;">
-                <div class="enhanced-option-label" style="font-size: 1.1em; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4;">${label}</div>
-                ${description ? `<div style="font-size: 0.85em; color: #a0a0a0; margin-top: 4px; white-space: normal; line-height: 1.4;">${description}</div>` : ''}
-            </div>
-            
-            <div class="enhanced-option-content" style="flex-shrink: 0; width: 50%; max-width: 300px;">
-                <select data-key="${key}" class="search-input-bAgAh text-input-hnLiz plugin-setting-select" style="width: 100%; padding: 0 15px; cursor: pointer; background-color: rgba(255, 255, 255, 0.08); color: white; border: 1px solid transparent; border-radius: 20px; outline: none; appearance: auto; box-sizing: border-box; height: 42px;">
-                    ${optionsHtml}
-                </select>
-            </div>
-        </div>`;
     }
-};
+
+    let saved = false;
+    const saveAndClose = () => {
+        if (saved) return;
+        saved = true;
+        const pendingValues = readers.map(({ key, read }) => ({ key, value: read() }));
+        void onSave(pendingValues);
+    };
+
+    createModal({
+        id: modalId,
+        title: `${displayName} Settings`,
+        body: bodyContainer,
+        size: "md",
+        showCloseButton: true,
+        onDismiss: saveAndClose,
+        buttons: [
+            {
+                id: `${modalId}-close-btn`,
+                label: "Save & Close",
+                variant: "primary",
+                onClick: saveAndClose,
+            },
+        ],
+    });
+}
