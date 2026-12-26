@@ -8,8 +8,6 @@ let applyingPresetId: string | null = null;
 let initialized = false;
 
 let popoverEl: HTMLDivElement | null = null;
-let osdEl: HTMLDivElement | null = null;
-let osdTimer: ReturnType<typeof setTimeout> | null = null;
 
 function escapeHtml(str: string): string {
     return str
@@ -56,46 +54,6 @@ export function setShaderControlsState(preset: string, presets: ShaderPresetUiDa
     renderShaderPopover();
 }
 
-function showPlayerOsd(text: string): void {
-    const container = document.querySelector<HTMLElement>('[class*="player-container"]') || document.body;
-    if (!container) return;
-
-    if (!osdEl) {
-        osdEl = document.createElement('div');
-        osdEl.id = 'stremio-enhanced-shader-osd';
-        Object.assign(osdEl.style, {
-            position: 'fixed',
-            top: '20px',
-            right: '24px',
-            zIndex: '2147483200',
-            padding: '8px 14px',
-            borderRadius: '10px',
-            backgroundColor: 'rgba(14, 13, 22, 0.88)',
-            border: '1px solid rgba(255, 255, 255, 0.16)',
-            color: '#fff',
-            fontSize: '0.88rem',
-            fontWeight: '600',
-            boxShadow: '0 8px 28px rgba(0, 0, 0, 0.5)',
-            backdropFilter: 'blur(12px)',
-            pointerEvents: 'none',
-            opacity: '0',
-            transition: 'opacity 0.18s ease',
-        });
-    }
-
-    if (osdEl.parentElement !== container) {
-        container.appendChild(osdEl);
-    }
-
-    osdEl.textContent = text;
-    osdEl.style.opacity = '1';
-
-    if (osdTimer) clearTimeout(osdTimer);
-    osdTimer = setTimeout(() => {
-        if (osdEl) osdEl.style.opacity = '0';
-    }, 2400);
-}
-
 export async function applyShaderPreset(presetId: string): Promise<boolean> {
     if (applyingPresetId) return false;
     applyingPresetId = presetId;
@@ -104,15 +62,12 @@ export async function applyShaderPreset(presetId: string): Promise<boolean> {
 
     const preset = shaderPresets.find((p) => p.id === presetId);
     if (preset && preset.id !== 'off' && !preset.installed) {
-        Helpers.createToast(
+        void Helpers.createToast(
             'shader-downloading',
             'Downloading Shaders',
             `Installing ${preset.name} GLSL shader(s)...`,
             'info'
         );
-        if (isPlayerRoute()) {
-            showPlayerOsd(`Downloading ${preset.name}...`);
-        }
     }
 
     let result: { success: boolean; preset: string; shaderPresets?: ShaderPresetUiData[]; error?: string | null };
@@ -135,12 +90,12 @@ export async function applyShaderPreset(presetId: string): Promise<boolean> {
         currentShaderPreset = result.preset;
         const name = getActiveShaderPresetName();
         if (isPlayerRoute()) {
-            showPlayerOsd(`Shader: ${name}`);
+            void Helpers.createToast('shader-applied', 'Shader', name, 'info', 2400);
         } else {
-            Helpers.createToast('shader-applied', 'Shader Applied', `Active upscaling preset: ${name}`, 'success');
+            void Helpers.createToast('shader-applied', 'Shader Applied', `Active upscaling preset: ${name}`, 'success');
         }
     } else {
-        Helpers.createToast(
+        void Helpers.createToast(
             'shader-error',
             'Shader Error',
             result.error || 'Failed to download or apply shader preset.',

@@ -14,7 +14,10 @@ const FETCH_TIMEOUT_MS = 10_000;
 const RAW_PROBE_TIMEOUT_MS = 5_000;
 const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024; // 10 MB
 const UTF8_CACHE_MAX_ENTRIES = 200;
+const TEXT_CACHE_MAX_ENTRIES = 16;
+const TEXT_CACHE_MAX_BYTES = 2 * 1024 * 1024; // 2 MB per cached subtitle text
 const utf8Encoder = new TextEncoder();
+const fallbackWin1252Decoder = new TextDecoder('windows-1252');
 
 /**
  * Localhost-only HTTP proxy that fixes UTF-8-as-Windows-1252 subtitle encoding corruption:
@@ -29,6 +32,7 @@ class SubtitleProxyController {
     private port: number | null = null;
     private readonly token = crypto.randomBytes(16).toString('hex');
     private readonly rawUtf8Cache = new Map<string, boolean>();
+    private readonly subtitleTextCache = new Map<string, string>();
     private hookInstalled = false;
 
     public start(): Promise<void> {
@@ -80,6 +84,145 @@ class SubtitleProxyController {
             this.port = null;
         }
         this.rawUtf8Cache.clear();
+        this.subtitleTextCache.clear();
+    }
+
+    private decodeSubtitleBytes(bytes: Uint8Array): string {
+        if (bytes.length >= 2) {
+            if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+                try {
+                    return new TextDecoder('utf-16le').decode(bytes);
+                } catch {
+                    // Fall through
+                }
+            } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+                try {
+                    return new TextDecoder('utf-16be').decode(bytes);
+                } catch {
+                    // Fall through
+                }
+            }
+        }
+        const strictUtf8 = decodeStrictUtf8(bytes);
+        if (strictUtf8 !== null) {
+            return repairUtf8Mojibake(strictUtf8);
+        }
+        try {
+            return fallbackWin1252Decoder.decode(bytes);
+        } catch {
+            return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8');
+        }
+    }
+
+    private extractFromParam(rawUrl: string): string | null {
+        try {
+            const parsed = new URL(rawUrl);
+            const fromParam = parsed.searchParams.get('from');
+            if (fromParam && parsed.pathname.includes('subtitles.vtt')) {
+                return fromParam;
+            }
+        } catch {
+            // Ignore invalid URL
+        }
+        return null;
+    }
+
+    private cacheSubtitleText(rawUrl: string, text: string): void {
+        if (!rawUrl || !text) return;
+        if (Buffer.byteLength(text, 'utf8') > TEXT_CACHE_MAX_BYTES) return;
+        const keys = [rawUrl];
+        const innerFrom = this.extractFromParam(rawUrl);
+        if (innerFrom && innerFrom !== rawUrl) {
+            keys.push(innerFrom);
+        }
+        for (const key of keys) {
+            if (this.subtitleTextCache.has(key)) {
+                this.subtitleTextCache.delete(key);
+            } else if (this.subtitleTextCache.size >= TEXT_CACHE_MAX_ENTRIES) {
+                const oldestKey = this.subtitleTextCache.keys().next().value;
+                if (oldestKey !== undefined) {
+                    this.subtitleTextCache.delete(oldestKey);
+                }
+            }
+            this.subtitleTextCache.set(key, text);
+        }
+    }
+
+    public getCachedSubtitleText(rawUrl: string): string | null {
+        const unwrapped = this.unwrapUrl(rawUrl);
+        const candidates = [unwrapped];
+        const innerFrom = this.extractFromParam(unwrapped);
+        if (innerFrom && innerFrom !== unwrapped) {
+            candidates.push(innerFrom);
+        }
+        for (const key of candidates) {
+            const found = this.subtitleTextCache.get(key);
+            if (found !== undefined) {
+                // Refresh LRU order
+                this.subtitleTextCache.delete(key);
+                this.subtitleTextCache.set(key, found);
+                return found;
+            }
+        }
+        return null;
+    }
+
+    public async fetchSubtitleText(rawUrl: string): Promise<string | null> {
+        const targetUrl = this.unwrapUrl(rawUrl);
+        if (!targetUrl) return null;
+
+        const cached = this.getCachedSubtitleText(targetUrl);
+        if (cached !== null) return cached;
+
+        let parsed: URL;
+        try {
+            parsed = new URL(targetUrl);
+        } catch {
+            return null;
+        }
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || this.isProxyUrl(parsed)) {
+            return null;
+        }
+
+        let effectiveUrl = targetUrl;
+        let prefetchedRaw: { status: number; contentType: string; bytes: Uint8Array } | null = null;
+        const subs5Info = extractSubs5Info(targetUrl);
+        if (subs5Info) {
+            const rawValid = this.rawUtf8Cache.get(subs5Info.rawSubs5Url);
+            if (rawValid === true) {
+                effectiveUrl = subs5Info.isLocalVtt
+                    ? rewriteLocalVttFrom(targetUrl, subs5Info.rawSubs5Url)
+                    : subs5Info.rawSubs5Url;
+            } else if (rawValid === undefined) {
+                const probe = await this.fetchBytes(subs5Info.rawSubs5Url, RAW_PROBE_TIMEOUT_MS);
+                if (probe && probe.status >= 200 && probe.status < 300) {
+                    const isUtf8 = decodeStrictUtf8(probe.bytes) !== null;
+                    this.cacheRawUtf8Result(subs5Info.rawSubs5Url, isUtf8);
+                    if (isUtf8) {
+                        if (subs5Info.isLocalVtt) {
+                            effectiveUrl = rewriteLocalVttFrom(targetUrl, subs5Info.rawSubs5Url);
+                        } else {
+                            effectiveUrl = subs5Info.rawSubs5Url;
+                            prefetchedRaw = probe;
+                        }
+                    }
+                } else {
+                    this.cacheRawUtf8Result(subs5Info.rawSubs5Url, false);
+                }
+            }
+        }
+
+        let upstream = prefetchedRaw ?? await this.fetchBytes(effectiveUrl, FETCH_TIMEOUT_MS);
+        if ((!upstream || upstream.status < 200 || upstream.status >= 300) && effectiveUrl !== targetUrl) {
+            upstream = await this.fetchBytes(targetUrl, FETCH_TIMEOUT_MS);
+        }
+        if (!upstream || upstream.status < 200 || upstream.status >= 300) {
+            return null;
+        }
+
+        const decoded = this.decodeSubtitleBytes(upstream.bytes);
+        this.cacheSubtitleText(targetUrl, decoded);
+        return decoded;
     }
 
     public wrapUrl(rawUrl: string): string {
@@ -340,6 +483,11 @@ class SubtitleProxyController {
                         contentType = `${contentType}; charset=utf-8`;
                     }
                 }
+                if (req.method === 'GET') {
+                    this.cacheSubtitleText(targetUrl, repaired);
+                }
+            } else if (req.method === 'GET') {
+                this.cacheSubtitleText(targetUrl, this.decodeSubtitleBytes(bodyBytes));
             }
         }
 

@@ -77,7 +77,7 @@ function isInsideExcludedUi(el: HTMLElement): boolean {
     return Boolean(
         el.closest(
             '#stremio-enhanced-bridge-host, #stremio-enhanced-stats-hud, #stremio-enhanced-shader-popover, ' +
-            '#stremio-enhanced-shader-osd, #stremio-enhanced-thumb-preview, #stremio-enhanced-virtual-cursor, ' +
+            '#stremio-enhanced-subsync-backdrop, #stremio-enhanced-subsync-picker, #stremio-enhanced-thumb-preview, #stremio-enhanced-virtual-cursor, ' +
             '[class*="control-bar"], [class*="menu-container"], [class*="nav-bar"], [class*="buffering-loader"], ' +
             '[class*="indicator-layer"], [class*="volume-change-indicator"]'
         )

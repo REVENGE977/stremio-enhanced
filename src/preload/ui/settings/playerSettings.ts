@@ -1,10 +1,28 @@
+import Helpers from "../../../utils/Helpers";
 import { CLASSES } from "../../../constants";
 import { mpvPlayerAPI } from "../../api/mpvPlayer";
+import { preloadAPI } from "../../api/preload";
 import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
 import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
 import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../player/chapterMarkers";
 import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
+import { applyAudioMode, getActiveAudioMode, setAudioModeState } from "../player/audioControls";
+import { AUDIO_MODE_OPTIONS, parseAudioMode } from "../../../utils/AudioMode";
 import { SUBTITLE_SIZE_STEP_PRESETS, setSubtitleSizeStepState } from "../player/subtitleSizeControl";
+import {
+    applySubtitleFontOverrideAss,
+    getSubtitleFontOverrideAssState,
+    setSubtitleFontOverrideAssState,
+    setSubtitleFontState,
+    syncSubtitleFontSettingsUI,
+} from "../player/subtitleFontControl";
+import {
+    getAutoPreloadPrefsState,
+    setAutoPreloadPrefsState,
+    syncAutoPreloadSettingsUI,
+    updateAutoPreloadPrefs,
+} from "../player/nextEpisodePreloader";
+import { PRELOAD_TRIGGER_OPTIONS, parseAutoPreloadMode } from "../../../utils/NextEpisodeMatcher";
 import {
     createButton,
     createOptionRow,
@@ -12,6 +30,14 @@ import {
     createSubsectionTitle,
     createToggleOption,
 } from "../../../components/ui-controls/uiControls";
+import { createSubtitleFontOptionRow } from "./subtitleFontOption";
+
+function formatBytes(bytes: number): string {
+    if (bytes >= 1024 ** 3) return `${(bytes / (1024 ** 3)).toFixed(2)} GB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / (1024 ** 2)).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${bytes} B`;
+}
 
 export function buildPlayerCategoryContent(category: HTMLElement): void {
     if (!isEmbeddedMpvEnabled()) {
@@ -85,6 +111,19 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
     });
     category.appendChild(aspectOption);
 
+    // Audio Mode selector
+    const { row: audioModeOption } = createSelectOption({
+        id: "audiomodeSelect",
+        label: "Audio Mode",
+        descriptionHtml: "Live audio presets for late-night viewing or clearer speech. <b>Night Mode</b> compresses loud explosions and lifts quiet dialogue; <b>Dialogue Boost</b> enhances center-channel speech when downmixing 5.1/7.1 to stereo (or applies gentle dynamic normalization on stereo). Press <b>Ctrl+Shift+N</b> during playback to cycle modes.",
+        value: getActiveAudioMode(),
+        options: AUDIO_MODE_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label })),
+        onChange: (val) => {
+            void applyAudioMode(parseAudioMode(val), { showOsd: false });
+        },
+    });
+    category.appendChild(audioModeOption);
+
     // Subtitle Size Increment selector
     const { row: subStepOption, select: subStepSelect } = createSelectOption({
         id: "subsizestepSelect",
@@ -103,11 +142,29 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
     });
     category.appendChild(subStepOption);
 
+    // Subtitle Font Family selector
+    category.appendChild(createSubtitleFontOptionRow());
+
+    // Override Embedded ASS Subtitle Font toggle
+    category.appendChild(
+        createToggleOption({
+            id: "subfontOverrideAssToggle",
+            label: "Override Embedded ASS Subtitle Font",
+            descriptionHtml: "Apply the selected Subtitle Font to styled ASS/SSA tracks via MPV <b>FontName</b> style override while keeping all other ASS styling (colors, outlines, shadows, positioning, and effects) intact.",
+            checked: getSubtitleFontOverrideAssState(),
+            onChange: (next) => {
+                void applySubtitleFontOverrideAss(next);
+            },
+        }).row
+    );
+
+    syncSubtitleFontSettingsUI();
+
     // Stats for Nerds & Quick Player Shortcuts reference
     category.appendChild(
         createOptionRow({
             label: "Stats for Nerds & Quick Player Shortcuts",
-            descriptionHtml: "During playback, press <b>I</b> to toggle live codec/HDR/hwdec/cache telemetry, <b>Shift+A</b> to cycle aspect ratio, or <b>Ctrl+Shift+U</b> to switch GLSL shaders live.",
+            descriptionHtml: "During playback, press <b>I</b> to toggle live codec/HDR/hwdec/cache telemetry, <b>Shift+A</b> to cycle aspect ratio, <b>Ctrl+Shift+N</b> to cycle audio mode, <b>Ctrl+Shift+S</b> to sync subtitles to the line just heard, or <b>Ctrl+Shift+U</b> to switch GLSL shaders live.",
         })
     );
 
@@ -151,6 +208,124 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
     mpvConfigOption.querySelector(".enhanced-option-input-group")?.appendChild(mpvConfigBrowseBtn);
     category.appendChild(mpvConfigOption);
 
+    // Auto-Preload Next Episode subsection
+    category.appendChild(createSubsectionTitle("Auto-Preload Next Episode"));
+
+    const initialPreload = getAutoPreloadPrefsState();
+
+    const preloadCacheOption = document.createElement("div");
+    preloadCacheOption.id = "autoPreloadCacheRow";
+    preloadCacheOption.className = CLASSES.OPTION;
+    preloadCacheOption.style.display = initialPreload.enabled && initialPreload.mode === "preload" ? "" : "none";
+    preloadCacheOption.innerHTML = `
+        <div class="enhanced-option-heading">
+            <div class="enhanced-option-label">Preload Cache</div>
+            <div id="autoPreloadCacheDesc" class="enhanced-option-description">Checking cached episodes...</div>
+        </div>
+    `;
+    const preloadCacheDesc = preloadCacheOption.querySelector<HTMLElement>("#autoPreloadCacheDesc")!;
+    const refreshCacheLabel = () => {
+        preloadAPI.getCacheInfo().then(({ count, totalBytes }) => {
+            preloadCacheDesc.textContent = count === 0
+                ? "No episodes currently cached (auto-cleaned after watching)."
+                : `${count} ${count === 1 ? "episode" : "episodes"} cached (${formatBytes(totalBytes)}).`;
+        }).catch(() => {});
+    };
+
+    const cacheContent = document.createElement("div");
+    cacheContent.className = CLASSES.CONTENT;
+    cacheContent.appendChild(
+        createButton({
+            id: "clearPreloadCacheBtn",
+            label: "Clear Cache",
+            title: "Clear Preload Cache",
+            onClick: () => {
+                preloadAPI.clearCache().then(({ removedCount, freedBytes }) => {
+                    refreshCacheLabel();
+                    void Helpers.createToast(
+                        "preload-cache-cleared",
+                        "Preload Cache Cleared",
+                        removedCount > 0
+                            ? `Removed ${removedCount} cached ${removedCount === 1 ? "episode" : "episodes"} (${formatBytes(freedBytes)} freed).`
+                            : "Preload cache is already empty.",
+                        "info",
+                        3000
+                    );
+                }).catch(() => {});
+            },
+        })
+    );
+    preloadCacheOption.appendChild(cacheContent);
+
+    category.appendChild(
+        createToggleOption({
+            id: "autoPreloadToggle",
+            label: "Auto-Preload Next Episode",
+            description: "Quietly download the next series episode in the background so advancing plays immediately with zero buffering. Automatically pauses if active playback starts buffering.",
+            checked: initialPreload.enabled,
+            onChange: (next) => {
+                void updateAutoPreloadPrefs({ enabled: next }).then(() => refreshCacheLabel());
+            },
+        }).row
+    );
+
+    category.appendChild(
+        createSelectOption({
+            id: "autoPreloadModeSelect",
+            rowId: "autoPreloadModeRow",
+            label: "Preload Mode",
+            descriptionHtml: "<b>Preload only</b> caches the next episode for instant playback and cleans it up after you watch it. <b>Keep downloaded</b> saves it to your normal Downloads library.",
+            value: initialPreload.mode,
+            minWidth: "190px",
+            hidden: !initialPreload.enabled,
+            options: [
+                { value: "preload", label: "Preload only (Auto-clean)" },
+                { value: "keep", label: "Keep downloaded" },
+            ],
+            onChange: (val) => {
+                void updateAutoPreloadPrefs({ mode: parseAutoPreloadMode(val) }).then(() => refreshCacheLabel());
+            },
+        }).row
+    );
+
+    category.appendChild(
+        createSelectOption({
+            id: "autoPreloadTriggerSelect",
+            rowId: "autoPreloadTriggerRow",
+            label: "Preload Trigger Point",
+            description: "Choose when to start preloading the next episode during playback (by percentage watched or minutes remaining).",
+            value: initialPreload.trigger,
+            minWidth: "190px",
+            hidden: !initialPreload.enabled,
+            options: PRELOAD_TRIGGER_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label })),
+            onChange: (val) => {
+                void updateAutoPreloadPrefs({ trigger: val });
+            },
+        }).row
+    );
+
+    category.appendChild(
+        createToggleOption({
+            id: "autoPreloadNotifyToggle",
+            rowId: "autoPreloadNotifyRow",
+            label: "Notify When Next Episode Is Ready",
+            description: "Show a brief toast notification once the next episode finishes preloading for instant playback.",
+            checked: initialPreload.notifyReady,
+            hidden: !initialPreload.enabled,
+            onChange: (next) => {
+                void updateAutoPreloadPrefs({ notifyReady: next });
+            },
+        }).row
+    );
+
+    category.appendChild(preloadCacheOption);
+
+    preloadAPI.getPrefs().then((loaded) => {
+        setAutoPreloadPrefsState(loaded);
+        syncAutoPreloadSettingsUI();
+        refreshCacheLabel();
+    }).catch(() => {});
+
     // Upscaling & GLSL Shaders subsection
     category.appendChild(createSubsectionTitle("Upscaling & GLSL Shaders"));
     const shadersGrid = document.createElement("div");
@@ -166,6 +341,9 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         if (prefs.aspectRatio) {
             aspectSelect.value = prefs.aspectRatio;
         }
+        setAudioModeState(prefs.audioMode);
+        setSubtitleFontState(prefs.subFont ?? null);
+        setSubtitleFontOverrideAssState(Boolean(prefs.subFontOverrideAss));
         if (typeof prefs.mpvConfigLocation === "string") {
             mpvConfigInput.value = prefs.mpvConfigLocation;
         }

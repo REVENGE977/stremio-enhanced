@@ -27,9 +27,13 @@ import { setupTransparencyBridge } from "./ui/transparencyBridge";
 import { setupVideoBridge, ensureBridgeVideo, exposePipBridge } from "./ui/videoBridge";
 import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/chapterMarkers";
 import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
+import { setupAudioControls, setAudioModeState } from "./ui/player/audioControls";
+import { setupNextEpisodePreloader } from "./ui/player/nextEpisodePreloader";
 import { setupStatsOverlay } from "./ui/player/statsOverlay";
 import { setupThumbnailPreview, setThumbnailPreviewEnabledState } from "./ui/player/thumbnailPreview";
 import { setupSubtitleSizeControl, setSubtitleScaleState, setSubtitleSizeStepState } from "./ui/player/subtitleSizeControl";
+import { setupSubtitleFontControl, setSubtitleFontState, setSubtitleFontOverrideAssState } from "./ui/player/subtitleFontControl";
+import { setupSubtitleSyncControl, installSubSyncPageBridge } from "./ui/player/subtitleSyncControl";
 import { installStremioToastBridge } from "./ui/stremioToastBridge";
 import { setupPreloadTestBridge } from "./ui/testBridgePreload";
 import { setupKeyboardNavigationFix } from "./ui/keyboardNavFix";
@@ -44,6 +48,7 @@ const embeddedMpvActive = setupMpvShellBridge();
 if (embeddedMpvActive) {
     setupMpvPlaybackState();
     exposePipBridge();
+    installSubSyncPageBridge();
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => setupTransparencyBridge(), { once: true });
     } else {
@@ -124,15 +129,22 @@ window.addEventListener("load", () => {
         setupPluginPlayerApi();
         setupChapterMarkers();
         setupShaderControls();
+        setupAudioControls();
+        setupNextEpisodePreloader();
         setupStatsOverlay();
         setupThumbnailPreview();
         setupSubtitleSizeControl();
+        setupSubtitleFontControl();
+        setupSubtitleSyncControl();
         mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
             setThumbnailPreviewEnabledState(prefs.thumbnailPreview);
             setChapterMarkersEnabledState(prefs.chapterMarkers);
             setShaderControlsState(prefs.shaderPreset, prefs.shaderPresets);
+            setAudioModeState(prefs.audioMode);
             setSubtitleScaleState(prefs.subScale ?? null);
             setSubtitleSizeStepState(prefs.subSizeStep);
+            setSubtitleFontState(prefs.subFont ?? null);
+            setSubtitleFontOverrideAssState(Boolean(prefs.subFontOverrideAss));
             if (prefs.aspectRatio) {
                 currentAspectRatioId = prefs.aspectRatio;
             }

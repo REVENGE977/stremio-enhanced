@@ -1,3 +1,7 @@
+import { AudioMode, AudioModeChangeResult } from '../utils/AudioMode';
+
+export type { AudioMode, AudioModeChangeResult };
+
 export interface ShaderPresetUiData {
     id: string;
     name: string;
@@ -38,6 +42,9 @@ export interface PlaybackStats {
     audioChannels?: string | null;
     audioSampleRate?: number | null;
     audioBitrate?: number | null;
+    audioMode?: AudioMode;
+    audioModeDetail?: string | null;
+    playbackSource?: 'local-preload' | 'local-download' | null;
     droppedFrames?: number | null;
     decoderDroppedFrames?: number | null;
     mistimedFrames?: number | null;
@@ -67,7 +74,10 @@ export interface PlayerEnhancementPrefs {
     shaderPresets: ShaderPresetUiData[];
     frameInterpolation: boolean;
     aspectRatio: string;
+    audioMode: AudioMode;
     subScale: number | null;
     subSizeStep: number;
+    subFont: string | null;
+    subFontOverrideAss: boolean;
     mpvConfigLocation: string;
 }

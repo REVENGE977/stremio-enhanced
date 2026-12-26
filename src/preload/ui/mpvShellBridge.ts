@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, sharedTexture, webFrame } from 'electron';
-import { ENHANCED_API, STORAGE_KEYS } from '../../constants';
+import { ENHANCED_API, IPC_CHANNELS, STORAGE_KEYS } from '../../constants';
 import { VALID_EXTERNAL_PLAYERS } from '../../interfaces/ExternalPlayerTypes';
+import { parsePlayerHashVideoId } from '../../utils/NextEpisodeMatcher';
 import {
     isAllowedMpvCommandName,
     isAllowedMpvReadProperty,
@@ -585,6 +586,10 @@ export function setupMpvShellBridge(): boolean {
                                 updateCanvasVisibility();
                                 return;
                             }
+                            // Synchronously hint the active episode videoId BEFORE forwarding loadfile
+                            // so main-process local preload interception has zero hashchange race condition.
+                            const hashInfo = parsePlayerHashVideoId(window.location.hash);
+                            ipcRenderer.send(IPC_CHANNELS.PRELOAD_LOAD_HINT, hashInfo?.videoId ?? null);
                         }
                     } else if (method === 'mpv-set-prop') {
                         if (!Array.isArray(arg) || !isAllowedMpvSetPropertyName(arg[0])) {

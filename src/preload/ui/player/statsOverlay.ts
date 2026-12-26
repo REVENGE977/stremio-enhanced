@@ -1,7 +1,10 @@
 import Helpers from '../../../utils/Helpers';
 import { mpvPlayerAPI } from '../../api/mpvPlayer';
 import { PlaybackStats } from '../../../interfaces/PlayerEnhancements';
+import { getAudioModeShortLabel } from '../../../utils/AudioMode';
+import { formatEpisodeCode } from '../../../utils/NextEpisodeMatcher';
 import { getActiveShaderPresetName, toggleShaderPopover } from './shaderControls';
+import { getCurrentPreloadStatus } from './nextEpisodePreloader';
 
 interface ServerStreamStats {
     peers?: number;
@@ -181,12 +184,16 @@ function formatPlainDiagnostics(stats: PlaybackStats): string {
     const hwdecActive = isHwdecActive(stats.hwdecCurrent);
     const shaders = stats.activeShaders && stats.activeShaders.length > 0 ? stats.activeShaders.join(', ') : 'None';
     const shaderStatus = getShaderActivityStatus(stats, scale);
+    const audioModeLabel =
+        stats.audioMode && stats.audioMode !== 'off'
+            ? `${getAudioModeShortLabel(stats.audioMode)}${stats.audioMode === 'dialogue' && stats.audioModeDetail ? ` (${stats.audioModeDetail})` : ''}`
+            : null;
     return [
         `Title: ${stats.mediaTitle || 'N/A'}`,
         `Video: ${stats.videoCodec || 'N/A'} | ${res} -> ${outRes}${scaleLabel} | ${formatFps(stats.estimatedVfFps || stats.containerFps)} fps | ${formatBitrate(stats.videoBitrate)}`,
         `Color/HDR: ${hdr} (${stats.colorPrimaries || '?'} / ${stats.colorGamma || '?'} / ${stats.pixelFormat || '?'})`,
         `HWDEC: ${hwdecActive ? stats.hwdecCurrent : 'software'} | Display FPS: ${formatFps(stats.displayFps)}`,
-        `Audio: ${stats.audioCodec || 'N/A'} | ${stats.audioChannels || '?'} | ${stats.audioSampleRate ? `${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : '?'} | ${formatBitrate(stats.audioBitrate)}`,
+        `Audio: ${stats.audioCodec || 'N/A'} | ${stats.audioChannels || '?'} | ${stats.audioSampleRate ? `${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : '?'} | ${formatBitrate(stats.audioBitrate)}${audioModeLabel ? ` | Mode: ${audioModeLabel}` : ''}`,
         `Sync/Drops: A/V ${stats.avsync !== null && stats.avsync !== undefined ? `${(stats.avsync * 1000).toFixed(1)} ms` : 'N/A'} | Dropped ${stats.droppedFrames ?? 0} (dec ${stats.decoderDroppedFrames ?? 0})`,
         `Buffer: ${stats.cacheDuration !== null && stats.cacheDuration !== undefined ? `${stats.cacheDuration.toFixed(1)}s` : 'N/A'} | Speed ${formatRate(stats.cacheSpeed)}`,
         `Shaders (${getActiveShaderPresetName()}${shaderStatus ? ` - ${shaderStatus.badgeText}` : ''}): ${shaders}`,
@@ -287,6 +294,34 @@ function renderHud(stats: PlaybackStats): void {
         lastServerStats && typeof lastServerStats.peers === 'number'
             ? ` • ${lastServerStats.peers} peers`
             : '';
+    const localTag =
+        stats.playbackSource === 'local-preload'
+            ? ' • Local (Preloaded)'
+            : stats.playbackSource === 'local-download'
+                ? ' • Local (Downloaded)'
+                : '';
+    const preloadSt = getCurrentPreloadStatus();
+    let preloadTag = '';
+    if (preloadSt.state === 'resolving' || preloadSt.state === 'queued') {
+        const ep = formatEpisodeCode(preloadSt.season, preloadSt.episode) || 'Next';
+        preloadTag = ` • Resolving ${ep}...`;
+    } else if (preloadSt.state === 'downloading') {
+        const ep = formatEpisodeCode(preloadSt.season, preloadSt.episode) || 'Next';
+        preloadTag = ` • Preloading ${ep}${preloadSt.progress !== null ? ` (${preloadSt.progress}%)` : ''}`;
+    } else if (preloadSt.state === 'paused') {
+        const ep = formatEpisodeCode(preloadSt.season, preloadSt.episode) || 'Next';
+        preloadTag = ` • Preload ${ep} Paused`;
+    } else if (preloadSt.state === 'ready') {
+        const ep = formatEpisodeCode(preloadSt.season, preloadSt.episode) || 'Next';
+        preloadTag = ` • ${ep} Ready`;
+    } else if (preloadSt.state === 'partial-skip') {
+        const ep = formatEpisodeCode(preloadSt.season, preloadSt.episode) || 'Episode';
+        const pct = typeof preloadSt.progress === 'number' ? preloadSt.progress : 0;
+        preloadTag = ` • ${ep} ${pct}% preloaded`;
+    } else if (preloadSt.state === 'error' && preloadSt.videoId) {
+        const ep = formatEpisodeCode(preloadSt.season, preloadSt.episode) || 'Next';
+        preloadTag = ` • Preload ${ep} Failed`;
+    }
 
     const avsync =
         stats.avsync !== null && stats.avsync !== undefined
@@ -304,7 +339,11 @@ function renderHud(stats: PlaybackStats): void {
 
     refs.rowVideo.textContent = `${resText} → ${outText}${scaleText} • ${formatFps(stats.estimatedVfFps || stats.containerFps)}/${formatFps(stats.displayFps)} fps • ${formatBitrate(stats.videoBitrate)}`;
     refs.rowColor.textContent = `${stats.colorPrimaries || '—'} / ${stats.colorGamma || '—'} / ${stats.pixelFormat || '—'}${stats.sigPeak ? ` (${stats.sigPeak.toFixed(1)}x)` : ''}`;
-    refs.rowAudio.textContent = `${stats.audioCodec || '—'} • ${stats.audioChannels || '—'}${stats.audioSampleRate ? ` • ${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : ''} • ${formatBitrate(stats.audioBitrate)}`;
+    const audioModeText =
+        stats.audioMode && stats.audioMode !== 'off'
+            ? ` • ${getAudioModeShortLabel(stats.audioMode)}${stats.audioMode === 'dialogue' && stats.audioModeDetail ? ` (${stats.audioModeDetail})` : ''}`
+            : '';
+    refs.rowAudio.textContent = `${stats.audioCodec || '—'} • ${stats.audioChannels || '—'}${stats.audioSampleRate ? ` • ${(stats.audioSampleRate / 1000).toFixed(1)} kHz` : ''} • ${formatBitrate(stats.audioBitrate)}${audioModeText}`;
     refs.rowDrops.textContent = `VO: ${stats.droppedFrames ?? 0} • Dec: ${stats.decoderDroppedFrames ?? 0} • Mistimed: ${stats.mistimedFrames ?? 0} • A/V: ${avsync}`;
 
     refs.rowShaders.title = ((stats.activeShaders || []).join(', ')) + (shaderStatus ? ` — ${shaderStatus.detail}` : '');
@@ -319,7 +358,7 @@ function renderHud(stats: PlaybackStats): void {
         refs.shaderBadge.style.display = 'none';
     }
 
-    refs.rowCache.textContent = `${cacheSec} • ${cacheRate}${peersInfo}`;
+    refs.rowCache.textContent = `${cacheSec} • ${cacheRate}${peersInfo}${localTag}${preloadTag}`;
     refs.cacheBuffering.style.display = stats.pausedForCache ? 'inline' : 'none';
 
     const width = 260;

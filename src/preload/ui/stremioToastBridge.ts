@@ -44,14 +44,24 @@ const INSTALL_BRIDGE_SCRIPT = `
     };
 
     let cachedToast = null;
+    let cachedContainer = null;
 
     const findToastContext = () => {
-        if (cachedToast && typeof cachedToast.show === 'function') {
+        const liveContainer = document.querySelector('[class*="toasts-container-"]');
+        if (
+            cachedToast &&
+            typeof cachedToast.show === 'function' &&
+            cachedContainer &&
+            cachedContainer.isConnected &&
+            (!liveContainer || liveContainer === cachedContainer)
+        ) {
             return cachedToast;
         }
+        cachedToast = null;
+        cachedContainer = null;
 
         const roots = [
-            document.querySelector('[class*="toasts-container-"]'),
+            liveContainer,
             document.getElementById('app'),
             document.body && document.body.firstElementChild,
         ].filter(Boolean);
@@ -73,6 +83,7 @@ const INSTALL_BRIDGE_SCRIPT = `
                     const found = extractToastFromFiber(up);
                     if (found) {
                         cachedToast = found;
+                        cachedContainer = liveContainer || rootEl;
                         return found;
                     }
                 }
@@ -90,6 +101,7 @@ const INSTALL_BRIDGE_SCRIPT = `
                 const found = extractToastFromFiber(node);
                 if (found) {
                     cachedToast = found;
+                    cachedContainer = liveContainer || rootEl;
                     return found;
                 }
                 if (node.child) queue.push(node.child);

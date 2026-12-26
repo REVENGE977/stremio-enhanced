@@ -25,6 +25,7 @@ import { mpvPlayerController } from "./controllers/mpvPlayerController";
 import { pipController } from "./controllers/pipController";
 import { setupServiceController, isAutokillServiceEnabled, terminateStremioServiceIfEnabled } from "./controllers/serviceController";
 import { downloadController } from "./controllers/downloadController";
+import { preloadController } from "./controllers/preloadController";
 import DownloadLibrary from "./utils/DownloadLibrary";
 import { trayController, resolveAppIconPath } from "./controllers/trayController";
 import { gamepadController } from "./controllers/gamepadController";
@@ -350,6 +351,10 @@ app.on("ready", async () => {
     // Initialize embedded libmpv & IPC BEFORE creating the BrowserWindow so preload detects ShellVideo immediately.
     await mpvPlayerController.init(userDataPath);
     mpvPlayerController.initIPC();
+    preloadController.init(userDataPath);
+    preloadController.initIPC();
+    downloadController.initIPC();
+    preloadController.onDownloadsRestored();
 
     setupPluginSettingsAPI();
     setupPluginAlertAPI();
@@ -366,7 +371,6 @@ app.on("ready", async () => {
     setupWindowTransparency(transparencyFlagPath);
     gpuController.initIPC(userDataPath);
     externalPlayerController.initIPC();
-    downloadController.initIPC();
     gamepadController.initIPC(() => mainWindow);
 
     // macOS: protocol URLs are sent via 'open-url'
@@ -527,6 +531,7 @@ app.on("before-quit", (event) => {
     trayController.markQuitting();
     trayController.destroy();
     mpvPlayerController.destroy();
+    preloadController.destroy();
     gamepadController.destroy();
     subtitleProxyController.stop();
     testBridgeController.stop();

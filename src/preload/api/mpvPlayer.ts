@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 import { ENHANCED_API } from '../../constants';
-import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs, ShaderPresetUiData, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
+import { AudioMode, AudioModeChangeResult, ChapterInfo, PlaybackStats, PlayerEnhancementPrefs, ShaderPresetUiData, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
+import type { SubtitleCue, SubtitleSlot, SubtitleSyncSnapshot } from '../../utils/SubtitleSync';
 import {
     isAllowedMpvCommandName,
     isAllowedMpvReadProperty,
@@ -67,11 +68,32 @@ export const mpvPlayerAPI = {
     setAspectRatio: (ratio: string): Promise<string> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_ASPECT_RATIO, ratio);
     },
+    setAudioMode: (mode: AudioMode): Promise<AudioModeChangeResult> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_AUDIO_MODE, mode);
+    },
     setSubScale: (scale: number | null): Promise<number | null> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_SCALE, scale);
     },
     setSubSizeStep: (step: number): Promise<number> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_SIZE_STEP, step);
+    },
+    setSubFont: (font: string | null): Promise<string | null> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_FONT, font);
+    },
+    setSubFontOverrideAss: (enabled: boolean): Promise<boolean> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_SUB_FONT_OVERRIDE_ASS, enabled);
+    },
+    getSystemFonts: (): Promise<string[]> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.GET_SYSTEM_FONTS);
+    },
+    getSubtitleSyncData: (slot?: SubtitleSlot): Promise<SubtitleSyncSnapshot> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.GET_SUBTITLE_SYNC_DATA, slot);
+    },
+    applySubtitleDelay: (slot: SubtitleSlot, delaySec: number): Promise<{ ok: boolean; slot: SubtitleSlot; delay: number }> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.APPLY_SUBTITLE_DELAY, slot, delaySec);
+    },
+    fetchSubtitleCues: (url: string): Promise<SubtitleCue[]> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.FETCH_SUBTITLE_CUES, url);
     },
     setMpvConfigLocation: (location: string): Promise<string> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, location);

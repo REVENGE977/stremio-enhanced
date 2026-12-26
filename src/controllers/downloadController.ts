@@ -10,7 +10,7 @@ import DownloadLibrary, { DownloadMeta } from "../utils/DownloadLibrary";
 
 const logger = getLogger("DownloadController");
 
-type DownloadState = "queued" | "preparing" | "progressing" | "completed" | "failed" | "cancelled";
+export type DownloadState = "queued" | "preparing" | "progressing" | "paused" | "completed" | "failed" | "cancelled";
 
 /** What to download, as given by the plugin. Torrents are fetched through Stremio's streaming server. */
 export interface DownloadSource {
@@ -29,6 +29,10 @@ export interface DownloadRequest {
     folder?: string | null;      // custom base folder; default downloads folder when empty
     serverUrl?: string | null;   // streaming server, for torrents
     meta?: DownloadMeta | null;  // recorded in the library when finished
+    isPreload?: boolean;
+    preloadMode?: "preload" | "keep";
+    skipLibraryAdd?: boolean;
+    minFreeHeadroomBytes?: number;
 }
 
 interface DownloadJob extends DownloadRequest {
@@ -38,6 +42,8 @@ interface DownloadJob extends DownloadRequest {
     error?: string;
     url?: string | null;         // resolved http URL
     target?: string | null;      // resolved file path, with extension
+    sessionResolved?: boolean;   // non-persisted: ensures torrent /create runs once per session after restart
+    rangeRestartCount?: number;  // non-persisted: guards against infinite non-Range 200 OK restart loops
 }
 
 export interface DownloadProgress {
@@ -50,16 +56,30 @@ export interface DownloadProgress {
     error?: string;
     metaId: string | null;
     season: number | null;
+    videoId?: string | null;
+    isPreload?: boolean;
+    preloadMode?: "preload" | "keep";
+    sourceUrl?: string | null;
+    infoHash?: string | null;
+    fileIdx?: number | null;
+    meta?: DownloadMeta | null;
 }
 
 const PROGRESS_INTERVAL_MS = 500;
 const CONCURRENCY = 2;
 const SERVER_WAIT_MS = 120_000;
 const SERVER_RETRY_MS = 3_000;
+const DEFAULT_PRELOAD_FREE_HEADROOM_BYTES = 1_500 * 1024 * 1024;
+const MAX_PRELOAD_NON_RANGE_RESTARTS = 3;
 const VIDEO_EXT = /\.(mkv|mp4|avi|webm|mov|m4v|ts|wmv|flv)$/i;
+const NON_MEDIA_CONTENT_TYPE_RE = /^(?:text\/(?:html|plain|xml)|application\/(?:json|xml|xhtml\+xml))/i;
 
 const jobs = new Map<string, DownloadJob>();
 const controllers = new Map<string, AbortController>();
+const pausingIds = new Set<string>();
+const jobUpdateListeners = new Set<(progress: DownloadProgress) => void>();
+let preloadPaused = false;
+let shouldRestorePreloadOnlyJobs = true;
 let running = 0;
 // Files written in this session; showDownload only reveals these (or library entries).
 const savedFiles = new Set<string>();
@@ -133,7 +153,11 @@ function extensionFromResponse(res: Response, url: string): string {
 
 // ---------- persistence ----------
 
-const ACTIVE: DownloadState[] = ["queued", "preparing", "progressing"];
+const ACTIVE_OR_PAUSED: DownloadState[] = ["queued", "preparing", "progressing", "paused"];
+
+function isPreloadOnlyJob(job: DownloadRequest): boolean {
+    return Boolean(job.isPreload && job.preloadMode === "preload");
+}
 
 function queueFile(): string {
     return join(app.getPath("userData"), "downloads-queue.json");
@@ -142,9 +166,9 @@ function queueFile(): string {
 /** Saves unfinished jobs so they continue after a reload or an app restart. */
 function persist(): void {
     const unfinished = [...jobs.values()]
-        .filter(j => ACTIVE.includes(j.state))
-        .map(({ id, name, source, relativePath, folder, serverUrl, meta, url, target }) =>
-            ({ id, name, source, relativePath, folder, serverUrl, meta, url, target }));
+        .filter(j => ACTIVE_OR_PAUSED.includes(j.state))
+        .map(({ id, name, source, relativePath, folder, serverUrl, meta, isPreload, preloadMode, skipLibraryAdd, url, target }) =>
+            ({ id, name, source, relativePath, folder, serverUrl, meta, isPreload, preloadMode, skipLibraryAdd, url, target }));
     try {
         writeFileSync(queueFile(), JSON.stringify(unfinished, null, 2));
     } catch (err) {
@@ -162,7 +186,15 @@ function restore(): void {
     } catch (err) {
         logger.error(`Could not read the download queue: ${err}`);
     }
+    let resumedCount = 0;
     saved.forEach(job => {
+        if (isPreloadOnlyJob(job) && !shouldRestorePreloadOnlyJobs) {
+            const part = job.target ? `${job.target}.part` : null;
+            if (part && existsSync(part)) {
+                try { unlinkSync(part); } catch { /* ignore */ }
+            }
+            return;
+        }
         const part = job.target ? `${job.target}.part` : null;
         let received = 0;
         if (part && existsSync(part)) {
@@ -173,9 +205,14 @@ function restore(): void {
             state: "queued",
             received,
             total: null,
+            sessionResolved: false,
         });
+        resumedCount++;
     });
-    if (saved.length) logger.info(`Resuming ${saved.length} unfinished download(s)`);
+    if (resumedCount !== saved.length) {
+        persist();
+    }
+    if (resumedCount) logger.info(`Resuming ${resumedCount} unfinished download(s)`);
 }
 
 // ---------- progress ----------
@@ -191,14 +228,30 @@ function progressOf(job: DownloadJob): DownloadProgress {
         error: job.error,
         metaId: job.meta?.metaId ?? null,
         season: job.meta?.season ?? null,
+        videoId: job.meta?.videoId ?? null,
+        isPreload: Boolean(job.isPreload),
+        preloadMode: job.preloadMode,
+        sourceUrl: job.url ?? job.source?.url ?? null,
+        infoHash: job.source?.infoHash ? job.source.infoHash.trim().toLowerCase() : null,
+        fileIdx: typeof job.source?.fileIdx === "number" ? job.source.fileIdx : null,
+        meta: job.meta ?? null,
     };
 }
 
 function send(job: DownloadJob) {
     const progress = progressOf(job);
-    BrowserWindow.getAllWindows().forEach(win => {
-        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.DOWNLOAD_PROGRESS, progress);
-    });
+    if (!isPreloadOnlyJob(job)) {
+        BrowserWindow.getAllWindows().forEach(win => {
+            if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.DOWNLOAD_PROGRESS, progress);
+        });
+    }
+    for (const listener of jobUpdateListeners) {
+        try {
+            listener(progress);
+        } catch (err) {
+            logger.warn(`Download job listener error: ${err}`);
+        }
+    }
 }
 
 function setState(job: DownloadJob, state: DownloadState, error?: string) {
@@ -214,6 +267,7 @@ function pump() {
     for (const job of jobs.values()) {
         if (running >= CONCURRENCY) return;
         if (job.state !== "queued") continue;
+        if (job.isPreload && preloadPaused) continue;
         running++;
         run(job).catch((err) => {
             logger.error(`Unexpected download runner error for ${job.id}: ${(err as Error).message}`);
@@ -298,10 +352,12 @@ async function run(job: DownloadJob): Promise<void> {
 
     try {
         setState(job, "preparing");
-        if (!job.url) {
+        const needsTorrentCreate = Boolean(job.source?.infoHash) && !job.sessionResolved;
+        if (!job.url || needsTorrentCreate) {
             const { url, ext } = await resolveSource(job, controller.signal);
             job.url = url;
-            if (ext) job.target = resolveTarget(`${job.relativePath}${ext}`, job.folder);
+            job.sessionResolved = true;
+            if (!job.target && ext) job.target = resolveTarget(`${job.relativePath}${ext}`, job.folder);
             persist();
         }
 
@@ -323,10 +379,10 @@ async function run(job: DownloadJob): Promise<void> {
             const totalBytes = totalMatch ? Number(totalMatch[1]) : NaN;
             if (Number.isFinite(totalBytes) && totalBytes > 0 && resumeFrom === totalBytes) {
                 renameSync(partPath, target);
+                savedFiles.add(target);
                 job.received = totalBytes;
                 job.total = totalBytes;
-                savedFiles.add(target);
-                if (job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
+                if (!job.skipLibraryAdd && job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
                 logger.info(`Download ${job.id} already complete on disk, promoted ${target}`);
                 setState(job, "completed");
                 return;
@@ -336,6 +392,12 @@ async function run(job: DownloadJob): Promise<void> {
         }
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
+        const contentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+        if (contentType && NON_MEDIA_CONTENT_TYPE_RE.test(contentType)) {
+            try { await res.body.cancel(); } catch { /* ignore */ }
+            throw new Error(`Unexpected non-media response (${contentType})`);
+        }
+
         if (!job.target) {
             target = `${target}${extensionFromResponse(res, job.url)}`;
             partPath = `${target}.part`;
@@ -344,7 +406,32 @@ async function run(job: DownloadJob): Promise<void> {
         }
 
         const resumed = res.status === 206 && resumeFrom > 0;
+        if (!resumed && resumeFrom > 0 && res.status === 200) {
+            job.rangeRestartCount = (job.rangeRestartCount || 0) + 1;
+            if (job.isPreload && job.rangeRestartCount >= MAX_PRELOAD_NON_RANGE_RESTARTS) {
+                try { await res.body.cancel(); } catch { /* ignore */ }
+                throw new Error("Server does not support resumable Range downloads");
+            }
+            logger.warn(`Server ignored Range header for ${job.id} (200 OK); restarting from byte 0 (attempt ${job.rangeRestartCount})`);
+        }
         const length = Number(res.headers.get("content-length")) || 0;
+        if (job.isPreload && length > 0) {
+            const headroom = typeof job.minFreeHeadroomBytes === "number" && job.minFreeHeadroomBytes >= 0
+                ? job.minFreeHeadroomBytes
+                : DEFAULT_PRELOAD_FREE_HEADROOM_BYTES;
+            try {
+                const stats = statfsSync(dirname(target));
+                const freeBytes = stats.bavail * stats.bsize;
+                if (freeBytes < length + headroom) {
+                    try { await res.body.cancel(); } catch { /* ignore */ }
+                    throw new Error(`Insufficient disk space for preload (${Math.round(length / 1048576)} MiB needed)`);
+                }
+            } catch (spaceErr) {
+                if (spaceErr instanceof Error && spaceErr.message.startsWith("Insufficient disk space")) {
+                    throw spaceErr;
+                }
+            }
+        }
         job.received = resumed ? resumeFrom : 0;
         job.total = length ? length + job.received : null;
         if (resumed) logger.info(`Resuming ${job.id} from ${resumeFrom} bytes`);
@@ -358,20 +445,32 @@ async function run(job: DownloadJob): Promise<void> {
 
         renameSync(partPath, target);
         savedFiles.add(target);
-        if (job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
+        if (!job.skipLibraryAdd && job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
         logger.info(`Download ${job.id} saved to ${target}`);
         setState(job, "completed");
     } catch (err) {
         if (controller.signal.aborted) {
-            const partPath = job.target ? `${job.target}.part` : null;
-            if (partPath && existsSync(partPath)) {
-                try {
-                    unlinkSync(partPath);
-                } catch (unlinkErr) {
-                    logger.warn(`Could not remove cancelled partial file ${partPath}: ${(unlinkErr as Error).message}`);
+            if (pausingIds.delete(job.id)) {
+                if (preloadPaused) {
+                    // Keep partial `.part` file intact so Range resume picks up cleanly after buffering clears.
+                    logger.info(`Paused download ${job.id} at ${job.received} bytes`);
+                    setState(job, "paused");
+                } else {
+                    // Resume arrived before the abort unwound; re-queue immediately so finally's pump() restarts it.
+                    logger.info(`Re-queueing ${job.id} immediately (unpaused mid-abort at ${job.received} bytes)`);
+                    setState(job, "queued");
                 }
+            } else {
+                const partPath = job.target ? `${job.target}.part` : null;
+                if (partPath && existsSync(partPath)) {
+                    try {
+                        unlinkSync(partPath);
+                    } catch (unlinkErr) {
+                        logger.warn(`Could not remove cancelled partial file ${partPath}: ${(unlinkErr as Error).message}`);
+                    }
+                }
+                setState(job, "cancelled");
             }
-            setState(job, "cancelled");
         } else {
             logger.error(`Download ${job.id} failed: ${(err as Error).message}`);
             setState(job, "failed", (err as Error).message);
@@ -385,8 +484,17 @@ async function run(job: DownloadJob): Promise<void> {
 function enqueue(requests: DownloadRequest[]): { id: string; success: boolean; error?: string }[] {
     const results = requests.map(request => {
         const existing = jobs.get(request.id);
-        if (existing && ACTIVE.includes(existing.state)) {
+        if (existing && ACTIVE_OR_PAUSED.includes(existing.state)) {
             return { id: request.id, success: false, error: "Already downloading" };
+        }
+        // Also deduplicate by videoId across manual and preload jobs
+        const reqVideoId = request.meta?.videoId;
+        if (reqVideoId) {
+            for (const other of jobs.values()) {
+                if (other.id !== request.id && other.meta?.videoId === reqVideoId && ACTIVE_OR_PAUSED.includes(other.state)) {
+                    return { id: request.id, success: false, error: "Already downloading" };
+                }
+            }
         }
         try {
             // Validate early so a bad folder is reported to the caller instead of as a failed download.
@@ -394,7 +502,16 @@ function enqueue(requests: DownloadRequest[]): { id: string; success: boolean; e
         } catch (err) {
             return { id: request.id, success: false, error: (err as Error).message };
         }
-        const job: DownloadJob = { ...request, state: "queued", received: 0, total: null, url: null, target: null };
+        const initialState: DownloadState = request.isPreload && preloadPaused ? "paused" : "queued";
+        const job: DownloadJob = {
+            ...request,
+            state: initialState,
+            received: 0,
+            total: null,
+            url: null,
+            target: null,
+            sessionResolved: false,
+        };
         jobs.delete(request.id); // re-insert at the end of the queue
         jobs.set(request.id, job);
         send(job);
@@ -481,7 +598,8 @@ function importFiles(items: { path: string; meta: DownloadMeta }[], folders: (st
 
 function cancel(id: string): boolean {
     const job = jobs.get(id);
-    if (!job || !ACTIVE.includes(job.state)) return false;
+    if (!job || !ACTIVE_OR_PAUSED.includes(job.state)) return false;
+    pausingIds.delete(id);
     const controller = controllers.get(id);
     if (controller) {
         controller.abort();
@@ -494,21 +612,114 @@ function cancel(id: string): boolean {
                 // Ignore cleanup errors
             }
         }
-        setState(job, "cancelled"); // still waiting in the queue
+        setState(job, "cancelled"); // still waiting in the queue or paused
     }
     return true;
 }
 
+function pausePreloadDownloads(): void {
+    preloadPaused = true;
+    for (const job of jobs.values()) {
+        if (!job.isPreload) continue;
+        if (job.state === "queued") {
+            setState(job, "paused");
+        } else if (job.state === "preparing" || job.state === "progressing") {
+            const controller = controllers.get(job.id);
+            if (controller) {
+                pausingIds.add(job.id);
+                controller.abort();
+            }
+        }
+    }
+}
+
+function resumePreloadDownloads(): void {
+    preloadPaused = false;
+    let resumedAny = false;
+    for (const job of jobs.values()) {
+        if (!job.isPreload) continue;
+        if (job.state === "paused") {
+            setState(job, "queued");
+            resumedAny = true;
+        }
+    }
+    if (resumedAny) {
+        pump();
+    }
+}
+
+function cancelPreloadJobs(onlyPreloadMode = false): void {
+    for (const job of jobs.values()) {
+        if (!job.isPreload) continue;
+        if (onlyPreloadMode && job.preloadMode !== "preload") continue;
+        if (ACTIVE_OR_PAUSED.includes(job.state)) {
+            cancel(job.id);
+        }
+    }
+}
+
+function hasActiveJobForVideoId(videoId: string): DownloadProgress | null {
+    if (!videoId) return null;
+    for (const job of jobs.values()) {
+        if (job.meta?.videoId === videoId && ACTIVE_OR_PAUSED.includes(job.state)) {
+            return progressOf(job);
+        }
+    }
+    return null;
+}
+
+function getActivePartPaths(): Set<string> {
+    const out = new Set<string>();
+    for (const job of jobs.values()) {
+        if (ACTIVE_OR_PAUSED.includes(job.state) && job.target) {
+            out.add(`${job.target}.part`);
+        }
+    }
+    return out;
+}
+
 export const downloadController = {
+    setRestorePreloadOnlyJobs: (allow: boolean) => {
+        shouldRestorePreloadOnlyJobs = Boolean(allow);
+    },
+    enqueueRequests: (requests: DownloadRequest[]) => enqueue(requests),
+    cancelJob: (id: string) => cancel(id),
+    pausePreloadDownloads,
+    resumePreloadDownloads,
+    cancelPreloadJobs,
+    hasActiveJobForVideoId,
+    getActivePreloadJobs: (): DownloadProgress[] =>
+        [...jobs.values()]
+            .filter(j => j.isPreload && ACTIVE_OR_PAUSED.includes(j.state))
+            .map(progressOf),
+    getActivePartPaths,
+    getJobById: (id: string): DownloadProgress | null => {
+        const job = jobs.get(id);
+        return job ? progressOf(job) : null;
+    },
+    onJobUpdate: (cb: (progress: DownloadProgress) => void): (() => void) => {
+        jobUpdateListeners.add(cb);
+        return () => jobUpdateListeners.delete(cb);
+    },
+    getDiskSpace: (folder?: string | null): { free: number; total: number } | null => {
+        try {
+            const stats = statfsSync(baseFolder(folder));
+            return { free: stats.bavail * stats.bsize, total: stats.blocks * stats.bsize };
+        } catch {
+            return null;
+        }
+    },
     initIPC: () => {
         restore();
         pump();
 
         ipcMain.handle(IPC_CHANNELS.ENQUEUE_DOWNLOADS, (_, requests: DownloadRequest[]) => enqueue(requests));
-        // Running, queued and failed downloads. Finished ones are reported by the library,
-        // which also knows when a file was deleted afterwards.
+        // Running, queued, paused and failed downloads (excluding silent preload-only jobs).
+        // Finished ones are reported by the library, which also knows when a file was deleted afterwards.
         ipcMain.handle(IPC_CHANNELS.GET_DOWNLOADS, () =>
-            [...jobs.values()].filter(j => ACTIVE.includes(j.state) || j.state === "failed").map(progressOf));
+            [...jobs.values()]
+                .filter(j => !isPreloadOnlyJob(j) && (ACTIVE_OR_PAUSED.includes(j.state) || j.state === "failed"))
+                .map(progressOf));
         ipcMain.handle(IPC_CHANNELS.CANCEL_DOWNLOAD, (_, id: string) => cancel(id));
         ipcMain.handle(IPC_CHANNELS.RETRY_DOWNLOAD, (_, id: string) => retry(id));
         ipcMain.handle(IPC_CHANNELS.GET_ALL_DOWNLOADED, () => DownloadLibrary.listAll());

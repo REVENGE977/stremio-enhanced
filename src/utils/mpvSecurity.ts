@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'fs';
 import { isAbsolute, relative, resolve, sep } from 'path';
+import { isValidSubFontValue } from './SubtitleFont';
 
 export type MpvPrimitive = string | number | boolean;
 
@@ -659,12 +660,7 @@ export function validateMpvSetProperty(
         }
 
         case 'sub-font': {
-            if (
-                typeof rawValue !== 'string' ||
-                rawValue.length === 0 ||
-                rawValue.length > 128 ||
-                !/^[a-zA-Z0-9 _\-.,+()]+$/.test(rawValue)
-            ) {
+            if (!isValidSubFontValue(rawValue)) {
                 return { ok: false, reason: 'sub-font has invalid characters' };
             }
             return { ok: true, name: 'sub-font', value: rawValue };

@@ -5,6 +5,7 @@ import Properties from '../core/Properties';
 import StreamingServer from '../utils/StreamingServer';
 import StremioService from '../utils/StremioService';
 import { mpvPlayerController } from './mpvPlayerController';
+import { preloadController } from './preloadController';
 import { trayController } from './trayController';
 import { existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync, unlinkSync } from 'fs';
 import { join, resolve, relative, isAbsolute } from 'path';
@@ -199,6 +200,7 @@ export function setupServiceController(userDataPath: string) {
                 pluginConfigFiles: readAllPluginConfigFiles(),
                 appSettings: {
                     playerSettings: mpvPlayerController.getPlayerPrefsForBackup(),
+                    autoPreload: preloadController.getPrefsForBackup(),
                     hardwareAcceleration: readHardwareAccelerationFlag(userDataPath),
                     transparency: existsSync(transparencyFlagPath),
                     closeToTray: trayController.isCloseToTrayEnabled(),
@@ -260,6 +262,10 @@ export function setupServiceController(userDataPath: string) {
                 if (appSettings.playerSettings) {
                     mpvPlayerController.applyPlayerPrefsFromBackup(appSettings.playerSettings);
                     restoredAppSettings.playerSettings = mpvPlayerController.getPlayerPrefsForBackup();
+                }
+                if (appSettings.autoPreload) {
+                    preloadController.applyPrefsFromBackup(appSettings.autoPreload);
+                    restoredAppSettings.autoPreload = preloadController.getPrefsForBackup();
                 }
                 if (typeof appSettings.hardwareAcceleration === 'boolean') {
                     writeHardwareAccelerationFlag(userDataPath, appSettings.hardwareAcceleration);

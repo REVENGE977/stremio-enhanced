@@ -19,7 +19,27 @@ import { trayController } from './trayController';
 import { thumbnailController } from './thumbnailController';
 import { isSafeExternalUrl, openExternalUrlOrPlaylist } from './externalPlayerController';
 import { subtitleProxyController } from './subtitleProxyController';
+import { preloadController } from './preloadController';
 import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
+import {
+    AUDIO_MODE_FILTER_LABEL,
+    AudioMode,
+    AudioModeChangeResult,
+    buildAudioModeFilterPlan,
+    parseAudioMode,
+} from '../utils/AudioMode';
+import {
+    clampSubtitleDelay,
+    cleanObservedSubtitleText,
+    isImageSubtitleCodec,
+    parseSubtitleText,
+    SubtitleCue,
+    SubtitleSlot,
+    SubtitleSyncSnapshot,
+    SubtitleTrackSummary,
+} from '../utils/SubtitleSync';
+import { sanitizeSubFont } from '../utils/SubtitleFont';
+import { getSystemFontsFallback } from '../utils/SystemFonts';
 
 const logger = getLogger('MpvPlayerController');
 
@@ -59,6 +79,7 @@ const BOOL_PROPERTIES = new Set([
 const NODE_PROPERTIES = new Set([
     'track-list',
     'video-params',
+    'audio-params',
     'metadata',
 ]);
 
@@ -93,6 +114,8 @@ const MAX_SUB_SCALE = 10;
 const DEFAULT_SUB_SIZE_STEP = 5;
 const MIN_SUB_SIZE_STEP = 1;
 const MAX_SUB_SIZE_STEP = 50;
+const SUB_RING_BUFFER_MAX_CUES = 250;
+const MAX_LOCAL_SUB_FILE_BYTES = 10 * 1024 * 1024;
 
 function parseSubScale(raw: unknown): number | null {
     if (raw === null || raw === undefined || raw === '' || raw === 'default') {
@@ -281,6 +304,7 @@ class MpvPlayerController {
     private windowMinimized = false;
 
     private cachedVideoParams: Record<string, unknown> | null = null;
+    private cachedAudioParams: Record<string, unknown> | null = null;
     private cachedPath: string | null = null;
     private cachedDuration: number | null = null;
     private cachedTimePos: number | null = null;
@@ -291,6 +315,25 @@ class MpvPlayerController {
 
     private videoReadyState = new VideoReadyState();
     private observedProperties = new Set<string>();
+    private registeredMpvObservers = new Set<string>();
+    private readonly internalObservedProperties = new Set<string>([
+        'audio-params',
+        'paused-for-cache',
+        'sub-text',
+        'secondary-sub-text',
+        'sid',
+        'secondary-sid',
+        'mute',
+    ]);
+    private observedSubCues = new Map<number, SubtitleCue[]>();
+    private syncedPrimarySubTrackId: number | null = null;
+    private syncedSecondarySubTrackId: number | null = null;
+    private activeLocalFallback: {
+        originalArgs: string[];
+        localUrl: string;
+        videoId: string;
+        retried: boolean;
+    } | null = null;
     private lastTimePosSentAt = 0;
     private lastTimePosSentVal = -1;
     private lastCacheTimeSentAt = 0;
@@ -309,9 +352,23 @@ class MpvPlayerController {
     private shaderPreset = 'off';
     private frameInterpolationEnabled = false;
     private aspectRatio = 'default';
+    private audioMode: AudioMode = 'off';
+    private appliedAudioFilterSpec: string | null = null;
+    private appliedAudioFilterIsSurround = false;
+    private appliedAudioFilterDetail: string | null = null;
     private subScale: number | null = null;
     private subSizeStep = DEFAULT_SUB_SIZE_STEP;
     private lastStremioSubScale: number | null = null;
+    private subFont: string | null = null;
+    private subFontOverrideAss = false;
+    private initialMpvSubFont: string | null = null;
+    private lastStremioSubFont: string | null = null;
+    private initialMpvSubAssOverride: string | null = null;
+    private lastStremioSubAssOverride: string | null = null;
+    private initialMpvSecondarySubAssOverride: string | null = null;
+    private lastStremioSecondarySubAssOverride: string | null = null;
+    private initialMpvAssStyleOverrides: string[] = [];
+    private assFontOverrideApplied = false;
     private mpvConfigLocation = '';
     private loadfileHasIndexArg = true;
 
@@ -444,9 +501,37 @@ class MpvPlayerController {
                     this.setGlslShaders(shaderPaths);
                 }
             }
+            try {
+                const rawInitFont = this.mpv.getRawProperty('sub-font');
+                this.initialMpvSubFont = typeof rawInitFont === 'string' && rawInitFont.trim().length > 0
+                    ? rawInitFont.trim()
+                    : null;
+                const rawInitAssOverride = this.mpv.getRawProperty('sub-ass-override');
+                this.initialMpvSubAssOverride = typeof rawInitAssOverride === 'string' && rawInitAssOverride.trim().length > 0
+                    ? rawInitAssOverride.trim()
+                    : null;
+                const rawInitSecAssOverride = this.mpv.getRawProperty('secondary-sub-ass-override');
+                this.initialMpvSecondarySubAssOverride = typeof rawInitSecAssOverride === 'string' && rawInitSecAssOverride.trim().length > 0
+                    ? rawInitSecAssOverride.trim()
+                    : null;
+                const rawStyleOverrides = this.mpv.getRawProperty('sub-ass-style-overrides', 'node');
+                this.initialMpvAssStyleOverrides = Array.isArray(rawStyleOverrides)
+                    ? rawStyleOverrides.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+                    : [];
+                this.assFontOverrideApplied = false;
+            } catch {
+                this.initialMpvSubFont = null;
+                this.initialMpvSubAssOverride = null;
+                this.initialMpvSecondarySubAssOverride = null;
+                this.initialMpvAssStyleOverrides = [];
+                this.assFontOverrideApplied = false;
+            }
             this.applyFrameInterpolation(Boolean(configPath));
             this.applyAspectRatio(Boolean(configPath));
             this.applySubScale(false);
+            this.applySubFont(false);
+            this.ensureInternalObservers();
+            this.applyAudioMode();
             const adapterSummary = res.adapterVendorId
                 ? `, adapter=${res.adapterDescription || 'unknown'} (0x${res.adapterVendorId.toString(16)}:0x${(res.adapterDeviceId ?? 0).toString(16)}), crossAdapterBridge=${Boolean(res.crossAdapterBridge)}`
                 : '';
@@ -648,12 +733,22 @@ class MpvPlayerController {
             if (typeof parsed.aspectRatio === 'string') {
                 this.aspectRatio = parsed.aspectRatio;
             }
+            if (parsed.audioMode !== undefined) {
+                this.audioMode = parseAudioMode(parsed.audioMode);
+            }
             const rawSubScale = parsed.subScale !== undefined ? parsed.subScale : parsed['sub-scale'];
             if (rawSubScale !== undefined) {
                 this.subScale = parseSubScale(rawSubScale);
             }
             if (parsed.subSizeStep !== undefined) {
                 this.subSizeStep = parseSubSizeStep(parsed.subSizeStep);
+            }
+            const rawSubFont = parsed.subFont !== undefined ? parsed.subFont : parsed['sub-font'];
+            if (rawSubFont !== undefined) {
+                this.subFont = sanitizeSubFont(rawSubFont);
+            }
+            if (typeof parsed.subFontOverrideAss === 'boolean') {
+                this.subFontOverrideAss = parsed.subFontOverrideAss;
             }
             if (typeof parsed.mpvConfigLocation === 'string') {
                 this.mpvConfigLocation = parsed.mpvConfigLocation.trim();
@@ -674,8 +769,11 @@ class MpvPlayerController {
                         shaderPreset: this.shaderPreset,
                         frameInterpolation: this.frameInterpolationEnabled,
                         aspectRatio: this.aspectRatio,
+                        audioMode: this.audioMode,
                         subScale: this.subScale,
                         subSizeStep: this.subSizeStep,
+                        subFont: this.subFont,
+                        subFontOverrideAss: this.subFontOverrideAss,
                         mpvConfigLocation: this.mpvConfigLocation,
                     },
                     null,
@@ -695,8 +793,11 @@ class MpvPlayerController {
             shaderPreset: this.shaderPreset,
             frameInterpolation: this.frameInterpolationEnabled,
             aspectRatio: this.aspectRatio,
+            audioMode: this.audioMode,
             subScale: this.subScale,
             subSizeStep: this.subSizeStep,
+            subFont: this.subFont,
+            subFontOverrideAss: this.subFontOverrideAss,
             mpvConfigLocation: this.mpvConfigLocation,
         };
     }
@@ -729,12 +830,25 @@ class MpvPlayerController {
             this.aspectRatio = parsed.aspectRatio;
             this.applyAspectRatio();
         }
+        if (parsed.audioMode !== undefined) {
+            this.audioMode = parseAudioMode(parsed.audioMode);
+            this.applyAudioMode();
+        }
         if (parsed.subScale !== undefined) {
             this.subScale = parseSubScale(parsed.subScale);
             this.applySubScale(true);
         }
         if (parsed.subSizeStep !== undefined) {
             this.subSizeStep = parseSubSizeStep(parsed.subSizeStep);
+        }
+        if (parsed.subFont !== undefined) {
+            this.subFont = sanitizeSubFont(parsed.subFont);
+        }
+        if (typeof parsed.subFontOverrideAss === 'boolean') {
+            this.subFontOverrideAss = parsed.subFontOverrideAss;
+        }
+        if (parsed.subFont !== undefined || typeof parsed.subFontOverrideAss === 'boolean') {
+            this.applySubFont(true);
         }
         if (typeof parsed.mpvConfigLocation === 'string') {
             this.mpvConfigLocation = parsed.mpvConfigLocation.trim();
@@ -751,8 +865,11 @@ class MpvPlayerController {
             shaderPresets: ShaderManager.getUiPresets(baseDir),
             frameInterpolation: this.frameInterpolationEnabled,
             aspectRatio: this.aspectRatio,
+            audioMode: this.audioMode,
             subScale: this.subScale,
             subSizeStep: this.subSizeStep,
+            subFont: this.subFont,
+            subFontOverrideAss: this.subFontOverrideAss,
             mpvConfigLocation: this.mpvConfigLocation,
         };
     }
@@ -843,6 +960,481 @@ class MpvPlayerController {
             }
         } catch (err) {
             logger.warn(`Failed to apply sub-scale=${this.subScale}: ${err}`);
+        }
+    }
+
+    private isAssFontOverrideActive(): boolean {
+        return this.subFont !== null && this.subFontOverrideAss;
+    }
+
+    private applySubAssStyleOverridesList(entries: readonly string[]): void {
+        if (!this.mpv || !this.available) return;
+        this.mpv.command('change-list', 'sub-ass-style-overrides', 'clr', '');
+        for (const entry of entries) {
+            if (!entry) continue;
+            // Use 'append' (not 'add') so font names containing commas are never split into separate items.
+            this.mpv.command('change-list', 'sub-ass-style-overrides', 'append', entry);
+        }
+    }
+
+    private applySubAssFontOverride(restoreDefault = false): void {
+        if (!this.mpv || !this.available) return;
+        try {
+            if (this.isAssFontOverrideActive() && this.subFont) {
+                const preserved = this.initialMpvAssStyleOverrides.filter(
+                    (entry) => !/^fontname\s*=/i.test(entry.trim())
+                );
+                this.applySubAssStyleOverridesList([...preserved, `FontName=${this.subFont}`]);
+
+                // sub-ass-style-overrides requires sub-ass-override != 'no'. Promote 'no' -> 'scale'
+                // so FontName takes effect while keeping colors, borders, positioning, and effects intact.
+                const curPrimary = String(this.mpv.getRawProperty('sub-ass-override') ?? '').trim().toLowerCase();
+                if (curPrimary === 'no') {
+                    this.mpv.property('sub-ass-override', 'scale');
+                }
+                const curSecondary = String(this.mpv.getRawProperty('secondary-sub-ass-override') ?? '').trim().toLowerCase();
+                if (curSecondary === 'no') {
+                    this.mpv.property('secondary-sub-ass-override', 'scale');
+                }
+                this.assFontOverrideApplied = true;
+            } else if (this.assFontOverrideApplied || restoreDefault) {
+                if (this.assFontOverrideApplied) {
+                    this.applySubAssStyleOverridesList(this.initialMpvAssStyleOverrides);
+                    const restoredPrimary = this.lastStremioSubAssOverride ?? this.initialMpvSubAssOverride ?? 'scale';
+                    this.mpv.property('sub-ass-override', restoredPrimary);
+                    if (this.lastStremioSecondarySubAssOverride !== null || this.initialMpvSecondarySubAssOverride !== null) {
+                        const restoredSecondary =
+                            this.lastStremioSecondarySubAssOverride ?? this.initialMpvSecondarySubAssOverride ?? 'scale';
+                        this.mpv.property('secondary-sub-ass-override', restoredSecondary);
+                    }
+                    this.assFontOverrideApplied = false;
+                }
+            }
+        } catch (err) {
+            logger.warn(`Failed to apply ASS subtitle font override: ${err}`);
+        }
+    }
+
+    private applySubFont(restoreDefault = false): void {
+        if (!this.mpv || !this.available) return;
+        try {
+            if (this.subFont !== null) {
+                this.mpv.property('sub-font', this.subFont);
+            } else if (restoreDefault) {
+                const fallback = this.lastStremioSubFont ?? this.initialMpvSubFont ?? 'sans-serif';
+                this.mpv.property('sub-font', fallback);
+            }
+        } catch (err) {
+            logger.warn(`Failed to apply sub-font='${this.subFont}': ${err}`);
+        }
+        this.applySubAssFontOverride(restoreDefault);
+    }
+
+    private observeMpvPropertyOnce(name: string): void {
+        if (!this.mpv || !this.available || this.registeredMpvObservers.has(name)) return;
+        this.registeredMpvObservers.add(name);
+        this.mpv.observeProperty(name, observeFormatForProperty(name));
+    }
+
+    private ensureInternalObservers(): void {
+        for (const prop of this.internalObservedProperties) {
+            this.observeMpvPropertyOnce(prop);
+        }
+    }
+
+    private resetMpvObservers(): void {
+        this.observedProperties.clear();
+        this.registeredMpvObservers.clear();
+        if (this.mpv && this.available) {
+            this.mpv.unobserveAll();
+            this.ensureInternalObservers();
+        }
+    }
+
+    private readAudioParamsFromMpv(): Record<string, unknown> | null {
+        if (!this.mpv || !this.available) return null;
+        try {
+            const raw = this.mpv.getRawProperty('audio-params', 'node');
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                this.cachedAudioParams = raw as Record<string, unknown>;
+                return this.cachedAudioParams;
+            }
+        } catch {
+            // Ignore property read errors while idle
+        }
+        return null;
+    }
+
+    private applyAudioMode(): AudioModeChangeResult {
+        if (!this.mpv || !this.available) {
+            const offlinePlan = buildAudioModeFilterPlan(this.audioMode, null);
+            this.appliedAudioFilterDetail = offlinePlan.detail;
+            return { mode: this.audioMode, detail: offlinePlan.detail };
+        }
+
+        if (this.audioMode === 'off') {
+            if (this.appliedAudioFilterSpec !== null) {
+                try {
+                    const rc = this.mpv.command('af', 'remove', `@${AUDIO_MODE_FILTER_LABEL}`);
+                    if (rc < 0) {
+                        logger.warn(`Failed to remove audio mode filter (rc=${rc})`);
+                    }
+                } catch (err) {
+                    logger.warn(`Failed to remove audio mode filter: ${err}`);
+                }
+                this.appliedAudioFilterSpec = null;
+                this.appliedAudioFilterIsSurround = false;
+                this.appliedAudioFilterDetail = null;
+            }
+            return { mode: 'off', detail: null };
+        }
+
+        const audioParams = this.playbackActive
+            ? (this.cachedAudioParams ?? this.readAudioParamsFromMpv())
+            : null;
+        const plan = buildAudioModeFilterPlan(this.audioMode, audioParams);
+
+        if (!plan.filterSpec) {
+            if (this.appliedAudioFilterSpec !== null) {
+                try {
+                    this.mpv.command('af', 'remove', `@${AUDIO_MODE_FILTER_LABEL}`);
+                } catch (err) {
+                    logger.warn(`Failed to remove audio mode filter for passthrough: ${err}`);
+                }
+                this.appliedAudioFilterSpec = null;
+                this.appliedAudioFilterIsSurround = false;
+            }
+            this.appliedAudioFilterDetail = plan.detail;
+            return {
+                mode: this.audioMode,
+                detail: this.appliedAudioFilterDetail,
+            };
+        }
+
+        if (plan.filterSpec !== this.appliedAudioFilterSpec) {
+            try {
+                const rc = this.mpv.command('af', 'pre', plan.filterSpec);
+                if (rc >= 0) {
+                    this.appliedAudioFilterSpec = plan.filterSpec;
+                    this.appliedAudioFilterIsSurround = plan.isSurroundDownmix;
+                    this.appliedAudioFilterDetail = plan.detail;
+                } else {
+                    logger.warn(`Failed to apply audio mode '${this.audioMode}' filter (rc=${rc})`);
+                }
+            } catch (err) {
+                logger.warn(`Failed to apply audio mode '${this.audioMode}': ${err}`);
+            }
+        } else if (plan.filterSpec === this.appliedAudioFilterSpec) {
+            this.appliedAudioFilterIsSurround = plan.isSurroundDownmix;
+            this.appliedAudioFilterDetail = plan.detail;
+        }
+
+        return {
+            mode: this.audioMode,
+            detail: this.appliedAudioFilterDetail,
+        };
+    }
+
+    private resetAudioFilterForTransition(): void {
+        if (!this.mpv || !this.available) return;
+        if (this.audioMode !== 'dialogue' || !this.appliedAudioFilterIsSurround) return;
+
+        const safePlan = buildAudioModeFilterPlan('dialogue', null);
+        if (safePlan.filterSpec && safePlan.filterSpec !== this.appliedAudioFilterSpec) {
+            try {
+                const rc = this.mpv.command('af', 'pre', safePlan.filterSpec);
+                if (rc >= 0) {
+                    this.appliedAudioFilterSpec = safePlan.filterSpec;
+                    this.appliedAudioFilterIsSurround = false;
+                    this.appliedAudioFilterDetail = safePlan.detail;
+                }
+            } catch (err) {
+                logger.warn(`Failed to reset dialogue audio filter for transition: ${err}`);
+            }
+        }
+    }
+
+    private reconcileAudioModeForStream(): void {
+        if (this.audioMode === 'off') return;
+        this.applyAudioMode();
+    }
+
+    private parsePositiveTrackId(raw: unknown): number | null {
+        if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw;
+        if (typeof raw === 'string') {
+            const trimmed = raw.trim();
+            if (/^[1-9]\d*$/.test(trimmed)) return Number(trimmed);
+        }
+        return null;
+    }
+
+    private readMpvNumber(prop: string): number | null {
+        if (!this.mpv || !this.available) return null;
+        try {
+            const raw = this.mpv.getRawProperty(prop);
+            if (raw === null || raw === undefined || raw === '') return null;
+            const num = Number(raw);
+            return Number.isFinite(num) ? num : null;
+        } catch {
+            return null;
+        }
+    }
+
+    private recordObservedSubtitleCue(slot: SubtitleSlot, rawText: unknown): void {
+        if (!this.mpv || !this.available || !this.playbackActive) return;
+        if (typeof rawText !== 'string') return;
+        const cleaned = cleanObservedSubtitleText(rawText);
+        if (!cleaned) return;
+
+        const sidProp = slot === 'secondary' ? 'secondary-sid' : 'sid';
+        const startProp = slot === 'secondary' ? 'secondary-sub-start' : 'sub-start';
+        const endProp = slot === 'secondary' ? 'secondary-sub-end' : 'sub-end';
+        const delayProp = slot === 'secondary' ? 'secondary-sub-delay' : 'sub-delay';
+
+        const trackId = this.parsePositiveTrackId(this.mpv.getRawProperty(sidProp));
+        if (trackId === null) return;
+
+        // mpv's `sub-start` / `secondary-sub-start` report raw native (undelayed) timestamps.
+        let nativeStart = this.readMpvNumber(startProp);
+        if (nativeStart === null) {
+            const nowPos = this.cachedTimePos ?? this.readMpvNumber('time-pos');
+            const delay = this.readMpvNumber(delayProp) ?? 0;
+            if (nowPos === null) return;
+            nativeStart = nowPos - delay;
+        }
+        const rawEnd = this.readMpvNumber(endProp);
+        const nativeEnd = rawEnd !== null && rawEnd >= nativeStart ? rawEnd : nativeStart + 2;
+
+        let list = this.observedSubCues.get(trackId);
+        if (!list) {
+            list = [];
+            this.observedSubCues.set(trackId, list);
+        }
+
+        const normalizedLower = cleaned.toLowerCase();
+        const existing = list.find(
+            (c) => c.text.toLowerCase() === normalizedLower && Math.abs(c.start - nativeStart!) < 0.35
+        );
+        if (existing) {
+            if (nativeEnd > existing.end) existing.end = nativeEnd;
+            return;
+        }
+
+        list.push({ start: nativeStart, end: nativeEnd, text: cleaned });
+        if (list.length > SUB_RING_BUFFER_MAX_CUES) {
+            list.splice(0, list.length - SUB_RING_BUFFER_MAX_CUES);
+        }
+    }
+
+    private buildTrackSummary(rawTrack: Record<string, unknown>): SubtitleTrackSummary | null {
+        const id = this.parsePositiveTrackId(rawTrack.id);
+        if (id === null || rawTrack.type !== 'sub') return null;
+
+        const lang = typeof rawTrack.lang === 'string' && rawTrack.lang.trim() ? rawTrack.lang.trim() : null;
+        const rawTitle = typeof rawTrack.title === 'string' && rawTrack.title.trim() ? rawTrack.title.trim() : null;
+        const codec = typeof rawTrack.codec === 'string' && rawTrack.codec.trim() ? rawTrack.codec.trim() : null;
+        const external = Boolean(rawTrack.external);
+        const isImage = Boolean(rawTrack.image) || isImageSubtitleCodec(codec);
+        const rawExt = typeof rawTrack['external-filename'] === 'string' ? rawTrack['external-filename'].trim() : '';
+        const externalUrl = rawExt ? subtitleProxyController.unwrapUrl(rawExt) : null;
+        const title = rawTitle || (lang ? lang.toUpperCase() : `Track #${id}`);
+
+        return { id, title, lang, codec, external, isImage, externalUrl };
+    }
+
+    private async loadExternalSubtitleText(externalUrl: string): Promise<string | null> {
+        const cached = subtitleProxyController.getCachedSubtitleText(externalUrl);
+        if (cached !== null) return cached;
+
+        if (/^https?:\/\//i.test(externalUrl)) {
+            return subtitleProxyController.fetchSubtitleText(externalUrl);
+        }
+
+        try {
+            if (existsSync(externalUrl)) {
+                const stats = statSync(externalUrl);
+                if (stats.isFile() && stats.size <= MAX_LOCAL_SUB_FILE_BYTES) {
+                    return readFileSync(externalUrl, 'utf8');
+                }
+            }
+        } catch {
+            // Ignore unreadable local subtitle path
+        }
+        return null;
+    }
+
+    public async getSubtitleSyncData(requestedSlot?: SubtitleSlot): Promise<SubtitleSyncSnapshot> {
+        const empty: SubtitleSyncSnapshot = {
+            anchorTimePos: this.cachedTimePos ?? 0,
+            paused: false,
+            activeSlot: 'primary',
+            primaryTrack: null,
+            secondaryTrack: null,
+            primaryDelay: 0,
+            secondaryDelay: 0,
+            currentDelay: 0,
+            source: 'none',
+            cues: [],
+        };
+        if (!this.mpv || !this.available) return empty;
+
+        const anchorTimePos = this.readMpvNumber('time-pos') ?? this.cachedTimePos ?? 0;
+        const rawPause = this.mpv.getRawProperty('pause');
+        const paused = rawPause === true || rawPause === 'yes' || rawPause === 'true';
+        const primarySid = this.parsePositiveTrackId(this.mpv.getRawProperty('sid'));
+        const secondarySid = this.parsePositiveTrackId(this.mpv.getRawProperty('secondary-sid'));
+        const primaryDelay = clampSubtitleDelay(this.readMpvNumber('sub-delay') ?? 0);
+        const secondaryDelay = clampSubtitleDelay(this.readMpvNumber('secondary-sub-delay') ?? 0);
+
+        let rawTrackList = this.mpv.getRawProperty('track-list', 'node');
+        if (typeof rawTrackList === 'string') {
+            try { rawTrackList = JSON.parse(rawTrackList); } catch { rawTrackList = null; }
+        }
+        const subTracks = Array.isArray(rawTrackList)
+            ? rawTrackList
+                .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+                .map((t) => this.buildTrackSummary(t))
+                .filter((t): t is SubtitleTrackSummary => t !== null)
+            : [];
+
+        const primaryTrack = primarySid !== null ? (subTracks.find((t) => t.id === primarySid) ?? null) : null;
+        const secondaryTrack = secondarySid !== null ? (subTracks.find((t) => t.id === secondarySid) ?? null) : null;
+
+        let activeSlot: SubtitleSlot = requestedSlot === 'secondary' ? 'secondary' : 'primary';
+        if (activeSlot === 'secondary' && !secondaryTrack && primaryTrack) {
+            activeSlot = 'primary';
+        } else if (activeSlot === 'primary' && !primaryTrack && secondaryTrack) {
+            activeSlot = 'secondary';
+        }
+
+        const activeTrack = activeSlot === 'secondary' ? secondaryTrack : primaryTrack;
+        const currentDelay = activeSlot === 'secondary' ? secondaryDelay : primaryDelay;
+
+        if (!activeTrack) {
+            return {
+                ...empty,
+                anchorTimePos,
+                paused,
+                activeSlot,
+                primaryTrack,
+                secondaryTrack,
+                primaryDelay,
+                secondaryDelay,
+                currentDelay,
+            };
+        }
+
+        if (activeTrack.isImage) {
+            return {
+                anchorTimePos,
+                paused,
+                activeSlot,
+                primaryTrack,
+                secondaryTrack,
+                primaryDelay,
+                secondaryDelay,
+                currentDelay,
+                source: 'bitmap',
+                cues: [],
+            };
+        }
+
+        // For external subtitles, parse full file for full ±60s / wider-range / search coverage.
+        if (activeTrack.external && activeTrack.externalUrl) {
+            try {
+                const rawText = await this.loadExternalSubtitleText(activeTrack.externalUrl);
+                if (rawText) {
+                    const parsed = parseSubtitleText(rawText);
+                    if (parsed.length > 0) {
+                        return {
+                            anchorTimePos,
+                            paused,
+                            activeSlot,
+                            primaryTrack,
+                            secondaryTrack,
+                            primaryDelay,
+                            secondaryDelay,
+                            currentDelay,
+                            source: 'parsed',
+                            cues: parsed,
+                        };
+                    }
+                }
+            } catch (err) {
+                logger.warn(`Failed to parse external subtitle for sync: ${err}`);
+            }
+        }
+
+        // Graceful fallback for embedded MKV/MP4 tracks (or unfetchable external URLs):
+        // capture the currently visible cue right now in case it wasn't recorded yet, then return ring buffer.
+        const currentTextProp = activeSlot === 'secondary' ? 'secondary-sub-text' : 'sub-text';
+        this.recordObservedSubtitleCue(activeSlot, this.mpv.getRawProperty(currentTextProp));
+
+        const ringCues = (this.observedSubCues.get(activeTrack.id) ?? [])
+            .slice()
+            .sort((a, b) => a.start - b.start || a.end - b.end);
+
+        return {
+            anchorTimePos,
+            paused,
+            activeSlot,
+            primaryTrack,
+            secondaryTrack,
+            primaryDelay,
+            secondaryDelay,
+            currentDelay,
+            source: 'ring-buffer',
+            cues: ringCues,
+        };
+    }
+
+    public applySubtitleDelay(slot: SubtitleSlot, delaySec: number): { ok: boolean; slot: SubtitleSlot; delay: number } {
+        const cleanSlot: SubtitleSlot = slot === 'secondary' ? 'secondary' : 'primary';
+        const clamped = clampSubtitleDelay(delaySec);
+        if (!this.mpv || !this.available) {
+            return { ok: false, slot: cleanSlot, delay: clamped };
+        }
+        const propName = cleanSlot === 'secondary' ? 'secondary-sub-delay' : 'sub-delay';
+        const sidProp = cleanSlot === 'secondary' ? 'secondary-sid' : 'sid';
+        try {
+            const rc = this.mpv.property(propName, clamped);
+            if (rc >= 0) {
+                const activeTrackId = this.parsePositiveTrackId(this.mpv.getRawProperty(sidProp));
+                const nextTracked = clamped !== 0 ? activeTrackId : null;
+                if (cleanSlot === 'secondary') {
+                    this.syncedSecondarySubTrackId = nextTracked;
+                } else {
+                    this.syncedPrimarySubTrackId = nextTracked;
+                }
+            }
+            return { ok: rc >= 0, slot: cleanSlot, delay: clamped };
+        } catch (err) {
+            logger.warn(`Failed to set ${propName}=${clamped}: ${err}`);
+            return { ok: false, slot: cleanSlot, delay: clamped };
+        }
+    }
+
+    private handleSubtitleTrackChange(slot: SubtitleSlot, rawSid: unknown): void {
+        if (!this.mpv || !this.available) return;
+        const nextSid = this.parsePositiveTrackId(rawSid);
+        const syncedTrackId = slot === 'secondary' ? this.syncedSecondarySubTrackId : this.syncedPrimarySubTrackId;
+        if (syncedTrackId === null || nextSid === syncedTrackId) return;
+
+        if (slot === 'secondary') {
+            this.syncedSecondarySubTrackId = null;
+        } else {
+            this.syncedPrimarySubTrackId = null;
+        }
+
+        const delayProp = slot === 'secondary' ? 'secondary-sub-delay' : 'sub-delay';
+        const currentDelay = this.readMpvNumber(delayProp) ?? 0;
+        if (Math.abs(currentDelay) > 0.001) {
+            try {
+                this.mpv.property(delayProp, 0);
+                logger.info(`Auto-reset ${delayProp} to 0 after subtitle track switch (${syncedTrackId} -> ${nextSid ?? 'none'})`);
+            } catch (err) {
+                logger.warn(`Failed to auto-reset ${delayProp} on track switch: ${err}`);
+            }
         }
     }
 
@@ -948,10 +1540,14 @@ class MpvPlayerController {
             }
         }
 
-        const rawAudioParams = mpv.getRawProperty('audio-params', 'node');
-        const ap = rawAudioParams && typeof rawAudioParams === 'object' && !Array.isArray(rawAudioParams)
-            ? rawAudioParams as Record<string, unknown>
-            : null;
+        let ap = this.cachedAudioParams;
+        if (!ap) {
+            const rawAudioParams = mpv.getRawProperty('audio-params', 'node');
+            if (rawAudioParams && typeof rawAudioParams === 'object' && !Array.isArray(rawAudioParams)) {
+                ap = rawAudioParams as Record<string, unknown>;
+                this.cachedAudioParams = ap;
+            }
+        }
 
         let outputWidth: number | null = this.viewportWidth > 0 ? this.viewportWidth : null;
         let outputHeight: number | null = this.viewportHeight > 0 ? this.viewportHeight : null;
@@ -987,6 +1583,9 @@ class MpvPlayerController {
             audioChannels: asStr(ap?.['hr-channels']) ?? asStr(ap?.channels),
             audioSampleRate: asInt(ap?.samplerate),
             audioBitrate: getNum('audio-bitrate'),
+            audioMode: this.audioMode,
+            audioModeDetail: this.appliedAudioFilterDetail,
+            playbackSource: preloadController.getActiveLocalPlaybackKind(),
             droppedFrames: getInt('frame-drop-count'),
             decoderDroppedFrames: getInt('decoder-frame-drop-count'),
             mistimedFrames: getInt('mistimed-frame-count'),
@@ -1020,10 +1619,22 @@ class MpvPlayerController {
 
     private clearCachedStreamStats(): void {
         this.cachedVideoParams = null;
+        this.cachedAudioParams = null;
         this.cachedPath = null;
         this.cachedDuration = null;
         this.cachedTimePos = null;
         this.cachedPausedForCache = null;
+        this.observedSubCues.clear();
+        if (this.mpv && this.available) {
+            if (this.syncedPrimarySubTrackId !== null) {
+                try { this.mpv.property('sub-delay', 0); } catch { /* ignore */ }
+            }
+            if (this.syncedSecondarySubTrackId !== null) {
+                try { this.mpv.property('secondary-sub-delay', 0); } catch { /* ignore */ }
+            }
+        }
+        this.syncedPrimarySubTrackId = null;
+        this.syncedSecondarySubTrackId = null;
     }
 
     private resetSessionState(): void {
@@ -1035,14 +1646,14 @@ class MpvPlayerController {
         this.clearInFlightSubtleFrames();
         this.clearSoftwareFrameInFlight();
         this.videoReadyState.reset();
-        this.observedProperties.clear();
         this.lastTimePosSentAt = 0;
         this.lastTimePosSentVal = -1;
         this.lastCacheTimeSentAt = 0;
         this.lastBufferingStateSentAt = 0;
         this.streamHdrGamma = null;
+        this.resetAudioFilterForTransition();
+        this.resetMpvObservers();
         if (this.mpv && this.available) {
-            this.mpv.unobserveAll();
             this.reconcileHdrMode();
         }
     }
@@ -1062,7 +1673,10 @@ class MpvPlayerController {
         const loadId = this.videoReadyState.beginTransition(false);
         this.playbackActive = false;
         this.pendingMediaUrl = null;
+        this.activeLocalFallback = null;
         this.streamHdrGamma = null;
+        preloadController.onPlaybackStopped();
+        this.resetAudioFilterForTransition();
         this.reconcileHdrMode();
         this.allowDisplaySleep();
         thumbnailController.setSource(null);
@@ -1085,6 +1699,12 @@ class MpvPlayerController {
         this.clearPendingSubCommands();
         this.videoReadyState.reset();
         this.observedProperties.clear();
+        this.registeredMpvObservers.clear();
+        this.observedSubCues.clear();
+        this.cachedAudioParams = null;
+        this.appliedAudioFilterSpec = null;
+        this.appliedAudioFilterIsSurround = false;
+        this.appliedAudioFilterDetail = null;
         this.clearInFlightSubtleFrames();
         this.clearSoftwareFrameInFlight();
         this.allowDisplaySleep();
@@ -1233,6 +1853,10 @@ class MpvPlayerController {
             return this.aspectRatio;
         });
 
+        ipcMain.handle(ENHANCED_API.MPV.SET_AUDIO_MODE, (_event, mode: unknown) => {
+            return this.setAudioMode(mode);
+        });
+
         ipcMain.handle(ENHANCED_API.MPV.SET_SUB_SCALE, (_event, scale: number | null) => {
             this.subScale = parseSubScale(scale);
             this.savePlayerPrefs();
@@ -1244,6 +1868,37 @@ class MpvPlayerController {
             this.subSizeStep = parseSubSizeStep(step);
             this.savePlayerPrefs();
             return this.subSizeStep;
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.SET_SUB_FONT, (_event, rawFont: unknown) => {
+            return this.setSubFont(rawFont);
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.SET_SUB_FONT_OVERRIDE_ASS, (_event, enabled: unknown) => {
+            return this.setSubFontOverrideAss(enabled);
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.GET_SYSTEM_FONTS, () => {
+            return getSystemFontsFallback();
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.GET_SUBTITLE_SYNC_DATA, (_event, slot?: SubtitleSlot) => {
+            return this.getSubtitleSyncData(slot);
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.APPLY_SUBTITLE_DELAY, (_event, slot: SubtitleSlot, delaySec: number) => {
+            return this.applySubtitleDelay(slot, delaySec);
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.FETCH_SUBTITLE_CUES, async (_event, rawUrl: unknown) => {
+            if (typeof rawUrl !== 'string' || !rawUrl.trim()) return [];
+            try {
+                const rawText = await this.loadExternalSubtitleText(rawUrl.trim());
+                return rawText ? parseSubtitleText(rawText) : [];
+            } catch (err) {
+                logger.warn(`Failed to fetch/parse addon subtitle cues: ${err}`);
+                return [];
+            }
         });
 
         ipcMain.handle(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, (_event, location: unknown) => {
@@ -1501,12 +2156,35 @@ class MpvPlayerController {
                     // (which is already in observedProperties). Reset observers only on re-mount so
                     // we never wipe properties observed before 'path'.
                     if (data === 'path' && this.observedProperties.has('path')) {
-                        this.mpv.unobserveAll();
-                        this.observedProperties.clear();
+                        this.resetMpvObservers();
                         this.sendShellEvent('mpv-observers-reset', null);
                     }
+                    const wasObservedByShell = this.observedProperties.has(data);
+                    const alreadyRegistered = this.registeredMpvObservers.has(data);
                     this.observedProperties.add(data);
-                    this.mpv.observeProperty(data, observeFormatForProperty(data));
+                    this.observeMpvPropertyOnce(data);
+                    if (alreadyRegistered && !wasObservedByShell && data === 'audio-params') {
+                        this.sendShellEvent('mpv-prop-change', {
+                            name: 'audio-params',
+                            data: this.cachedAudioParams,
+                        });
+                    } else if (alreadyRegistered && !wasObservedByShell && data === 'paused-for-cache' && this.cachedPausedForCache !== null) {
+                        this.sendShellEvent('mpv-prop-change', {
+                            name: 'paused-for-cache',
+                            data: this.cachedPausedForCache,
+                        });
+                    } else if (alreadyRegistered && !wasObservedByShell && (data === 'sub-text' || data === 'secondary-sub-text')) {
+                        this.sendShellEvent('mpv-prop-change', {
+                            name: data,
+                            data: this.mpv.getRawProperty(data) ?? '',
+                        });
+                    } else if (alreadyRegistered && !wasObservedByShell && data === 'mute') {
+                        const rawMute = this.mpv.getRawProperty('mute', 'string');
+                        this.sendShellEvent('mpv-prop-change', {
+                            name: 'mute',
+                            data: rawMute === 'yes' || rawMute === 'true',
+                        });
+                    }
                 }
                 break;
             }
@@ -1550,24 +2228,47 @@ class MpvPlayerController {
         }
 
         let startedLoadId: number | null = null;
+        let effectiveArgs = cmdArgs;
         if (cmdName === 'loadfile') {
             this.mediaEpoch += 1;
             this.clearPendingSubCommands();
             this.clearCachedStreamStats();
+            this.resetAudioFilterForTransition();
+            this.activeLocalFallback = null;
+
+            const requestedUrl = cmdArgs[0] || '';
+            const localMatch = requestedUrl ? preloadController.resolveLocalPlaybackForLoadfile(requestedUrl) : null;
+            if (localMatch) {
+                effectiveArgs = [localMatch.localUrl, ...cmdArgs.slice(1)];
+                this.activeLocalFallback = {
+                    originalArgs: cmdArgs.slice(),
+                    localUrl: localMatch.localUrl,
+                    videoId: localMatch.videoId,
+                    retried: false,
+                };
+                preloadController.onLocalPlaybackStarted(localMatch);
+                logger.info(`Instant local playback for ${localMatch.videoId} (${localMatch.isPreloadOnly ? 'preloaded cache' : 'downloads library'})`);
+            } else {
+                preloadController.onPlaybackSwitchedToRemote(requestedUrl);
+            }
+
             const loadId = this.videoReadyState.beginTransition(true);
             startedLoadId = loadId;
             this.playbackActive = true;
-            this.pendingMediaUrl = cmdArgs[0] || null;
+            this.pendingMediaUrl = effectiveArgs[0] || null;
             this.streamHdrGamma = null;
             this.reconcileHdrMode();
             this.preventDisplaySleep();
-            thumbnailController.setSource(cmdArgs[0] || null);
+            thumbnailController.setSource(effectiveArgs[0] || null);
             this.emitChaptersUpdate([]);
             this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
         } else if (cmdName === 'stop') {
             this.mediaEpoch += 1;
             this.clearPendingSubCommands();
             this.clearCachedStreamStats();
+            this.resetAudioFilterForTransition();
+            this.activeLocalFallback = null;
+            preloadController.onPlaybackStopped();
             const loadId = this.videoReadyState.beginTransition(false);
             this.playbackActive = false;
             this.pendingMediaUrl = null;
@@ -1579,7 +2280,7 @@ class MpvPlayerController {
             this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
         }
 
-        const rc = this.mpv.command(cmdName, ...cmdArgs);
+        const rc = this.mpv.command(cmdName, ...effectiveArgs);
         if (rc < 0) {
             logger.warn(`mpv command '${cmdName}' failed with rc=${rc}`);
             if (startedLoadId !== null) {
@@ -1639,6 +2340,30 @@ class MpvPlayerController {
             }
         }
 
+        if (name === 'sub-font' && typeof value === 'string' && fromShell) {
+            this.lastStremioSubFont = value;
+            if (this.subFont !== null) {
+                this.mpv.property('sub-font', this.subFont);
+                return;
+            }
+        }
+
+        if (name === 'sub-ass-override' && typeof value === 'string' && fromShell) {
+            this.lastStremioSubAssOverride = value;
+            if (this.isAssFontOverrideActive() && value === 'no') {
+                this.mpv.property('sub-ass-override', 'scale');
+                return;
+            }
+        }
+
+        if (name === 'secondary-sub-ass-override' && typeof value === 'string' && fromShell) {
+            this.lastStremioSecondarySubAssOverride = value;
+            if (this.isAssFontOverrideActive() && value === 'no') {
+                this.mpv.property('secondary-sub-ass-override', 'scale');
+                return;
+            }
+        }
+
         // Prefer zero-copy hardware decoding when Stremio enables HW decoding (avoids 25 MB/frame
         // 4K 10-bit P010 GPU->CPU->GPU readback/upload stalls on integrated GPUs).
         if (name === 'hwdec' && typeof value === 'string') {
@@ -1656,6 +2381,11 @@ class MpvPlayerController {
                 this.mpv.property('hwdec', target);
             }
             return;
+        }
+
+        if (name === 'aid') {
+            this.cachedAudioParams = null;
+            this.resetAudioFilterForTransition();
         }
 
         if (name === 'glsl-shaders') {
@@ -1686,6 +2416,7 @@ class MpvPlayerController {
             case 'file-loaded':
                 this.videoReadyState.fileLoaded();
                 this.playbackActive = true;
+                this.reconcileAudioModeForStream();
                 this.emitChaptersUpdate();
                 break;
 
@@ -1698,15 +2429,40 @@ class MpvPlayerController {
                     this.videoReadyState.requeueCurrentForRedirect();
                     break;
                 }
+                if (
+                    event.reason === 'error' &&
+                    this.activeLocalFallback &&
+                    !this.activeLocalFallback.retried &&
+                    this.mpv
+                ) {
+                    const fallback = this.activeLocalFallback;
+                    fallback.retried = true;
+                    this.activeLocalFallback = null;
+                    preloadController.handleLocalPlaybackError(fallback.videoId);
+                    this.videoReadyState.requeueCurrentForRedirect();
+                    this.pendingMediaUrl = fallback.originalArgs[0] || null;
+                    thumbnailController.setSource(fallback.originalArgs[0] || null);
+                    const retryRc = this.mpv.command('loadfile', ...fallback.originalArgs);
+                    if (retryRc >= 0) {
+                        break;
+                    }
+                }
                 if (this.videoReadyState.hasPendingLoads()) {
                     this.streamHdrGamma = null;
                     this.reconcileHdrMode();
                     break;
                 }
+                if (event.reason === 'eof') {
+                    preloadController.onPlaybackEof();
+                } else {
+                    preloadController.onPlaybackStopped();
+                }
+                this.activeLocalFallback = null;
                 this.playbackActive = false;
                 this.pendingMediaUrl = null;
                 this.clearCachedStreamStats();
                 this.streamHdrGamma = null;
+                this.resetAudioFilterForTransition();
                 this.reconcileHdrMode();
                 this.allowDisplaySleep();
                 thumbnailController.setSource(null);
@@ -1770,11 +2526,36 @@ class MpvPlayerController {
                     this.cachedSpeed = typeof data === 'number' && Number.isFinite(data) ? data : null;
                 } else if (event.name === 'volume') {
                     this.cachedVolume = typeof data === 'number' && Number.isFinite(data) ? data : null;
+                } else if (event.name === 'sub-text' || event.name === 'secondary-sub-text') {
+                    this.recordObservedSubtitleCue(event.name === 'secondary-sub-text' ? 'secondary' : 'primary', data);
+                    if (!this.observedProperties.has(event.name)) {
+                        break;
+                    }
+                } else if (event.name === 'sid' || event.name === 'secondary-sid') {
+                    this.handleSubtitleTrackChange(event.name === 'secondary-sid' ? 'secondary' : 'primary', data);
+                    if (!this.observedProperties.has(event.name)) {
+                        break;
+                    }
                 } else if (event.name === 'paused-for-cache') {
-                    this.cachedPausedForCache = data === true || data === 'yes' || data === 'true';
+                    const isBuffering = data === true || data === 'yes' || data === 'true';
+                    this.cachedPausedForCache = isBuffering;
+                    preloadController.setPlaybackBuffering(isBuffering);
+                    if (!this.observedProperties.has('paused-for-cache')) {
+                        break;
+                    }
                 } else if (event.name === 'seeking' || event.name === 'pause') {
                     // Force next time-pos update immediately after seek or pause toggle.
                     this.lastTimePosSentAt = 0;
+                } else if (event.name === 'audio-params') {
+                    if (data && typeof data === 'object' && !Array.isArray(data)) {
+                        this.cachedAudioParams = data as Record<string, unknown>;
+                        this.reconcileAudioModeForStream();
+                    } else if (!this.playbackActive) {
+                        this.cachedAudioParams = null;
+                    }
+                    if (!this.observedProperties.has('audio-params')) {
+                        break;
+                    }
                 } else if (event.name === 'video-params') {
                     if (data && typeof data === 'object' && !Array.isArray(data)) {
                         this.cachedVideoParams = data as Record<string, unknown>;
@@ -1983,6 +2764,79 @@ class MpvPlayerController {
         if (this.consecutiveGpuErrors >= GPU_ERROR_FALLBACK_THRESHOLD) {
             this.triggerSoftwareFallback(reason);
         }
+    }
+
+    /**
+     * Dev-only diagnostic snapshot consumed exclusively by `testBridgeController`
+     * when launched with `--test-bridge`.
+     */
+    public setAudioMode(mode: unknown): AudioModeChangeResult {
+        this.audioMode = parseAudioMode(mode);
+        this.savePlayerPrefs();
+        return this.applyAudioMode();
+    }
+
+    public setSubFont(rawFont: unknown): string | null {
+        this.subFont = sanitizeSubFont(rawFont);
+        this.savePlayerPrefs();
+        this.applySubFont(true);
+        return this.subFont;
+    }
+
+    public setSubFontOverrideAss(enabled: unknown): boolean {
+        this.subFontOverrideAss = Boolean(enabled);
+        this.savePlayerPrefs();
+        this.applySubAssFontOverride(true);
+        return this.subFontOverrideAss;
+    }
+
+    public getTestDebugSnapshot(): Record<string, unknown> {
+        const readStr = (prop: string): unknown => {
+            if (!this.mpv || !this.available) return null;
+            try { return this.mpv.getRawProperty(prop); } catch { return null; }
+        };
+        const readNode = (prop: string): unknown => {
+            if (!this.mpv || !this.available) return null;
+            try { return this.mpv.getRawProperty(prop, 'node'); } catch { return null; }
+        };
+        return {
+            available: this.available,
+            playbackActive: this.playbackActive,
+            prefs: this.getPlayerPrefs(),
+            audioModeDetail: this.appliedAudioFilterDetail,
+            appliedAudioFilterSpec: this.appliedAudioFilterSpec,
+            assFontOverrideApplied: this.assFontOverrideApplied,
+            mpvProps: {
+                af: readStr('af'),
+                afNode: readNode('af'),
+                'sub-font': readStr('sub-font'),
+                'sub-ass-style-overrides': readNode('sub-ass-style-overrides') ?? readStr('sub-ass-style-overrides'),
+                'sub-ass-override': readStr('sub-ass-override'),
+                'secondary-sub-ass-override': readStr('secondary-sub-ass-override'),
+                'sub-delay': readStr('sub-delay'),
+                'secondary-sub-delay': readStr('secondary-sub-delay'),
+                sid: readStr('sid'),
+                'secondary-sid': readStr('secondary-sid'),
+                aid: readStr('aid'),
+                pause: readStr('pause'),
+                'time-pos': readStr('time-pos'),
+                duration: readStr('duration'),
+                'audio-params': readNode('audio-params'),
+                'track-list': readNode('track-list'),
+            },
+        };
+    }
+
+    /** Dev-only helper used by `--test-bridge` E2E tests to verify custom `mpv.conf` filter preservation. */
+    public testAddRawAfFilter(spec: string): number {
+        if (!this.mpv || !this.available || typeof spec !== 'string' || !spec.trim()) return -1;
+        return this.mpv.command('af', 'add', spec.trim());
+    }
+
+    /** Dev-only helper used by `--test-bridge` E2E tests to remove a synthetic test filter. */
+    public testRemoveRawAfFilter(labelOrSpec: string): number {
+        if (!this.mpv || !this.available || typeof labelOrSpec !== 'string' || !labelOrSpec.trim()) return -1;
+        return this.mpv.command('af', 'remove', labelOrSpec.trim());
     }
 
     private triggerSoftwareFallback(reason: string): void {

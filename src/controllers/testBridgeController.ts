@@ -4,7 +4,10 @@ import { mkdirSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import { app, BrowserWindow, ipcMain } from "electron";
 import { mpvPlayerController } from "./mpvPlayerController";
+import { preloadController } from "./preloadController";
+import { downloadController } from "./downloadController";
 import { trayController } from "./trayController";
+import { parseAudioMode } from "../utils/AudioMode";
 import logger from "../utils/logger";
 
 export const TEST_BRIDGE_IPC = {
@@ -291,6 +294,135 @@ class TestBridgeController {
             writeFileSync(outPath, image.toPNG());
             this.sendJson(res, 200, { ok: true, path: outPath });
             return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/mpv-debug") {
+            const op = typeof body.op === "string" ? body.op : "snapshot";
+            switch (op) {
+                case "snapshot":
+                    this.sendJson(res, 200, { ok: true, result: mpvPlayerController.getTestDebugSnapshot() });
+                    return;
+                case "setAudioMode": {
+                    const mode = parseAudioMode(body.mode);
+                    const result = mpvPlayerController.setAudioMode(mode);
+                    this.sendJson(res, 200, { ok: true, result });
+                    return;
+                }
+                case "addRawAf": {
+                    const rc = mpvPlayerController.testAddRawAfFilter(String(body.spec || ""));
+                    this.sendJson(res, 200, { ok: true, rc });
+                    return;
+                }
+                case "removeRawAf": {
+                    const rc = mpvPlayerController.testRemoveRawAfFilter(String(body.spec || ""));
+                    this.sendJson(res, 200, { ok: true, rc });
+                    return;
+                }
+                case "setSubFont": {
+                    const applied = mpvPlayerController.setSubFont(
+                        typeof body.font === "string" ? body.font : null
+                    );
+                    this.sendJson(res, 200, { ok: true, result: applied });
+                    return;
+                }
+                case "setSubFontOverrideAss": {
+                    const applied = mpvPlayerController.setSubFontOverrideAss(Boolean(body.enabled));
+                    this.sendJson(res, 200, { ok: true, result: applied });
+                    return;
+                }
+                case "getSubtitleSyncData": {
+                    const slot = body.slot === "secondary" ? "secondary" : "primary";
+                    const data = await mpvPlayerController.getSubtitleSyncData(slot);
+                    this.sendJson(res, 200, { ok: true, result: data });
+                    return;
+                }
+                case "applySubtitleDelay": {
+                    const slot = body.slot === "secondary" ? "secondary" : "primary";
+                    const data = mpvPlayerController.applySubtitleDelay(slot, Number(body.delaySec) || 0);
+                    this.sendJson(res, 200, { ok: true, result: data });
+                    return;
+                }
+                default:
+                    this.sendJson(res, 400, { ok: false, error: `Unknown mpv-debug op: ${op}` });
+                    return;
+            }
+        }
+
+        if (req.method === "POST" && url.pathname === "/preload-debug") {
+            const op = typeof body.op === "string" ? body.op : "state";
+            switch (op) {
+                case "state":
+                    this.sendJson(res, 200, {
+                        ok: true,
+                        result: {
+                            prefs: preloadController.getPrefs(),
+                            status: preloadController.getStatus(),
+                            cacheInfo: preloadController.getCacheInfo(),
+                            activeLocalKind: preloadController.getActiveLocalPlaybackKind(),
+                            activeJobs: downloadController.getActivePreloadJobs(),
+                        },
+                    });
+                    return;
+                case "setPrefs":
+                    this.sendJson(res, 200, { ok: true, result: preloadController.setPrefs((body.prefs as any) || {}) });
+                    return;
+                case "updateContext":
+                    preloadController.updateActiveContext((body.context as any) ?? null);
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "sendLoadHint":
+                    preloadController.setLoadHintVideoId(typeof body.videoId === "string" ? body.videoId : null);
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "triggerNext": {
+                    const result = await preloadController.triggerPreloadNext(body.payload as any);
+                    this.sendJson(res, 200, { ok: true, result });
+                    return;
+                }
+                case "resolveLoadfile": {
+                    const match = preloadController.resolveLocalPlaybackForLoadfile(String(body.url || ""));
+                    this.sendJson(res, 200, { ok: true, result: match });
+                    return;
+                }
+                case "onLocalPlaybackStarted":
+                    preloadController.onLocalPlaybackStarted(body.match as any);
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "onPlaybackSwitchedToRemote":
+                    preloadController.onPlaybackSwitchedToRemote(String(body.url || ""));
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "onPlaybackStopped":
+                    preloadController.onPlaybackStopped();
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "onPlaybackEof":
+                    preloadController.onPlaybackEof();
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "markWatched":
+                    preloadController.markVideoWatched(String(body.videoId || ""));
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "setBuffering":
+                    preloadController.setPlaybackBuffering(Boolean(body.buffering));
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "pausePreloadNow":
+                    downloadController.pausePreloadDownloads();
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "resumePreloadNow":
+                    downloadController.resumePreloadDownloads();
+                    this.sendJson(res, 200, { ok: true });
+                    return;
+                case "clearCache":
+                    this.sendJson(res, 200, { ok: true, result: preloadController.clearPreloadCache() });
+                    return;
+                default:
+                    this.sendJson(res, 400, { ok: false, error: `Unknown preload-debug op: ${op}` });
+                    return;
+            }
         }
 
         this.sendJson(res, 404, { ok: false, error: "Not found" });

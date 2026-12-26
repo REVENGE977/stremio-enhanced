@@ -49,8 +49,10 @@ const CONTENT_TYPES: Record<string, string> = {
  */
 class DownloadLibrary {
     private entries: LibraryEntry[] | null = null;
+    private tempFiles = new Map<string, string>();
     private server: http.Server | null = null;
     private baseUrl: Promise<string> | null = null;
+    private resolvedBaseUrl: string | null = null;
 
     private get filePath(): string {
         return join(app.getPath("userData"), "downloads-library.json");
@@ -124,6 +126,57 @@ class DownloadLibrary {
         return items;
     }
 
+    public getBoundServerUrl(): string | null {
+        return this.resolvedBaseUrl;
+    }
+
+    public getByVideoIdSync(videoId: string): LibraryItem | null {
+        if (!videoId || !this.resolvedBaseUrl) return null;
+        const entry = this.available().find(e => e.videoId === videoId);
+        if (!entry) return null;
+        try {
+            const size = statSync(entry.path).size;
+            return { ...entry, size, playUrl: this.fileUrl(this.resolvedBaseUrl, entry) };
+        } catch {
+            return null;
+        }
+    }
+
+    public async getByVideoId(videoId: string): Promise<LibraryItem | null> {
+        if (!videoId) return null;
+        const entry = this.available().find(e => e.videoId === videoId);
+        if (!entry) return null;
+        const base = await this.serverUrl();
+        try {
+            const size = statSync(entry.path).size;
+            return { ...entry, size, playUrl: this.fileUrl(base, entry) };
+        } catch {
+            return null;
+        }
+    }
+
+    public registerTempFile(token: string, filePath: string): void {
+        if (!token || !filePath) return;
+        this.tempFiles.set(token, filePath);
+    }
+
+    public unregisterTempFile(token: string): void {
+        if (!token) return;
+        this.tempFiles.delete(token);
+    }
+
+    public getTempFileUrlSync(token: string, filePath: string): string | null {
+        if (!token || !filePath || !this.resolvedBaseUrl) return null;
+        this.registerTempFile(token, filePath);
+        return `${this.resolvedBaseUrl}/preload/${token}/${encodeURIComponent(basename(filePath))}`;
+    }
+
+    public async getTempFileUrl(token: string, filePath: string): Promise<string> {
+        this.registerTempFile(token, filePath);
+        const base = await this.serverUrl();
+        return `${base}/preload/${token}/${encodeURIComponent(basename(filePath))}`;
+    }
+
     public paths(): Set<string> {
         return new Set(this.load().map(e => e.path));
     }
@@ -163,6 +216,7 @@ class DownloadLibrary {
             this.server = null;
         }
         this.baseUrl = null;
+        this.resolvedBaseUrl = null;
     }
 
     public serverUrl(): Promise<string> {
@@ -185,6 +239,7 @@ class DownloadLibrary {
             srv.listen(0, "127.0.0.1", () => {
                 const { port } = srv.address() as AddressInfo;
                 boundBase = `http://127.0.0.1:${port}`;
+                this.resolvedBaseUrl = boundBase;
                 logger.info(`Serving downloads on ${boundBase}`);
                 resolve(boundBase);
             });
@@ -239,6 +294,17 @@ class DownloadLibrary {
                     behaviorHints: { filename: basename(e.path), bingeGroup: `enhanced-downloads-${e.metaId}` },
                 }));
             return json({ streams });
+        }
+
+        const preload = url.pathname.match(/^\/preload\/([0-9a-f]{32})\//);
+        if (preload) {
+            const tempPath = this.tempFiles.get(preload[1]);
+            if (!tempPath || !existsSync(tempPath)) {
+                res.writeHead(404);
+                return res.end();
+            }
+            this.sendFile(req, res, tempPath);
+            return;
         }
 
         const file = url.pathname.match(/^\/file\/([0-9a-f]{32})\//);

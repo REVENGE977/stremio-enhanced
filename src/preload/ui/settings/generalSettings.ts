@@ -11,6 +11,9 @@ import { externalPlayerAPI } from "../../api/externalPlayer";
 import { alertAPI } from "../../api/alert";
 import { controllerEngine } from "../controller/controllerEngine";
 import { loadControllerConfig } from "../controller/controllerConfig";
+import { setAudioModeState } from "../player/audioControls";
+import { setSubtitleFontState, setSubtitleFontOverrideAssState } from "../player/subtitleFontControl";
+import { setAutoPreloadPrefsState } from "../player/nextEpisodePreloader";
 import { createButton, createSelectOption, createToggleOption } from "../../../components/ui-controls/uiControls";
 
 const logger = getLogger("GeneralSettings");
@@ -141,6 +144,19 @@ function applyImportedPayload(
         }
         if (typeof importedAppSettings.transparency === "boolean") {
             setTransparencyStatusCache(importedAppSettings.transparency);
+        }
+        const playerSettings = importedAppSettings.playerSettings as Record<string, unknown> | undefined;
+        if (playerSettings && typeof playerSettings === "object" && playerSettings.audioMode !== undefined) {
+            setAudioModeState(playerSettings.audioMode);
+        }
+        if (playerSettings && typeof playerSettings === "object" && playerSettings.subFont !== undefined) {
+            setSubtitleFontState(typeof playerSettings.subFont === "string" ? playerSettings.subFont : null);
+        }
+        if (playerSettings && typeof playerSettings === "object" && typeof playerSettings.subFontOverrideAss === "boolean") {
+            setSubtitleFontOverrideAssState(playerSettings.subFontOverrideAss);
+        }
+        if (importedAppSettings.autoPreload && typeof importedAppSettings.autoPreload === "object") {
+            setAutoPreloadPrefsState(importedAppSettings.autoPreload);
         }
     }
 

@@ -523,4 +523,197 @@ export const SETTINGS_STYLES = `
 .enhanced-search-hit {
     animation: enhancedSearchHitPulse 1.8s ease-out;
 }
+.enhanced-option.enhanced-font-option {
+    flex-wrap: wrap;
+    position: relative;
+    overflow: visible !important;
+}
+.enhanced-option.enhanced-font-option.is-font-open {
+    z-index: 40;
+}
+.enhanced-font-controls {
+    flex: 0 1 24rem;
+    min-width: 15rem;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    position: relative;
+    overflow: visible !important;
+}
+.enhanced-font-combobox {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: visible !important;
+}
+.enhanced-font-input {
+    width: 100%;
+    height: 2.5rem;
+    padding: 0 2.15rem 0 0.85rem;
+    border-radius: 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+    font-size: 0.9rem;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.15s, background-color 0.15s;
+}
+.enhanced-font-input:focus {
+    border-color: var(--accent-color, var(--primary-accent-color, #7b5bf5));
+    background: rgba(255, 255, 255, 0.1);
+}
+.enhanced-font-input::placeholder {
+    color: rgba(255, 255, 255, 0.45);
+}
+.enhanced-font-chevron {
+    position: absolute;
+    right: 0.6rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1rem;
+    height: 1rem;
+    color: rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+    transition: transform 0.15s ease;
+}
+.enhanced-font-option.is-font-open .enhanced-font-chevron {
+    transform: translateY(-50%) rotate(180deg);
+}
+.enhanced-font-reset-btn.is-disabled {
+    opacity: 0.42;
+    pointer-events: none;
+}
+.enhanced-font-dropdown {
+    position: fixed !important;
+    inset: auto;
+    right: auto !important;
+    margin: 0 !important;
+    max-height: 310px !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding: 6px !important;
+    box-sizing: border-box !important;
+    border-radius: 12px !important;
+    background: rgba(16, 15, 26, 0.98) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.78) !important;
+    backdrop-filter: blur(16px) !important;
+    z-index: 2147483647 !important;
+    display: none;
+    color: #f4f4f5 !important;
+    scrollbar-width: thin !important;
+    scrollbar-color: rgba(255, 255, 255, 0.24) transparent !important;
+}
+.enhanced-font-dropdown.is-open,
+.enhanced-font-dropdown:popover-open {
+    display: block !important;
+}
+.enhanced-font-dropdown::-webkit-scrollbar {
+    width: 6px;
+}
+.enhanced-font-dropdown::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.24);
+    border-radius: 999px;
+}
+.enhanced-font-group-label {
+    padding: 6px 10px 4px !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.06em !important;
+    text-transform: uppercase !important;
+    color: rgba(255, 255, 255, 0.48) !important;
+    user-select: none !important;
+    overflow: visible !important;
+}
+.enhanced-font-item {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    padding: 8px 10px !important;
+    border-radius: 8px !important;
+    color: #f4f4f5 !important;
+    font-size: 14px !important;
+    line-height: 1.35 !important;
+    cursor: pointer !important;
+    user-select: none !important;
+    overflow: visible !important;
+    transition: background-color 0.1s ease !important;
+}
+.enhanced-font-item:hover,
+.enhanced-font-item.is-highlighted {
+    background: rgba(123, 91, 245, 0.28) !important;
+    color: #ffffff !important;
+}
+.enhanced-font-item.is-selected {
+    background: rgba(123, 91, 245, 0.2) !important;
+}
+.enhanced-font-item-name {
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+.enhanced-font-item-tag {
+    flex: none !important;
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    padding: 2px 7px !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: rgba(255, 255, 255, 0.74) !important;
+    overflow: visible !important;
+}
+.enhanced-font-item.is-selected .enhanced-font-item-tag {
+    background: rgba(123, 91, 245, 0.45) !important;
+    color: #ede9fe !important;
+}
+.enhanced-font-more {
+    text-align: center !important;
+    padding: 8px 10px !important;
+    margin-top: 4px !important;
+    border-radius: 8px !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    color: #c4b5fd !important;
+    background: rgba(123, 91, 245, 0.16) !important;
+    cursor: pointer !important;
+    user-select: none !important;
+    overflow: visible !important;
+}
+.enhanced-font-more:hover {
+    background: rgba(123, 91, 245, 0.28) !important;
+    color: #ffffff !important;
+}
+.enhanced-font-preview {
+    flex: 1 0 100%;
+    margin-top: 0.2rem;
+    padding: 0.65rem 0.95rem;
+    border-radius: 0.6rem;
+    background: linear-gradient(135deg, rgba(10, 10, 16, 0.78), rgba(24, 22, 36, 0.72));
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+.enhanced-font-preview-sample {
+    font-size: 1.04rem;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.85);
+    line-height: 1.35;
+}
+.enhanced-font-preview-badge {
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+    color: rgba(255, 255, 255, 0.75);
+    white-space: nowrap;
+}
 `;

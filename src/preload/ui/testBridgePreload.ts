@@ -6,6 +6,16 @@ import { showPromptModal } from "../../components/prompt-modal/promptModal";
 import { discordTracker } from "./discordTracker";
 import { getMpvPlaybackState } from "./mpvPlaybackState";
 import { getChapters } from "./player/chapterMarkers";
+import { getActiveAudioMode, getActiveAudioModeLabel } from "./player/audioControls";
+import {
+    applySubtitleFont,
+    applySubtitleFontOverrideAss,
+    getCachedSystemFonts,
+    getSubtitleFontOverrideAssState,
+    getSubtitleFontState,
+} from "./player/subtitleFontControl";
+import { closeSubtitleSyncPicker, openSubtitleSyncPicker } from "./player/subtitleSyncControl";
+import { getAutoPreloadPrefsState, getCurrentPreloadStatus } from "./player/nextEpisodePreloader";
 import { checkSettings } from "./settings/settingsInjector";
 import PlaybackState from "../../utils/PlaybackState";
 
@@ -109,6 +119,48 @@ export function setupPreloadTestBridge(): void {
                     case "checkSettings": {
                         checkSettings();
                         reply({ ok: true });
+                        break;
+                    }
+                    case "getAudioModeState": {
+                        reply({
+                            mode: getActiveAudioMode(),
+                            label: getActiveAudioModeLabel(),
+                        });
+                        break;
+                    }
+                    case "getSubtitleFontState": {
+                        const cached = getCachedSystemFonts();
+                        reply({
+                            font: getSubtitleFontState(),
+                            overrideAss: getSubtitleFontOverrideAssState(),
+                            cachedSystemFontsCount: cached ? cached.length : 0,
+                        });
+                        break;
+                    }
+                    case "applySubtitleFont": {
+                        const { font, overrideAss } = req.payload || {};
+                        const appliedFont = font !== undefined ? await applySubtitleFont(font) : getSubtitleFontState();
+                        const appliedAss = typeof overrideAss === "boolean"
+                            ? await applySubtitleFontOverrideAss(overrideAss)
+                            : getSubtitleFontOverrideAssState();
+                        reply({ font: appliedFont, overrideAss: appliedAss });
+                        break;
+                    }
+                    case "getPreloadState": {
+                        reply({
+                            prefs: getAutoPreloadPrefsState(),
+                            status: getCurrentPreloadStatus(),
+                        });
+                        break;
+                    }
+                    case "openSubtitleSyncPicker": {
+                        await openSubtitleSyncPicker(req.payload?.slot);
+                        reply({ opened: true });
+                        break;
+                    }
+                    case "closeSubtitleSyncPicker": {
+                        closeSubtitleSyncPicker(req.payload?.restorePlayback !== false);
+                        reply({ closed: true });
                         break;
                     }
                     default:

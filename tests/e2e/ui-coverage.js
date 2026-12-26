@@ -188,16 +188,18 @@ async function main() {
             return `${initial.cards} registry cards loaded, search("glass") -> ${filtered}`;
         });
 
-        await runStep("6. Enhanced selects & Settings Search jump", async () => {
+        await runStep("6. Enhanced selects, Subtitle Font combobox & Settings Search jump", async () => {
             await api("POST", "/navigate", { hash: "#/settings/enhanced/player" });
             const selectInfo = await waitFor(async () => {
                 const r = await api("POST", "/eval", {
                     code: `(() => {
                         const ar = document.getElementById('aspectratioSelect');
-                        if (!ar) return null;
+                        const subFont = document.getElementById('subfontInput');
+                        if (!ar || !subFont) return null;
                         return {
                             arOptions: ar.options ? ar.options.length : 0,
                             arValue: ar.value,
+                            hasSubFont: Boolean(subFont),
                         };
                     })()`,
                 });
@@ -205,6 +207,23 @@ async function main() {
             }, "Player settings selects", 8000);
 
             assert.ok(selectInfo.arOptions >= 4, `Expected >=4 aspect ratio options, got ${selectInfo.arOptions}`);
+
+            // Focus subtitle font combobox -> verify portal dropdown opens with font options, then close
+            await api("POST", "/eval", {
+                code: `document.getElementById('subfontInput')?.focus(); document.getElementById('subfontInput')?.click(); true;`,
+            });
+            const fontItems = await waitFor(async () => {
+                const r = await api("POST", "/eval", {
+                    code: `(() => {
+                        const dd = document.getElementById('subfontDropdown');
+                        if (!dd) return null;
+                        const count = dd.querySelectorAll('[role="option"], .enhanced-font-item').length;
+                        return count > 0 ? count : null;
+                    })()`,
+                });
+                return r.result;
+            }, "Subtitle font dropdown options", 5000);
+            await api("POST", "/keys", { keyCode: "Escape" });
 
             // Test Settings Search: type "Aspect Ratio" into Stremio's native settings search input
             const searchResult = await api("POST", "/eval", {
@@ -241,7 +260,7 @@ async function main() {
                 searchDetail = `search("Aspect Ratio") -> ${hitCount} hits, jump+highlight ok`;
             }
 
-            return `arOptions=${selectInfo.arOptions}, ${searchDetail}`;
+            return `arOptions=${selectInfo.arOptions}, subFontItems=${fontItems}, ${searchDetail}`;
         });
 
         await runStep("7. TV Series Discord RPC (Exploring -> Watching S1 E1 -> Paused in S1 E1) & chapters check", async () => {

@@ -1,8 +1,10 @@
 import { addShellMessageListener, sendShellMessageToMain } from '../ui/mpvShellBridge';
 import { applyShaderPreset } from '../ui/player/shaderControls';
+import { applyAudioMode, getActiveAudioMode } from '../ui/player/audioControls';
+import { applySubtitleFont, getSubtitleFontState } from '../ui/player/subtitleFontControl';
 import { requestPlaybackStats } from '../ui/player/statsOverlay';
 import { requestThumbnail } from '../ui/player/thumbnailPreview';
-import { PlaybackStats, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
+import { AudioMode, AudioModeChangeResult, PlaybackStats, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
 import {
     isAllowedMpvCommandName,
     isAllowedMpvReadProperty,
@@ -281,6 +283,18 @@ export const pluginPlayerAPI = {
     shell: {
         setShaderPreset(id: string): Promise<boolean> {
             return applyShaderPreset(id);
+        },
+        setAudioMode(mode: AudioMode): Promise<AudioModeChangeResult | null> {
+            return applyAudioMode(mode, { showOsd: true });
+        },
+        getAudioMode(): AudioMode {
+            return getActiveAudioMode();
+        },
+        setSubtitleFont(font: string | null): Promise<string | null> {
+            return applySubtitleFont(font);
+        },
+        getSubtitleFont(): string | null {
+            return getSubtitleFontState();
         },
         getPlaybackStats(): Promise<PlaybackStats | null> {
             return requestPlaybackStats();
