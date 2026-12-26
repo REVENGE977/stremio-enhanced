@@ -195,7 +195,7 @@ Choose your operating system below to download the latest release (**v1.3.2**). 
 > **Not sure which build to choose?**
 > - **Windows:** Pick **Installer** for most PCs. Use **Portable** if you don't want to install it, or **ARM64** if you're on a Snapdragon/ARM laptop.
 > - **macOS:** Most Macs made in 2020 or later use **Apple Silicon** (M1–M4); older Macs use **Intel**. Because the app isn't notarized, see the [FAQ](#-faq) if macOS blocks it on first launch.
-> - **Linux:** **AppImage** runs on most distros without installing (make it executable in file properties or with `chmod +x`). You can pick the **Flatpak** if you prefer it
+> - **Linux:** **AppImage** runs on most distros without installing (make it executable in file properties or with `chmod +x`). You can pick the **Flatpak** if you prefer it as well.
 
 #### Package Managers (Windows)
 
