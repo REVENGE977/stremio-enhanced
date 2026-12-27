@@ -313,7 +313,7 @@ Update has been tested on Windows and Linux.
 - Added a finer **Interface Zoom** slider (5% steps with a Reset button) under General Settings alongside `Ctrl`/`Cmd` + `+`/`-`/`0` zoom shortcuts, fixed Stremio's built-in interface scale slider, and fixed video sizing when zoomed (#157).
 - Fixed Stremio's **Pause on minimize** setting not pausing playback when the window is minimized (#157).
 - Changed streaming server optimization to be on-demand via a new **Optimize Server Settings** button in Streaming Server settings instead of automatically overwriting your server settings on startup (#157).
-- Clicking the system tray icon while the app is open now hides it to the tray (and restores it when hidden or minimized), with a matching **Show / Hide Stremio Enhanced** tray menu option (#157).
+- Clicking the system tray icon while the app is open now hides it to the tray when **Close to system tray** is enabled (and restores/focuses it when hidden, minimized, or when **Close to system tray** is disabled), with a matching tray menu option (#157).
 - Fixed Windows video rendering and hardware acceleration issues.
 - Unified app notifications with Stremio's native notifications and improved UI compatibility with future Stremio Web updates.
 - Improved playback tracking for Discord Rich Presence, saved volume, chapters, thumbnail previews, and external player subtitles.

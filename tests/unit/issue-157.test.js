@@ -420,7 +420,25 @@ test("Issue #157: clicking system tray icon toggles between hiding to tray and s
         assert.equal(visible, false);
         assert.deepEqual(actions, ["hide"]);
 
-        // 5. No window -> calls onShowOrCreate
+        // 5. When Close to system tray is disabled, clicking tray NEVER hides — it focuses/restores instead
+        visible = true;
+        minimized = false;
+        trayController.setCloseToTray(false);
+        assert.equal(menuTemplate[0].label, "Show Stremio Enhanced");
+
+        actions.length = 0;
+        trayInstance.emit("click");
+        assert.equal(visible, true);
+        assert.deepEqual(actions, ["show", "focus"]);
+
+        actions.length = 0;
+        minimized = true;
+        trayInstance.emit("click");
+        assert.equal(minimized, false);
+        assert.equal(visible, true);
+        assert.deepEqual(actions, ["restore", "show", "focus"]);
+
+        // 6. No window -> calls onShowOrCreate
         currentWin = null;
         trayInstance.emit("click");
         assert.equal(createdCount, 1);

@@ -11,6 +11,7 @@ let tray: Tray | null = null;
 let closeToTrayEnabled = true;
 let prefsPath = '';
 let isQuitting = false;
+let refreshTrayMenu: (() => void) | null = null;
 
 export function resolveAppIconPath(): string {
     const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
@@ -60,6 +61,7 @@ export const trayController = {
     setCloseToTray: (enabled: boolean): void => {
         closeToTrayEnabled = Boolean(enabled);
         savePrefs();
+        refreshTrayMenu?.();
         logger.info(`Close to system tray set to: ${closeToTrayEnabled}`);
     },
 
@@ -76,6 +78,7 @@ export const trayController = {
         ipcMain.on(IPC_CHANNELS.SET_CLOSE_TO_TRAY, (_, enabled: boolean) => {
             closeToTrayEnabled = Boolean(enabled);
             savePrefs();
+            refreshTrayMenu?.();
             logger.info(`Close to system tray set to: ${closeToTrayEnabled}`);
         });
 
@@ -151,7 +154,7 @@ export const trayController = {
             const toggleWindow = () => {
                 const win = getMainWindow();
                 if (win && !win.isDestroyed()) {
-                    if (win.isVisible() && !win.isMinimized()) {
+                    if (closeToTrayEnabled && win.isVisible() && !win.isMinimized()) {
                         hideWindow(win);
                     } else {
                         showWindow();
@@ -161,22 +164,26 @@ export const trayController = {
                 }
             };
 
-            const contextMenu = Menu.buildFromTemplate([
-                {
-                    label: 'Show / Hide Stremio Enhanced',
-                    click: toggleWindow,
-                },
-                { type: 'separator' },
-                {
-                    label: 'Quit',
-                    click: () => {
-                        isQuitting = true;
-                        app.quit();
+            refreshTrayMenu = () => {
+                if (!tray) return;
+                const contextMenu = Menu.buildFromTemplate([
+                    {
+                        label: closeToTrayEnabled ? 'Show / Hide Stremio Enhanced' : 'Show Stremio Enhanced',
+                        click: toggleWindow,
                     },
-                },
-            ]);
+                    { type: 'separator' },
+                    {
+                        label: 'Quit',
+                        click: () => {
+                            isQuitting = true;
+                            app.quit();
+                        },
+                    },
+                ]);
+                tray.setContextMenu(contextMenu);
+            };
 
-            tray.setContextMenu(contextMenu);
+            refreshTrayMenu();
 
             tray.on('click', () => {
                 if (process.platform !== 'darwin') {
@@ -191,6 +198,7 @@ export const trayController = {
     },
 
     destroy: (): void => {
+        refreshTrayMenu = null;
         if (tray) {
             tray.destroy();
             tray = null;
