@@ -40,11 +40,21 @@ import {
 } from '../utils/SubtitleSync';
 import { sanitizeSubFont } from '../utils/SubtitleFont';
 import { getSystemFontsFallback } from '../utils/SystemFonts';
+import { interfaceZoom } from '../utils/InterfaceZoom';
 
 const logger = getLogger('MpvPlayerController');
 
 const TRANSPORT_NAME = 'transport';
 const SHELL_PROTOCOL_VERSION = '5.0.27';
+
+// Matches Qt::WindowState bitflags expected by Stremio Web's `win-state-changed` event.
+// Stremio Web (`useShell.ts`) specifically checks `data.state === 9` (MINIMIZED | ACTIVE)
+// to set `windowHidden = true` and trigger `pauseOnMinimize`.
+const WINDOW_STATE_MINIMIZED = 0x01;
+const WINDOW_STATE_MAXIMIZED = 0x02;
+const WINDOW_STATE_FULL_SCREEN = 0x04;
+const WINDOW_STATE_ACTIVE = 0x08;
+const WINDOW_STATE_HIDDEN = WINDOW_STATE_MINIMIZED | WINDOW_STATE_ACTIVE; // 9
 
 const FLOAT_PROPERTIES = new Set([
     'time-pos',
@@ -625,14 +635,19 @@ class MpvPlayerController {
                 visibility: 1,
                 isFullscreen,
             });
+            this.sendWindowStateChanged(win);
         });
         win.on('show', () => {
             this.windowVisible = true;
+            if (!win.isMinimized()) {
+                this.windowMinimized = false;
+            }
             this.sendShellEvent('win-visibility-changed', {
                 visible: true,
                 visibility: 1,
                 isFullscreen: isWindowFullscreen(win),
             });
+            this.sendWindowStateChanged(win);
         });
         win.on('hide', () => {
             this.windowVisible = false;
@@ -641,17 +656,37 @@ class MpvPlayerController {
                 visibility: 0,
                 isFullscreen: false,
             });
+            this.sendWindowStateChanged(win);
         });
         win.on('minimize', () => {
             this.windowMinimized = true;
+            this.sendWindowStateChanged(win);
         });
         win.on('restore', () => {
             this.windowMinimized = false;
+            this.sendWindowStateChanged(win);
+        });
+        win.on('maximize', () => {
+            this.windowMinimized = false;
+            this.sendWindowStateChanged(win);
+        });
+        win.on('unmaximize', () => {
+            this.sendWindowStateChanged(win);
+        });
+        win.on('focus', () => {
+            if (this.windowMinimized && !win.isMinimized()) {
+                this.windowMinimized = false;
+            }
+            this.sendWindowStateChanged(win);
+        });
+        win.on('blur', () => {
+            this.sendWindowStateChanged(win);
         });
 
         win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
             if (isMainFrame && !isInPlace) {
                 this.rendererReady = false;
+                interfaceZoom.onMainFrameNavigation();
                 this.resetSessionState();
                 this.stopPlayback();
             }
@@ -2023,6 +2058,27 @@ class MpvPlayerController {
         }
     }
 
+    private getWindowStateFlags(win: BrowserWindow): number {
+        const minimized = this.windowMinimized || win.isMinimized();
+        if (minimized) {
+            return WINDOW_STATE_HIDDEN;
+        }
+        let state = 0;
+        if (win.isMaximized()) state |= WINDOW_STATE_MAXIMIZED;
+        if (isWindowFullscreen(win)) state |= WINDOW_STATE_FULL_SCREEN;
+        if (this.windowVisible && win.isVisible() && win.isFocused()) {
+            state |= WINDOW_STATE_ACTIVE;
+        }
+        return state;
+    }
+
+    private sendWindowStateChanged(win: BrowserWindow): void {
+        if (!win || win.isDestroyed()) return;
+        this.sendShellEvent('win-state-changed', {
+            state: this.getWindowStateFlags(win),
+        });
+    }
+
     private sendRawShellPayload(payload: object): void {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         mainWindow.webContents.send(ENHANCED_API.MPV.SHELL_IPC_TO_RENDERER, JSON.stringify(payload));
@@ -2059,6 +2115,7 @@ class MpvPlayerController {
                         properties: [
                             [],
                             ['', 'shellVersion', '', SHELL_PROTOCOL_VERSION],
+                            ['', 'nativeInterfaceScale', '', 'true'],
                             ['', 'nativeAssSubtitles', '', 'true'],
                         ],
                         signals: [],
@@ -2084,11 +2141,16 @@ class MpvPlayerController {
                         visibility: visible ? 1 : 0,
                         isFullscreen: isWindowFullscreen(mainWindow),
                     });
+                    this.sendWindowStateChanged(mainWindow);
                 }
                 if (this.pendingDeeplink) {
                     this.sendShellEvent('open-media', this.pendingDeeplink);
                     this.pendingDeeplink = null;
                 }
+                break;
+            }
+            case 'win-set-interface-scale': {
+                interfaceZoom.handleShellInterfaceScale(mainWindow, data?.scale);
                 break;
             }
             case 'quit': {
@@ -2374,6 +2436,11 @@ class MpvPlayerController {
             } else if (process.platform === 'linux') {
                 const target = (value === 'auto-copy' || value === 'auto' || value === 'yes')
                     ? 'vaapi,nvdec,vaapi-copy,nvdec-copy,auto-copy'
+                    : value;
+                this.mpv.property('hwdec', target);
+            } else if (process.platform === 'win32') {
+                const target = (value === 'auto-copy' || value === 'auto' || value === 'yes' || value === 'auto-safe')
+                    ? 'd3d11va,nvdec,d3d11va-copy,nvdec-copy,auto-copy'
                     : value;
                 this.mpv.property('hwdec', target);
             } else {

@@ -23,6 +23,57 @@ export interface StreamingServerStatus {
     stremioServiceInstalled: boolean;
 }
 
+export interface OptimizeServerSettingsResult {
+    ok: boolean;
+    liveApplied: boolean;
+    updatedPaths: string[];
+    error?: string;
+}
+
+const OPTIMIZED_MIN_CACHE_BYTES = 10737418240; // 10 GB
+
+export function buildOptimizedServerPatch(settings: Record<string, any> = {}): Record<string, any> {
+    let targetCache: number | null = OPTIMIZED_MIN_CACHE_BYTES;
+    if (settings.cacheSize === null) {
+        // null means Infinite in Stremio; respect infinite cache
+        targetCache = null;
+    } else if (typeof settings.cacheSize === "number" && Number.isFinite(settings.cacheSize)) {
+        if (settings.cacheSize === 0) {
+            // 0 means No caching in Stremio; respect disabled cache
+            targetCache = 0;
+        } else {
+            // Never shrink cache if user allocated more than 10 GB
+            targetCache = Math.max(settings.cacheSize, OPTIMIZED_MIN_CACHE_BYTES);
+        }
+    }
+
+    return {
+        // Boost connections to discover high-speed seeders faster (default is 35-55)
+        btMaxConnections: Math.max(Number(settings.btMaxConnections) || 0, 200),
+        // Remove default 2.5 MB/s and 3.5 MB/s swarm throttling (100 MB/s soft, 200 MB/s hard)
+        btDownloadSpeedSoftLimit: Math.max(Number(settings.btDownloadSpeedSoftLimit) || 0, 104857600),
+        btDownloadSpeedHardLimit: Math.max(Number(settings.btDownloadSpeedHardLimit) || 0, 209715200),
+        btHandshakeTimeout: settings.btHandshakeTimeout || 20000,
+        btRequestTimeout: settings.btRequestTimeout || 4000,
+        btMinPeersForStable: settings.btMinPeersForStable || 5,
+        // Enable full hardware-accelerated transcoding & 4K support
+        transcodeHardwareAccel: true,
+        transcodeHorsepower: 1.0,
+        transcodeConcurrency: Math.max(Number(settings.transcodeConcurrency) || 0, 2),
+        transcodeTrackConcurrency: Math.max(Number(settings.transcodeTrackConcurrency) || 0, 2),
+        transcodeMaxWidth: Math.max(Number(settings.transcodeMaxWidth) || 0, 3840),
+        transcodeMaxBitRate: settings.transcodeMaxBitRate || 0,
+        cacheSize: targetCache,
+    };
+}
+
+export function buildOptimizedServerSettings(settings: Record<string, any> = {}): Record<string, any> {
+    return {
+        ...settings,
+        ...buildOptimizedServerPatch(settings),
+    };
+}
+
 class StreamingServer {
     private static logger = getLogger("StreamingServer");
     public static latestServerJsUrl: string = "";
@@ -561,34 +612,120 @@ class StreamingServer {
         }
     }
 
-    public static optimizeServerSettings(): void {
-        const targetDirs: string[] = [this.streamingServerDir];
+    private static requestLocalServerSettings(
+        endpoint: string,
+        method: "GET" | "POST",
+        body?: Record<string, any>
+    ): Promise<{ ok: boolean; data?: any }> {
+        return new Promise((resolve) => {
+            try {
+                const payload = body !== undefined ? JSON.stringify(body) : undefined;
+                const url = new URL(endpoint);
+                const req = http.request(
+                    {
+                        hostname: url.hostname,
+                        port: url.port,
+                        path: url.pathname + url.search,
+                        method,
+                        timeout: 3000,
+                        headers: payload !== undefined
+                            ? {
+                                "Content-Type": "application/json",
+                                "Content-Length": Buffer.byteLength(payload),
+                            }
+                            : undefined,
+                    },
+                    (res) => {
+                        let raw = "";
+                        res.setEncoding("utf8");
+                        res.on("data", (chunk) => {
+                            raw += chunk;
+                        });
+                        res.on("end", () => {
+                            const status = res.statusCode ?? 0;
+                            const ok = status >= 200 && status < 300;
+                            if (!ok) {
+                                resolve({ ok: false });
+                                return;
+                            }
+                            try {
+                                resolve({ ok: true, data: raw ? JSON.parse(raw) : {} });
+                            } catch {
+                                resolve({ ok: true, data: {} });
+                            }
+                        });
+                        res.on("error", () => resolve({ ok: false }));
+                    }
+                );
+                req.on("timeout", () => {
+                    req.destroy();
+                    resolve({ ok: false });
+                });
+                req.on("error", () => resolve({ ok: false }));
+                if (payload !== undefined) {
+                    req.write(payload);
+                }
+                req.end();
+            } catch {
+                resolve({ ok: false });
+            }
+        });
+    }
 
-        // Add standard platform-specific Stremio server settings paths
-        if (process.platform === "win32") {
-            const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
-            const localAppData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
-            targetDirs.push(join(appData, "stremio", "stremio-server"));
-            targetDirs.push(join(localAppData, "stremio-server"));
-        } else if (process.platform === "darwin") {
-            targetDirs.push(join(homedir(), "Library", "Application Support", "stremio-server"));
-        } else if (process.platform === "linux") {
-            if (process.env.FLATPAK_ID) {
-                const flatpakServerDir = process.env.APP_PATH || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "stremio-server");
-                targetDirs.push(flatpakServerDir);
-            } else {
-                targetDirs.push(join(homedir(), ".stremio-server"));
-                targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Service", "data", "stremio-server"));
-                targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Stremio", "data", "stremio-server"));
+    public static async optimizeServerSettings(
+        settingsEndpoint = "http://127.0.0.1:11470/settings",
+        customTargetDirs?: string[]
+    ): Promise<OptimizeServerSettingsResult> {
+        let liveApplied = false;
+        const updatedPaths: string[] = [];
+
+        // If the streaming server is currently running, apply settings via its live HTTP API
+        // so changes take effect immediately and persist to its active server-settings.json.
+        const currentLive = await this.requestLocalServerSettings(settingsEndpoint, "GET");
+        if (currentLive.ok) {
+            const liveValues =
+                currentLive.data && typeof currentLive.data.values === "object" && currentLive.data.values !== null
+                    ? currentLive.data.values
+                    : {};
+            const patch = buildOptimizedServerPatch(liveValues);
+            const postRes = await this.requestLocalServerSettings(settingsEndpoint, "POST", patch);
+            if (postRes.ok) {
+                liveApplied = true;
+                this.logger.info(`Applied optimized streaming server settings live via ${settingsEndpoint}`);
+                return { ok: true, liveApplied: true, updatedPaths };
             }
         }
 
+        const targetDirs: string[] = customTargetDirs ? [...customTargetDirs] : [this.streamingServerDir];
+
+        // Add standard platform-specific Stremio server settings paths
+        if (!customTargetDirs) {
+            if (process.platform === "win32") {
+                const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
+                const localAppData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+                targetDirs.push(join(appData, "stremio", "stremio-server"));
+                targetDirs.push(join(localAppData, "stremio-server"));
+            } else if (process.platform === "darwin") {
+                targetDirs.push(join(homedir(), "Library", "Application Support", "stremio-server"));
+            } else if (process.platform === "linux") {
+                if (process.env.FLATPAK_ID) {
+                    const flatpakServerDir = process.env.APP_PATH || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "stremio-server");
+                    targetDirs.push(flatpakServerDir);
+                } else {
+                    targetDirs.push(join(homedir(), ".stremio-server"));
+                    targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Service", "data", "stremio-server"));
+                    targetDirs.push(join(homedir(), ".var", "app", "com.stremio.Stremio", "data", "stremio-server"));
+                }
+            }
+        }
+
+        const seenDirs = new Set<string>();
         for (const dir of targetDirs) {
+            if (seenDirs.has(dir)) continue;
+            seenDirs.add(dir);
             try {
                 if (!existsSync(dir)) {
                     if (dir === this.streamingServerDir) {
-                        mkdirSync(dir, { recursive: true });
-                    } else if (existsSync(join(dir, ".."))) {
                         mkdirSync(dir, { recursive: true });
                     } else {
                         continue;
@@ -606,45 +743,22 @@ class StreamingServer {
                     }
                 }
 
-                // Push limits for fast 4K torrent loading and eliminate buffer bottlenecks
-                const currentCache = typeof settings.cacheSize === "number" ? settings.cacheSize : undefined;
-                let targetCache = 10737418240; // 10 GB default for fast 4K streaming
-                if (currentCache !== undefined) {
-                    if (currentCache === 0) {
-                        // 0 means Unlimited in Stremio; respect unlimited
-                        targetCache = 0;
-                    } else {
-                        // Never shrink cache if user allocated more than 10GB
-                        targetCache = Math.max(currentCache, 10737418240);
-                    }
-                }
-
-                const updatedSettings = {
-                    ...settings,
-                    // Boost connections to discover high-speed seeders faster (default is 35-55)
-                    btMaxConnections: Math.max(Number(settings.btMaxConnections) || 0, 200),
-                    // Remove default 2.5 MB/s and 3.5 MB/s swarm throttling (100 MB/s soft, 200 MB/s hard)
-                    btDownloadSpeedSoftLimit: Math.max(Number(settings.btDownloadSpeedSoftLimit) || 0, 104857600),
-                    btDownloadSpeedHardLimit: Math.max(Number(settings.btDownloadSpeedHardLimit) || 0, 209715200),
-                    btHandshakeTimeout: settings.btHandshakeTimeout || 20000,
-                    btRequestTimeout: settings.btRequestTimeout || 4000,
-                    btMinPeersForStable: settings.btMinPeersForStable || 5,
-                    // Enable full hardware-accelerated transcoding & 4K support
-                    transcodeHardwareAccel: true,
-                    transcodeHorsepower: 1.0,
-                    transcodeConcurrency: Math.max(Number(settings.transcodeConcurrency) || 0, 2),
-                    transcodeTrackConcurrency: Math.max(Number(settings.transcodeTrackConcurrency) || 0, 2),
-                    transcodeMaxWidth: Math.max(Number(settings.transcodeMaxWidth) || 0, 3840),
-                    transcodeMaxBitRate: settings.transcodeMaxBitRate || 0,
-                    cacheSize: targetCache
-                };
-
+                const updatedSettings = buildOptimizedServerSettings(settings);
                 writeFileSync(settingsPath, JSON.stringify(updatedSettings, null, 4), "utf8");
+                updatedPaths.push(settingsPath);
                 this.logger.info(`Optimized streaming server settings in: ${settingsPath}`);
             } catch (err) {
                 this.logger.warn(`Could not optimize server settings in ${dir}: ${err}`);
             }
         }
+
+        const ok = liveApplied || updatedPaths.length > 0;
+        return {
+            ok,
+            liveApplied,
+            updatedPaths,
+            ...(ok ? {} : { error: "Could not update streaming server settings." }),
+        };
     }
 
     public static commitPendingServerVersion(): void {
@@ -692,9 +806,6 @@ class StreamingServer {
         }
 
         this.commitPendingServerVersion();
-
-        // Apply high-performance settings before launching server.js
-        this.optimizeServerSettings();
 
         const ffmpegPath = this.getFFmpegPath();
         const ffprobePath = this.getFFprobePath();

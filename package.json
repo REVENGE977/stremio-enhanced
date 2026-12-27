@@ -93,10 +93,10 @@
 					"target": "portable"
 				}
 			],
-			"extraFiles": [
+			"extraResources": [
 				{
-					"from": "resources/libmpv/win-${arch}/libmpv-2.dll",
-					"to": "libmpv-2.dll"
+					"from": "resources/libmpv/win-${arch}",
+					"to": "libmpv"
 				}
 			]
 		},

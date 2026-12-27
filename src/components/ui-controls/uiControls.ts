@@ -81,6 +81,8 @@ export interface SliderOptionConfig {
     value: number;
     formatValue: (v: number) => string;
     onChange: (v: number) => void;
+    /** When true, updates the label/track live during drag and only invokes onChange on pointer release (`change`). */
+    commitOnRelease?: boolean;
 }
 
 export interface ButtonConfig {
@@ -270,6 +272,16 @@ export function createTextInput(config: TextInputConfig): HTMLInputElement {
     return input;
 }
 
+export function updateSliderProgress(input: HTMLInputElement): void {
+    const min = parseFloat(input.min);
+    const max = parseFloat(input.max);
+    const val = parseFloat(input.value);
+    const pct = Number.isFinite(min) && Number.isFinite(max) && max > min && Number.isFinite(val)
+        ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100))
+        : 0;
+    input.style.setProperty("--slider-progress", `${pct}%`);
+}
+
 export function createSliderOption(config: SliderOptionConfig): HTMLElement {
     injectUiControlStyles();
 
@@ -284,6 +296,7 @@ export function createSliderOption(config: SliderOptionConfig): HTMLElement {
     input.max = String(config.max);
     input.step = String(config.step);
     input.value = String(config.value);
+    updateSliderProgress(input);
 
     const valueEl = document.createElement("span");
     valueEl.id = `${config.id}-value`;
@@ -292,9 +305,21 @@ export function createSliderOption(config: SliderOptionConfig): HTMLElement {
 
     input.addEventListener("input", () => {
         const val = parseFloat(input.value);
+        updateSliderProgress(input);
         valueEl.textContent = config.formatValue(val);
-        config.onChange(val);
+        if (!config.commitOnRelease) {
+            config.onChange(val);
+        }
     });
+
+    if (config.commitOnRelease) {
+        input.addEventListener("change", () => {
+            const val = parseFloat(input.value);
+            updateSliderProgress(input);
+            valueEl.textContent = config.formatValue(val);
+            config.onChange(val);
+        });
+    }
 
     wrap.appendChild(input);
     wrap.appendChild(valueEl);

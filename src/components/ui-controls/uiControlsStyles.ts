@@ -106,9 +106,53 @@ export const UI_CONTROLS_STYLES = `
     gap: 12px;
 }
 .enhanced-slider {
-    width: 140px;
-    accent-color: var(--accent-color, var(--primary-accent-color, #7b5bf5));
+    -webkit-appearance: none;
+    appearance: none;
+    width: 160px;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent !important;
+    overflow: visible !important;
+    outline: none;
     cursor: pointer;
+}
+.enhanced-slider::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(
+        to right,
+        var(--accent-color, var(--primary-accent-color, #7b5bf5)) var(--slider-progress, 0%),
+        rgba(255, 255, 255, 0.22) var(--slider-progress, 0%)
+    );
+}
+.enhanced-slider:hover::-webkit-slider-runnable-track {
+    background: linear-gradient(
+        to right,
+        var(--accent-color, var(--primary-accent-color, #7b5bf5)) var(--slider-progress, 0%),
+        rgba(255, 255, 255, 0.3) var(--slider-progress, 0%)
+    );
+}
+.enhanced-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--accent-color, var(--primary-accent-color, #7b5bf5));
+    border: 2px solid var(--foreground-color-primary, #fff);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.enhanced-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 4px rgba(123, 91, 245, 0.28);
+}
+.enhanced-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px rgba(123, 91, 245, 0.45);
 }
 .enhanced-slider-value {
     min-width: 48px;

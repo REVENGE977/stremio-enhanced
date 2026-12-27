@@ -7,6 +7,7 @@ import StremioService from '../utils/StremioService';
 import { mpvPlayerController } from './mpvPlayerController';
 import { preloadController } from './preloadController';
 import { trayController } from './trayController';
+import { interfaceZoom } from '../utils/InterfaceZoom';
 import { existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync, unlinkSync } from 'fs';
 import { join, resolve, relative, isAbsolute } from 'path';
 
@@ -177,6 +178,25 @@ export function setupServiceController(userDataPath: string) {
         }
     });
 
+    ipcMain.handle(IPC_CHANNELS.SERVER_OPTIMIZE_SETTINGS, async () => {
+        try {
+            return await StreamingServer.optimizeServerSettings();
+        } catch (err) {
+            logger.error(`Failed to optimize streaming server settings: ${err}`);
+            return { ok: false, liveApplied: false, updatedPaths: [], error: (err as Error).message };
+        }
+    });
+
+    ipcMain.handle(IPC_CHANNELS.GET_INTERFACE_ZOOM, (event) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        return interfaceZoom.getZoomPercent(win);
+    });
+
+    ipcMain.handle(IPC_CHANNELS.SET_INTERFACE_ZOOM, (event, percent: unknown) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        return interfaceZoom.setZoomPercent(win, percent, true);
+    });
+
     ipcMain.handle(IPC_CHANNELS.EXPORT_SETTINGS, async (event, payload: { localStorage?: Record<string, unknown>; pluginSettings?: Record<string, unknown> }) => {
         const win = BrowserWindow.fromWebContents(event.sender);
         const saveOptions: Electron.SaveDialogOptions = {
@@ -205,6 +225,7 @@ export function setupServiceController(userDataPath: string) {
                     transparency: existsSync(transparencyFlagPath),
                     closeToTray: trayController.isCloseToTrayEnabled(),
                     autokillService: autokillEnabled,
+                    interfaceZoom: interfaceZoom.getSavedZoomForBackup(),
                 },
             };
             writeFileSync(dialogResult.filePath, JSON.stringify(exportObj, null, 2), 'utf8');
@@ -290,6 +311,12 @@ export function setupServiceController(userDataPath: string) {
                         writeFileSync(flagPath, autokillEnabled ? '1' : '0', 'utf8');
                     } catch { /* ignore */ }
                     restoredAppSettings.autokillService = autokillEnabled;
+                }
+                if (typeof appSettings.interfaceZoom === 'number' && Number.isFinite(appSettings.interfaceZoom)) {
+                    const restoredZoom = interfaceZoom.applyBackupZoom(win, appSettings.interfaceZoom);
+                    if (restoredZoom !== null) {
+                        restoredAppSettings.interfaceZoom = restoredZoom;
+                    }
                 }
             }
 

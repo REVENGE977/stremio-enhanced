@@ -136,7 +136,7 @@ function findFileRecursive(dir, predicate) {
 	return null;
 }
 
-function extract7z(archivePath, outDir) {
+function extractArchive(archivePath, outDir) {
 	const sevenZipCandidates = [
 		'7z',
 		'7za',
@@ -154,7 +154,7 @@ function extract7z(archivePath, outDir) {
 		}
 	}
 
-	// Fallback: modern Windows bsdtar supports .7z archives via libarchive
+	// Fallback: modern Windows bsdtar supports .7z and .zip archives via libarchive
 	const tarRes = spawnSync('tar', ['-xf', archivePath, '-C', outDir], {
 		stdio: 'pipe',
 		encoding: 'utf8',
@@ -163,50 +163,71 @@ function extract7z(archivePath, outDir) {
 		return;
 	}
 
+	// Final fallback for .zip archives on Windows: PowerShell Expand-Archive
+	if (process.platform === 'win32' && /\.zip$/i.test(archivePath)) {
+		const psRes = spawnSync(
+			'powershell',
+			[
+				'-NoProfile',
+				'-NonInteractive',
+				'-Command',
+				`Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${outDir.replace(/'/g, "''")}' -Force`,
+			],
+			{ stdio: 'pipe', encoding: 'utf8' }
+		);
+		if (!psRes.error && psRes.status === 0) {
+			return;
+		}
+	}
+
 	throw new Error(
-		`Failed to extract ${archivePath}. Install 7-Zip (7z) or ensure tar with 7z support is on PATH.\n` +
+		`Failed to extract ${archivePath}. Install 7-Zip (7z) or ensure tar with archive support is on PATH.\n` +
 		`tar stderr: ${tarRes.stderr || tarRes.error?.message || 'unknown'}`
 	);
 }
 
-async function bundleWindows(arch, force) {
-	const outDir = path.join(OUTPUT_BASE, `win-${arch}`);
-	const outDll = path.join(outDir, 'libmpv-2.dll');
+async function bundleWindowsAngle(outDir, arch, force) {
+	const outEgl = path.join(outDir, 'libEGL.dll');
+	const outGles = path.join(outDir, 'libGLESv2.dll');
 
-	if (!force && fs.existsSync(outDll) && fs.statSync(outDll).size > 0) {
-		log(`Windows libmpv-2.dll already bundled at ${outDll} (use --force to re-download).`);
+	if (
+		!force &&
+		fs.existsSync(outEgl) && fs.statSync(outEgl).size > 0 &&
+		fs.existsSync(outGles) && fs.statSync(outGles).size > 0
+	) {
+		log(`Windows ANGLE DLLs already bundled in ${outDir} (use --force to re-download).`);
 		return;
 	}
 
-	// Allow local override via ELECTRON_LIBMPV_PATH if set
-	if (process.env.ELECTRON_LIBMPV_PATH && fs.existsSync(process.env.ELECTRON_LIBMPV_PATH)) {
-		cleanDir(outDir);
-		fs.copyFileSync(process.env.ELECTRON_LIBMPV_PATH, outDll);
-		log(`Copied libmpv-2.dll from ELECTRON_LIBMPV_PATH to ${outDll}`);
-		return;
+	// Allow local override via ELECTRON_ANGLE_DIR if set
+	if (process.env.ELECTRON_ANGLE_DIR) {
+		const localEgl = path.join(process.env.ELECTRON_ANGLE_DIR, 'libEGL.dll');
+		const localGles = path.join(process.env.ELECTRON_ANGLE_DIR, 'libGLESv2.dll');
+		if (fs.existsSync(localEgl) && fs.existsSync(localGles)) {
+			ensureDir(outDir);
+			fs.copyFileSync(localEgl, outEgl);
+			fs.copyFileSync(localGles, outGles);
+			log(`Copied ANGLE DLLs from ELECTRON_ANGLE_DIR to ${outDir}`);
+			return;
+		}
 	}
 
-	log(`Fetching latest zhongfly/mpv-winbuild release for Windows (${arch})...`);
-	const release = await httpsGetJson('https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest');
+	if (arch !== 'x64' && arch !== 'arm64') {
+		throw new Error(`Unsupported Windows architecture for ANGLE: ${arch}`);
+	}
+
+	log(`Fetching latest mmozeiko/build-angle release for Windows (${arch})...`);
+	const release = await httpsGetJson('https://api.github.com/repos/mmozeiko/build-angle/releases/latest');
 	const assets = Array.isArray(release.assets) ? release.assets : [];
 
-	let pattern;
-	if (arch === 'x64') {
-		// Prefer standard x86_64 build (not -v3-) for maximum CPU compatibility
-		pattern = /^mpv-dev-x86_64-(?!v3-).+\.7z$/i;
-	} else if (arch === 'arm64') {
-		pattern = /^mpv-dev-aarch64-.+\.7z$/i;
-	} else {
-		throw new Error(`Unsupported Windows architecture for libmpv: ${arch}`);
-	}
-
+	const pattern = new RegExp(`^angle-${arch}-.+\\.zip$`, 'i');
 	const asset = assets.find((a) => pattern.test(a.name));
 	if (!asset) {
 		const names = assets.map((a) => a.name).join(', ');
-		throw new Error(`Could not find matching mpv-dev .7z asset for win-${arch}. Available: ${names}`);
+		throw new Error(`Could not find matching ANGLE .zip asset for win-${arch}. Available: ${names}`);
 	}
 
-	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stremio-libmpv-win-'));
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stremio-angle-win-'));
 	try {
 		const archivePath = path.join(tmpDir, asset.name);
 		log(`Downloading ${asset.name} (${(asset.size / (1024 * 1024)).toFixed(1)} MB)...`);
@@ -215,19 +236,87 @@ async function bundleWindows(arch, force) {
 		const extractDir = path.join(tmpDir, 'extracted');
 		ensureDir(extractDir);
 		log(`Extracting ${asset.name}...`);
-		extract7z(archivePath, extractDir);
+		extractArchive(archivePath, extractDir);
 
-		const dllPath = findFileRecursive(extractDir, (name) => /^(lib)?mpv-2\.dll$/i.test(name));
-		if (!dllPath) {
-			throw new Error(`libmpv-2.dll was not found inside ${asset.name}`);
+		const eglPath = findFileRecursive(extractDir, (name) => /^libEGL\.dll$/i.test(name));
+		const glesPath = findFileRecursive(extractDir, (name) => /^libGLESv2\.dll$/i.test(name));
+		if (!eglPath || !glesPath) {
+			throw new Error(`libEGL.dll or libGLESv2.dll was not found inside ${asset.name}`);
 		}
 
-		cleanDir(outDir);
-		fs.copyFileSync(dllPath, outDll);
-		log(`Bundled ${outDll} (${(fs.statSync(outDll).size / (1024 * 1024)).toFixed(1)} MB)`);
+		ensureDir(outDir);
+		fs.copyFileSync(eglPath, outEgl);
+		fs.copyFileSync(glesPath, outGles);
+		log(
+			`Bundled ANGLE into ${outDir} (libEGL.dll: ${(fs.statSync(outEgl).size / 1024).toFixed(0)} KB, ` +
+			`libGLESv2.dll: ${(fs.statSync(outGles).size / (1024 * 1024)).toFixed(1)} MB)`
+		);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
+}
+
+async function bundleWindows(arch, force) {
+	const outDir = path.join(OUTPUT_BASE, `win-${arch}`);
+	const outDll = path.join(outDir, 'libmpv-2.dll');
+
+	if (force) {
+		cleanDir(outDir);
+	} else {
+		ensureDir(outDir);
+	}
+
+	if (!force && fs.existsSync(outDll) && fs.statSync(outDll).size > 0) {
+		log(`Windows libmpv-2.dll already bundled at ${outDll} (use --force to re-download).`);
+	} else if (process.env.ELECTRON_LIBMPV_PATH && fs.existsSync(process.env.ELECTRON_LIBMPV_PATH)) {
+		// Allow local override via ELECTRON_LIBMPV_PATH if set
+		fs.copyFileSync(process.env.ELECTRON_LIBMPV_PATH, outDll);
+		log(`Copied libmpv-2.dll from ELECTRON_LIBMPV_PATH to ${outDll}`);
+	} else {
+		log(`Fetching latest zhongfly/mpv-winbuild release for Windows (${arch})...`);
+		const release = await httpsGetJson('https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest');
+		const assets = Array.isArray(release.assets) ? release.assets : [];
+
+		let pattern;
+		if (arch === 'x64') {
+			// Prefer standard x86_64 build (not -v3-) for maximum CPU compatibility
+			pattern = /^mpv-dev-x86_64-(?!v3-).+\.7z$/i;
+		} else if (arch === 'arm64') {
+			pattern = /^mpv-dev-aarch64-.+\.7z$/i;
+		} else {
+			throw new Error(`Unsupported Windows architecture for libmpv: ${arch}`);
+		}
+
+		const asset = assets.find((a) => pattern.test(a.name));
+		if (!asset) {
+			const names = assets.map((a) => a.name).join(', ');
+			throw new Error(`Could not find matching mpv-dev .7z asset for win-${arch}. Available: ${names}`);
+		}
+
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stremio-libmpv-win-'));
+		try {
+			const archivePath = path.join(tmpDir, asset.name);
+			log(`Downloading ${asset.name} (${(asset.size / (1024 * 1024)).toFixed(1)} MB)...`);
+			await downloadFile(asset.browser_download_url, archivePath);
+
+			const extractDir = path.join(tmpDir, 'extracted');
+			ensureDir(extractDir);
+			log(`Extracting ${asset.name}...`);
+			extractArchive(archivePath, extractDir);
+
+			const dllPath = findFileRecursive(extractDir, (name) => /^(lib)?mpv-2\.dll$/i.test(name));
+			if (!dllPath) {
+				throw new Error(`libmpv-2.dll was not found inside ${asset.name}`);
+			}
+
+			fs.copyFileSync(dllPath, outDll);
+			log(`Bundled ${outDll} (${(fs.statSync(outDll).size / (1024 * 1024)).toFixed(1)} MB)`);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	}
+
+	await bundleWindowsAngle(outDir, arch, force);
 }
 
 function getMachOArchs(filePath) {

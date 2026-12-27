@@ -14,9 +14,10 @@ import { loadControllerConfig } from "../controller/controllerConfig";
 import { setAudioModeState } from "../player/audioControls";
 import { setSubtitleFontState, setSubtitleFontOverrideAssState } from "../player/subtitleFontControl";
 import { setAutoPreloadPrefsState } from "../player/nextEpisodePreloader";
-import { createButton, createSelectOption, createToggleOption } from "../../../components/ui-controls/uiControls";
+import { createButton, createSelectOption, createSliderOption, createToggleOption, updateSliderProgress } from "../../../components/ui-controls/uiControls";
 
 const logger = getLogger("GeneralSettings");
+let zoomListenerBound = false;
 
 const BACKUP_STORAGE_KEYS: readonly string[] = [
     STORAGE_KEYS.ENABLED_PLUGINS,
@@ -191,6 +192,16 @@ function applyImportedPayload(
     if (typeof importedAppSettings?.hardwareAcceleration === "boolean") {
         syncToggleElement("hardwareAcceleration", importedAppSettings.hardwareAcceleration);
     }
+    if (typeof importedAppSettings?.interfaceZoom === "number" && Number.isFinite(importedAppSettings.interfaceZoom)) {
+        const zoomInput = document.getElementById("interfaceZoomSlider") as HTMLInputElement | null;
+        const zoomValEl = document.getElementById("interfaceZoomSlider-value");
+        const rounded = Math.round(importedAppSettings.interfaceZoom);
+        if (zoomInput) {
+            zoomInput.value = String(rounded);
+            updateSliderProgress(zoomInput);
+        }
+        if (zoomValEl) zoomValEl.textContent = `${rounded}%`;
+    }
 
     const extPlayer = (localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER) ?? "disabled") as ExternalPlayer;
     const dropdown = document.getElementById("external-player-dropdown") as HTMLSelectElement | null;
@@ -340,6 +351,53 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
         },
     });
     category.appendChild(hwAccelRow);
+
+    // Interface Zoom (fine-grained 5% control, synced with Ctrl + =/-/0 and persisted across restarts)
+    const syncZoomSliderUI = (percent: number) => {
+        const rounded = Math.max(50, Math.min(200, Math.round(percent)));
+        const sliderEl = document.getElementById("interfaceZoomSlider") as HTMLInputElement | null;
+        const valEl = document.getElementById("interfaceZoomSlider-value");
+        if (sliderEl) {
+            sliderEl.value = String(rounded);
+            updateSliderProgress(sliderEl);
+        }
+        if (valEl) valEl.textContent = `${rounded}%`;
+    };
+
+    const interfaceZoomRow = createSliderOption({
+        id: "interfaceZoomSlider",
+        label: "Interface Zoom",
+        description: "Fine-tune UI zoom in 5% steps (50%–200%). Use Ctrl + = / - for 10% steps or Ctrl + 0 to reset. Persists across restarts.",
+        min: 50,
+        max: 200,
+        step: 5,
+        value: 100,
+        formatValue: (v) => `${Math.round(v)}%`,
+        commitOnRelease: true,
+        onChange: (val) => {
+            void ipcRenderer.invoke(IPC_CHANNELS.SET_INTERFACE_ZOOM, Math.round(val));
+        },
+    });
+    const resetZoomBtn = createButton({
+        id: "resetInterfaceZoomBtn",
+        label: "Reset",
+        title: "Reset Interface Zoom to 100%",
+        onClick: () => {
+            syncZoomSliderUI(100);
+            void ipcRenderer.invoke(IPC_CHANNELS.SET_INTERFACE_ZOOM, 100);
+        },
+    });
+    interfaceZoomRow.querySelector(".enhanced-slider-wrap")?.appendChild(resetZoomBtn);
+    category.appendChild(interfaceZoomRow);
+
+    if (!zoomListenerBound) {
+        zoomListenerBound = true;
+        ipcRenderer.on(IPC_CHANNELS.INTERFACE_ZOOM_CHANGED, (_event, percent: number) => {
+            if (typeof percent === "number" && Number.isFinite(percent)) {
+                syncZoomSliderUI(percent);
+            }
+        });
+    }
 
     // External Player
     const { row: externalPlayerOption, select: dropdown } = createSelectOption({
@@ -493,9 +551,13 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
         ipcRenderer.invoke(IPC_CHANNELS.GET_CLOSE_TO_TRAY).catch(() => true),
         getTransparencyStatus().catch(() => false),
         gpuRendererAPI.getHardwareAcceleration().catch(() => true),
-    ]).then(([closeToTray, transparencyEnabled, hwAccelEnabled]) => {
+        ipcRenderer.invoke(IPC_CHANNELS.GET_INTERFACE_ZOOM).catch(() => 100),
+    ]).then(([closeToTray, transparencyEnabled, hwAccelEnabled, zoomPercent]) => {
         setTrayChecked(Boolean(closeToTray));
         setTransparencyChecked(Boolean(transparencyEnabled));
         setHwAccelChecked(Boolean(hwAccelEnabled));
+        if (typeof zoomPercent === "number" && Number.isFinite(zoomPercent)) {
+            syncZoomSliderUI(zoomPercent);
+        }
     }).catch(() => {});
 }

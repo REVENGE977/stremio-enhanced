@@ -113,6 +113,9 @@ export const IPC_CHANNELS = {
     FULLSCREEN_CHANGED: 'fullscreen-changed',
     GET_HARDWARE_ACCELERATION: 'get-hardware-acceleration',
     SET_HARDWARE_ACCELERATION: 'set-hardware-acceleration',
+    GET_INTERFACE_ZOOM: 'get-interface-zoom',
+    SET_INTERFACE_ZOOM: 'set-interface-zoom',
+    INTERFACE_ZOOM_CHANGED: 'interface-zoom-changed',
     LAUNCH_EXTERNAL_PLAYER: 'launch-external-player',
     GET_EXTERNAL_PLAYER_PATHS: 'get-external-player-paths',
     ENQUEUE_DOWNLOADS: 'enqueue-downloads',
@@ -152,6 +155,7 @@ export const IPC_CHANNELS = {
     SERVER_CHECK_LATEST: 'server-check-latest',
     SERVER_PREPARE_UPDATE: 'server-prepare-update',
     SERVER_SKIP_VERSION: 'server-skip-version',
+    SERVER_OPTIMIZE_SETTINGS: 'server-optimize-settings',
     EXPORT_SETTINGS: 'export-settings',
     IMPORT_SETTINGS: 'import-settings',
 } as const;

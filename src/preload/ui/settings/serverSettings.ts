@@ -5,7 +5,7 @@ import { getLogger } from "../../../utils/logger";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
 import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 import { reloadServer } from "../../setup/initialization";
-import type { StreamingServerStatus } from "../../../utils/StreamingServer";
+import type { OptimizeServerSettingsResult, StreamingServerStatus } from "../../../utils/StreamingServer";
 
 const logger = getLogger("ServerSettings");
 
@@ -37,6 +37,10 @@ async function startStreamingServer(): Promise<{ ok: boolean; error?: string }> 
 
 async function fetchLatestServerVersion(): Promise<{ version: string; downloadUrl: string } | null> {
     return ipcRenderer.invoke(IPC_CHANNELS.SERVER_CHECK_LATEST) as Promise<{ version: string; downloadUrl: string } | null>;
+}
+
+async function optimizeStreamingServerSettings(): Promise<OptimizeServerSettingsResult> {
+    return ipcRenderer.invoke(IPC_CHANNELS.SERVER_OPTIMIZE_SETTINGS) as Promise<OptimizeServerSettingsResult>;
 }
 
 async function showMissingServerInstructions(
@@ -325,6 +329,74 @@ export function buildServerCategoryContent(category: HTMLElement): void {
         });
     });
 
+    // Optimize streaming server settings (on-demand button so user settings are never automatically overwritten)
+    const optimizeOption = document.createElement("div");
+    optimizeOption.className = CLASSES.OPTION;
+    optimizeOption.style.marginTop = "0.75rem";
+
+    const optimizeHeading = document.createElement("div");
+    optimizeHeading.className = "enhanced-option-heading";
+    const optimizeLabel = document.createElement("div");
+    optimizeLabel.className = "enhanced-option-label";
+    optimizeLabel.textContent = "Optimize Server Settings";
+    const optimizeDesc = document.createElement("div");
+    optimizeDesc.className = "enhanced-option-description";
+    optimizeDesc.textContent =
+        "Applies high-performance streaming server defaults (200 max BitTorrent connections, higher download speed limits, 10 GB minimum cache size, and 4K hardware transcoding) for faster stream loading. Only runs when clicked and will not overwrite your cache size or other server settings on restart.";
+    optimizeHeading.appendChild(optimizeLabel);
+    optimizeHeading.appendChild(optimizeDesc);
+
+    const optimizeContent = document.createElement("div");
+    optimizeContent.className = CLASSES.CONTENT;
+
+    const optimizeServerBtn = createButton({
+        id: "optimizeserversettingsBtn",
+        label: "Optimize Server Settings",
+        title: "Apply high-performance streaming server settings",
+    });
+
+    optimizeServerBtn.addEventListener("click", async () => {
+        optimizeServerBtn.style.pointerEvents = "none";
+        optimizeServerBtn.textContent = "Optimizing...";
+        try {
+            const res = await optimizeStreamingServerSettings();
+            if (res?.ok) {
+                if (res.liveApplied) {
+                    reloadServer();
+                }
+                showToast(
+                    "server-optimized",
+                    "Server Settings Optimized",
+                    res.liveApplied
+                        ? "High-performance streaming server settings have been applied."
+                        : "High-performance streaming server settings saved. They will take effect the next time the streaming server starts.",
+                    "success"
+                );
+            } else {
+                showToast(
+                    "server-optimize-err",
+                    "Optimization Failed",
+                    res?.error || "Could not optimize streaming server settings.",
+                    "fail"
+                );
+            }
+        } catch (err) {
+            showToast(
+                "server-optimize-err",
+                "Optimization Failed",
+                (err as Error).message || "Could not optimize streaming server settings.",
+                "fail"
+            );
+        } finally {
+            optimizeServerBtn.style.pointerEvents = "";
+            optimizeServerBtn.textContent = "Optimize Server Settings";
+        }
+    });
+
+    optimizeContent.appendChild(optimizeServerBtn);
+    optimizeOption.appendChild(optimizeHeading);
+    optimizeOption.appendChild(optimizeContent);
+
     // Kill Stremio Service on exit toggle
     const autokillInitial = localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false";
     const { row: autokillOption } = createToggleOption({
@@ -342,6 +414,7 @@ export function buildServerCategoryContent(category: HTMLElement): void {
 
     category.appendChild(optionRow);
     category.appendChild(serverStatusInfo);
+    category.appendChild(optimizeOption);
     category.appendChild(autokillOption);
 
     getServerStatus().then(renderServerInfo).catch((err) => {

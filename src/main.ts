@@ -14,6 +14,7 @@ import StreamingServer from "./utils/StreamingServer";
 import Helpers from "./utils/Helpers";
 import StremioService from "./utils/StremioService";
 import { WindowStateManager } from "./utils/WindowState";
+import { interfaceZoom } from "./utils/InterfaceZoom";
 import { configureWindowFullscreen, isWindowFullscreen, setWindowFullscreen } from "./utils/WindowFullscreen";
 import { setupPluginSettingsAPI } from "./controllers/api/SettingsApiController";
 import { setupPluginAlertAPI } from "./controllers/api/AlertApiController";
@@ -84,6 +85,14 @@ if (!gotLock) {
     });
 }
 
+function handleInterfaceZoomAction(
+    target: BrowserWindow | null | undefined,
+    action: "increase" | "decrease" | "reset"
+): void {
+    if (!target || target.isDestroyed()) return;
+    interfaceZoom.stepZoom(target, action);
+}
+
 function setupMacApplicationMenu(): void {
     if (process.platform !== "darwin") return;
 
@@ -130,9 +139,21 @@ function setupMacApplicationMenu(): void {
                 { role: "forceReload" },
                 { role: "toggleDevTools" },
                 { type: "separator" },
-                { role: "resetZoom" },
-                { role: "zoomIn" },
-                { role: "zoomOut" },
+                {
+                    label: "Actual Size",
+                    accelerator: "Command+0",
+                    click: () => handleInterfaceZoomAction(BrowserWindow.getFocusedWindow() ?? mainWindow, "reset"),
+                },
+                {
+                    label: "Zoom In",
+                    accelerator: "Command+Plus",
+                    click: () => handleInterfaceZoomAction(BrowserWindow.getFocusedWindow() ?? mainWindow, "increase"),
+                },
+                {
+                    label: "Zoom Out",
+                    accelerator: "Command+-",
+                    click: () => handleInterfaceZoomAction(BrowserWindow.getFocusedWindow() ?? mainWindow, "decrease"),
+                },
                 { type: "separator" },
                 {
                     label: "Toggle Full Screen",
@@ -211,6 +232,12 @@ async function createWindow() {
     testBridgeController.attachWindow(mainWindow);
     mainWindow.loadURL(URLS.STREMIO_WEB);
 
+    mainWindow.webContents.on('did-finish-load', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            interfaceZoom.applySavedZoomOnLoad(mainWindow);
+        }
+    });
+
     if (transparencyEnabled) {
         attachWindowControls(mainWindow);
 
@@ -277,7 +304,6 @@ async function createWindow() {
 
 // Use Stremio Service for streaming
 async function useStremioService() {
-    StreamingServer.optimizeServerSettings();
     if (await StremioService.isServiceInstalled()) {
         logger.info("Found installation of Stremio Service.");
         await StremioService.start();
@@ -347,6 +373,7 @@ app.on("ready", async () => {
 
     // Start local subtitle encoding proxy before creating the window or mpv commands.
     await subtitleProxyController.start();
+    interfaceZoom.init(userDataPath);
 
     // Initialize embedded libmpv & IPC BEFORE creating the BrowserWindow so preload detects ShellVideo immediately.
     await mpvPlayerController.init(userDataPath);
@@ -593,13 +620,20 @@ app.on('browser-window-created', (_, window) => {
                 event.preventDefault();
                 break;
 
-            // Implements zooming in/out using shortcuts (Ctrl + =, Ctrl + -)
-            case input.control && input.key === '=' && input.type === 'keyDown':
-                if (mainWindow) mainWindow.webContents.zoomFactor += 0.1;
+            // Fine-grained persistent zoom shortcuts (Ctrl + =/+, Ctrl + -, Ctrl + 0)
+            case input.control && !input.alt && !input.meta && input.type === 'keyDown' &&
+                (input.key === '=' || input.key === '+' || input.code === 'Equal' || input.code === 'NumpadAdd'):
+                handleInterfaceZoomAction(window, 'increase');
                 event.preventDefault();
                 break;
-            case input.control && input.key === '-' && input.type === 'keyDown':
-                if (mainWindow) mainWindow.webContents.zoomFactor -= 0.1;
+            case input.control && !input.alt && !input.meta && input.type === 'keyDown' &&
+                (input.key === '-' || input.key === '_' || input.code === 'Minus' || input.code === 'NumpadSubtract'):
+                handleInterfaceZoomAction(window, 'decrease');
+                event.preventDefault();
+                break;
+            case input.control && !input.alt && !input.meta && input.type === 'keyDown' &&
+                (input.key === '0' || input.code === 'Digit0' || input.code === 'Numpad0'):
+                handleInterfaceZoomAction(window, 'reset');
                 event.preventDefault();
                 break;
 
