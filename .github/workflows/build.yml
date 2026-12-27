@@ -88,20 +88,20 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '23.x'
 
       - name: Install Python to fix node-gyp issues
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
       - name: Cache npm cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.npm
           key: ${{ runner.os }}-${{ matrix.arch }}-npm-${{ hashFiles('**/package-lock.json') }}
@@ -110,7 +110,7 @@ jobs:
 
       - name: Cache Node.js modules
         id: cache-node-modules
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: node_modules
           key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.arch }}-node-modules-v3-${{ hashFiles('**/package-lock.json') }}
@@ -359,7 +359,7 @@ jobs:
           mv prepared-artifacts/* release-artifacts/
 
       - name: Upload setup files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: setup-files-${{ matrix.target }}-${{ matrix.arch }}
           path: |
@@ -370,7 +370,7 @@ jobs:
             release-artifacts/*.snap
 
       - name: Upload unpacked folders (zipped)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unpacked-folders-${{ matrix.target }}-${{ matrix.arch }}
           path: release-artifacts/*.zip
@@ -391,20 +391,20 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '23.x'
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
       - name: Cache npm cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.npm
           key: ${{ runner.os }}-${{ matrix.arch }}-npm-${{ hashFiles('**/package-lock.json') }}
@@ -413,7 +413,7 @@ jobs:
 
       - name: Cache Node.js modules
         id: cache-node-modules
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: node_modules
           key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.arch }}-node-modules-v3-${{ hashFiles('**/package-lock.json') }}
@@ -447,7 +447,7 @@ jobs:
         run: bash ./scripts/build-flatpak.sh --arch ${{ matrix.arch }} --skip-electron-build --lint
 
       - name: Upload Flatpak bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stremio-enhanced-flatpak-${{ matrix.flatpak_arch }}
           path: release-builds/*.flatpak
@@ -466,7 +466,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           token: ${{ secrets.GH_PAT }}
 
@@ -512,7 +512,7 @@ jobs:
           fi
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-artifacts
 
@@ -580,7 +580,7 @@ jobs:
           '
 
       - name: Upload GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG_NAME }}
           name: ${{ env.RELEASE_NAME }}

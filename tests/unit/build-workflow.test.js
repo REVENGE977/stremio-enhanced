@@ -183,3 +183,39 @@ test("build.yml changelog extraction handles subheadings, fenced code blocks, CR
         fs.rmSync(fixtureDir, { recursive: true, force: true });
     }
 });
+
+test("build.yml uses Node 24-compatible major versions for all GitHub Actions", () => {
+    const workflow = loadWorkflow();
+    const minMajorByAction = {
+        "actions/checkout": 5,
+        "actions/setup-node": 5,
+        "actions/setup-python": 6,
+        "actions/cache": 5,
+        "actions/upload-artifact": 6,
+        "actions/download-artifact": 7,
+        "softprops/action-gh-release": 3,
+    };
+
+    const usesEntries = [];
+    for (const [jobName, job] of Object.entries(workflow.jobs || {})) {
+        for (const step of job.steps || []) {
+            if (typeof step.uses === "string") {
+                usesEntries.push({ jobName, uses: step.uses });
+            }
+        }
+    }
+
+    assert.ok(usesEntries.length > 0, "workflow should contain action steps");
+    for (const { jobName, uses } of usesEntries) {
+        const match = uses.match(/^([^@]+)@v(\d+)(?:\.|$)/);
+        assert.ok(match, `Unexpected action ref format in ${jobName}: ${uses}`);
+        const [, actionName, majorStr] = match;
+        const major = Number(majorStr);
+        const minMajor = minMajorByAction[actionName];
+        assert.notEqual(minMajor, undefined, `Unverified action in ${jobName}: ${uses}`);
+        assert.ok(
+            major >= minMajor,
+            `${actionName}@v${major} in ${jobName} is below Node 24 minimum v${minMajor}`
+        );
+    }
+});
