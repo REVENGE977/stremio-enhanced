@@ -23,6 +23,10 @@ on:
         description: 'Publish GitHub Release'
         type: boolean
         default: true
+      release_prerelease:
+        description: 'Publish as pre-release (unchecked = latest release)'
+        type: boolean
+        default: false
       release_tag:
         description: 'Release tag (optional; defaults to current tag or vYYYYMMDDHHMMSS)'
         type: string
@@ -30,6 +34,11 @@ on:
         default: ''
       release_title:
         description: 'Release title (optional; defaults to tag name)'
+        type: string
+        required: false
+        default: ''
+      release_notes:
+        description: 'Release notes (optional; supports Markdown and \n for line breaks)'
         type: string
         required: false
         default: ''
@@ -515,11 +524,46 @@ jobs:
       - name: List downloaded release artifacts
         run: find release-artifacts -type f | sort
 
+      - name: Prepare release notes
+        id: release-notes
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const raw = process.env.RELEASE_NOTES ?? "";
+            const formatted = raw
+              .replace(/\r\n?/g, "\n")
+              .replace(/(\\*)(?:\\n)/g, (match, slashes) => {
+                if (slashes.length % 2 === 1) {
+                  return "\\".repeat((slashes.length - 1) / 2) + "\\n";
+                }
+                return "\\".repeat(slashes.length / 2) + "\n";
+              })
+              .trim();
+
+            const outputFile = process.env.GITHUB_OUTPUT;
+            if (!formatted) {
+              fs.appendFileSync(outputFile, "body_path=\n");
+              console.log("No release notes provided.");
+              process.exit(0);
+            }
+
+            const notesPath = path.join(process.env.RUNNER_TEMP || "/tmp", "release-notes.md");
+            fs.writeFileSync(notesPath, `${formatted}\n`, "utf8");
+            fs.appendFileSync(outputFile, `body_path=${notesPath}\n`);
+            console.log(`Prepared release notes (${formatted.length} chars) at ${notesPath}`);
+          '
+
       - name: Upload GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
           name: ${{ env.RELEASE_NAME }}
+          prerelease: ${{ inputs.release_prerelease }}
+          make_latest: ${{ inputs.release_prerelease && 'false' || 'true' }}
+          body_path: ${{ steps.release-notes.outputs.body_path }}
           files: |
             release-artifacts/**/*.exe
             release-artifacts/**/*.dmg
