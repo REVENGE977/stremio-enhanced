@@ -304,3 +304,16 @@ Update has been tested on Windows and Linux.
 - Improved controller navigation (including closing player drawers/sidebars in fullscreen without exiting fullscreen, preventing SDL disconnect crashes, normalizing Linux trigger baselines, and fixing Board scrolling and top-row poster clipping; fixes #65) and reduced idle CPU usage.
 - Improved subtitle loading (including WebVTT cue settings and episode transitions), external player launching, and Discord Rich Presence reliability.
 - General security, stability, and cleanup improvements across the app, marketplace, plugins, updater, and downloads.
+
+## Update v1.3.3
+- Added **Night Mode** and **Dialogue Boost** audio modes under Player settings to balance loud/quiet scenes or make speech clearer during playback (press `Ctrl+Shift+N` to cycle modes).
+- Added **Auto-Preload Next Episode** under Player settings to automatically prepare the next episode in the background, with options to either auto-clean temporary preloads or keep episodes downloaded, plus cache controls.
+- Added **One-Click Subtitle Sync** (`Ctrl+Shift+S` or from the player Subtitles menu) to pick the line you just heard and instantly sync subtitle timing.
+- Added **Custom Subtitle Font** selection under Player settings with a searchable system font picker, plus an optional toggle to apply your chosen font to styled ASS/SSA subtitles without losing their colors, positioning, or effects.
+- Added a finer **Interface Zoom** slider (5% steps with a Reset button) under General Settings alongside `Ctrl`/`Cmd` + `+`/`-`/`0` zoom shortcuts, fixed Stremio's built-in interface scale slider, and fixed video sizing when zoomed (#157).
+- Fixed Stremio's **Pause on minimize** setting not pausing playback when the window is minimized (#157).
+- Changed streaming server optimization to be on-demand via a new **Optimize Server Settings** button in Streaming Server settings instead of automatically overwriting your server settings on startup (#157).
+- Fixed Windows video rendering and hardware acceleration issues.
+- Unified app notifications with Stremio's native notifications and improved UI compatibility with future Stremio Web updates.
+- Improved playback tracking for Discord Rich Presence, saved volume, chapters, thumbnail previews, and external player subtitles.
+- Added Linux Flatpak downloads (x64 and ARM64) and clearer Windows installer and portable download names.
