@@ -6,7 +6,8 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const yaml = require("js-yaml");
 
-const workflowPath = path.resolve(__dirname, "../../.github/workflows/build.yml");
+const repoRoot = path.resolve(__dirname, "../..");
+const workflowPath = path.join(repoRoot, ".github/workflows/build.yml");
 
 function loadWorkflow() {
     const raw = fs.readFileSync(workflowPath, "utf8");
@@ -18,7 +19,6 @@ function extractPrepareReleaseNotesScript(workflow) {
     assert.ok(releaseJob, "release job should exist");
     const step = releaseJob.steps.find((item) => item.id === "release-notes");
     assert.ok(step, "release-notes step should exist");
-    assert.equal(step.env?.RELEASE_NOTES, "${{ inputs.release_notes }}");
 
     const runScript = step.run.trim();
     const match = runScript.match(/^node -e '([\s\S]*)'$/);
@@ -27,19 +27,26 @@ function extractPrepareReleaseNotesScript(workflow) {
     return match[1];
 }
 
-function runPrepareReleaseNotes(jsCode, releaseNotes) {
+function runPrepareReleaseNotes(jsCode, options = {}) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stremio-release-notes-test-"));
     const githubOutput = path.join(tmpDir, "github-output.txt");
     fs.writeFileSync(githubOutput, "", "utf8");
 
+    const env = {
+        ...process.env,
+        GITHUB_OUTPUT: githubOutput,
+        RUNNER_TEMP: tmpDir,
+    };
+    if (options.changelogPath !== undefined) {
+        env.CHANGELOG_PATH = options.changelogPath;
+    } else {
+        delete env.CHANGELOG_PATH;
+    }
+
     try {
         execFileSync(process.execPath, ["-e", jsCode], {
-            env: {
-                ...process.env,
-                RELEASE_NOTES: releaseNotes,
-                GITHUB_OUTPUT: githubOutput,
-                RUNNER_TEMP: tmpDir,
-            },
+            cwd: repoRoot,
+            env,
             encoding: "utf8",
         });
 
@@ -56,7 +63,7 @@ function runPrepareReleaseNotes(jsCode, releaseNotes) {
     }
 }
 
-test("build.yml defines pre-release toggle and release notes workflow_dispatch inputs", () => {
+test("build.yml defines pre-release toggle and omits manual release_notes text input", () => {
     const workflow = loadWorkflow();
     const inputs = workflow.on?.workflow_dispatch?.inputs;
     assert.ok(inputs, "workflow_dispatch.inputs should exist");
@@ -67,14 +74,10 @@ test("build.yml defines pre-release toggle and release notes workflow_dispatch i
     assert.match(inputs.release_prerelease.description, /pre-release/i);
     assert.match(inputs.release_prerelease.description, /latest/i);
 
-    assert.ok(inputs.release_notes, "release_notes input should exist");
-    assert.equal(inputs.release_notes.type, "string");
-    assert.equal(inputs.release_notes.required, false);
-    assert.equal(inputs.release_notes.default, "");
-    assert.match(inputs.release_notes.description, /release notes/i);
+    assert.equal(inputs.release_notes, undefined, "release_notes manual text input should not be present");
 });
 
-test("build.yml wires prerelease, make_latest, and body_path into Upload GitHub Release", () => {
+test("build.yml wires prerelease, make_latest, and changelog body_path into Upload GitHub Release", () => {
     const workflow = loadWorkflow();
     const releaseSteps = workflow.jobs?.release?.steps || [];
     const prepareIndex = releaseSteps.findIndex((step) => step.id === "release-notes");
@@ -93,7 +96,6 @@ test("build.yml wires prerelease, make_latest, and body_path into Upload GitHub 
     );
     assert.equal(uploadStep.with.body_path, "${{ steps.release-notes.outputs.body_path }}");
 
-    // Verify GitHub Actions ternary semantics for both toggle states
     const evaluateReleaseFlags = (isPrerelease) => ({
         prerelease: isPrerelease,
         make_latest: (isPrerelease && "false") || "true",
@@ -102,53 +104,82 @@ test("build.yml wires prerelease, make_latest, and body_path into Upload GitHub 
     assert.deepEqual(evaluateReleaseFlags(true), { prerelease: true, make_latest: "false" });
 });
 
-test("build.yml Prepare release notes script handles empty, single-line, multiline, escaped, and special inputs", () => {
+test("build.yml extracts the latest section from the repository changelog.md", () => {
     const workflow = loadWorkflow();
     const jsCode = extractPrepareReleaseNotesScript(workflow);
 
-    // Empty and whitespace-only inputs produce an empty body_path
-    assert.deepEqual(runPrepareReleaseNotes(jsCode, ""), { bodyPath: "", bodyContent: null });
-    assert.deepEqual(runPrepareReleaseNotes(jsCode, "   \t\r\n  "), { bodyPath: "", bodyContent: null });
+    const result = runPrepareReleaseNotes(jsCode);
+    assert.ok(result.bodyPath.endsWith("release-notes.md"));
+    assert.ok(result.bodyContent, "bodyContent should be populated");
 
-    // Single-line input
-    const singleLine = runPrepareReleaseNotes(jsCode, "Fixed subtitle scaling on Linux.");
-    assert.ok(singleLine.bodyPath.endsWith("release-notes.md"));
-    assert.equal(singleLine.bodyContent, "Fixed subtitle scaling on Linux.\n");
+    const rawChangelog = fs.readFileSync(path.join(repoRoot, "changelog.md"), "utf8").replace(/\r\n?/g, "\n");
+    const headings = [...rawChangelog.matchAll(/^##\s+.+$/gm)];
+    assert.ok(headings.length > 0, "changelog.md should have at least one ## heading");
+    const expectedLatest = rawChangelog.slice(headings[headings.length - 1].index).trim() + "\n";
 
-    // Literal \n sequences become Markdown newlines (GitHub UI single-line input box)
-    const escapedNewlines = runPrepareReleaseNotes(
-        jsCode,
-        "## What's New\\n- Added pre-release toggle\\n- Added release notes input"
-    );
-    assert.equal(
-        escapedNewlines.bodyContent,
-        "## What's New\n- Added pre-release toggle\n- Added release notes input\n"
-    );
+    assert.equal(result.bodyContent, expectedLatest);
+    assert.equal(result.bodyContent.includes("\r"), false, "output should normalize line endings to LF");
+});
 
-    // Escaped \\n stays literal \n, and Windows paths without \n remain untouched
-    const escapedLiteral = runPrepareReleaseNotes(
-        jsCode,
-        "Use \\\\n for line breaks; path C:\\Users\\Overlord\\app.exe"
-    );
-    assert.equal(
-        escapedLiteral.bodyContent,
-        "Use \\n for line breaks; path C:\\Users\\Overlord\\app.exe\n"
-    );
+test("build.yml changelog extraction handles subheadings, fenced code blocks, CRLF, and empty/missing files", () => {
+    const workflow = loadWorkflow();
+    const jsCode = extractPrepareReleaseNotesScript(workflow);
+    const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "stremio-changelog-fixtures-"));
 
-    // Real multiline CRLF input preserves nested Markdown indentation
-    const realMultiline = runPrepareReleaseNotes(
-        jsCode,
-        "## Highlights\r\n- Top item\r\n  - Nested item\r\n"
-    );
-    assert.equal(realMultiline.bodyContent, "## Highlights\n- Top item\n  - Nested item\n");
+    try {
+        // Preserves ###/#### subheadings and ignores ## lines inside fenced code blocks
+        const trickyPath = path.join(fixtureDir, "tricky.md");
+        fs.writeFileSync(
+            trickyPath,
+            [
+                "## Update v1.0.0",
+                "- Older change",
+                "",
+                "## Update v1.1.0",
+                "- Main feature",
+                "### Notes",
+                "- Nested detail",
+                "```sh",
+                "## Not a release heading",
+                "echo hello",
+                "```",
+                "- Final bullet",
+                "",
+            ].join("\r\n"),
+            "utf8"
+        );
+        const tricky = runPrepareReleaseNotes(jsCode, { changelogPath: trickyPath });
+        assert.equal(
+            tricky.bodyContent,
+            [
+                "## Update v1.1.0",
+                "- Main feature",
+                "### Notes",
+                "- Nested detail",
+                "```sh",
+                "## Not a release heading",
+                "echo hello",
+                "```",
+                "- Final bullet",
+                "",
+            ].join("\n")
+        );
 
-    // Special shell characters, quotes, backticks, and Unicode are preserved verbatim
-    const specialChars = runPrepareReleaseNotes(
-        jsCode,
-        "Supports `code`, \"double\", 'single', $HOME, $(whoami) & 🚀"
-    );
-    assert.equal(
-        specialChars.bodyContent,
-        "Supports `code`, \"double\", 'single', $HOME, $(whoami) & 🚀\n"
-    );
+        // Empty changelog produces empty body_path
+        const emptyPath = path.join(fixtureDir, "empty.md");
+        fs.writeFileSync(emptyPath, "   \r\n  ", "utf8");
+        assert.deepEqual(runPrepareReleaseNotes(jsCode, { changelogPath: emptyPath }), {
+            bodyPath: "",
+            bodyContent: null,
+        });
+
+        // Missing changelog produces empty body_path without failing
+        const missingPath = path.join(fixtureDir, "does-not-exist.md");
+        assert.deepEqual(runPrepareReleaseNotes(jsCode, { changelogPath: missingPath }), {
+            bodyPath: "",
+            bodyContent: null,
+        });
+    } finally {
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+    }
 });

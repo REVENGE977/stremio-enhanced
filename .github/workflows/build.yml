@@ -37,11 +37,6 @@ on:
         type: string
         required: false
         default: ''
-      release_notes:
-        description: 'Release notes (optional; supports Markdown and \n for line breaks)'
-        type: string
-        required: false
-        default: ''
 
 jobs:
   configure:
@@ -524,36 +519,64 @@ jobs:
       - name: List downloaded release artifacts
         run: find release-artifacts -type f | sort
 
-      - name: Prepare release notes
+      - name: Prepare release notes from changelog.md
         id: release-notes
-        env:
-          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           node -e '
             const fs = require("fs");
             const path = require("path");
-            const raw = process.env.RELEASE_NOTES ?? "";
-            const formatted = raw
-              .replace(/\r\n?/g, "\n")
-              .replace(/(\\*)(?:\\n)/g, (match, slashes) => {
-                if (slashes.length % 2 === 1) {
-                  return "\\".repeat((slashes.length - 1) / 2) + "\\n";
+            const changelogPath = process.env.CHANGELOG_PATH || "changelog.md";
+            const outputFile = process.env.GITHUB_OUTPUT;
+
+            if (!fs.existsSync(changelogPath)) {
+              fs.appendFileSync(outputFile, "body_path=\n");
+              console.log(`Changelog file not found at ${changelogPath}; skipping release notes.`);
+              process.exit(0);
+            }
+
+            const raw = fs.readFileSync(changelogPath, "utf8").replace(/\r\n?/g, "\n");
+            const lines = raw.split("\n");
+            let inFence = false;
+            let fenceChar = "";
+            let fenceLen = 0;
+            let lastHeadingIndex = -1;
+
+            for (let i = 0; i < lines.length; i++) {
+              const trimmedStart = lines[i].trimStart();
+              const fenceMatch = trimmedStart.match(/^(`{3,}|~{3,})/);
+              if (fenceMatch) {
+                const marker = fenceMatch[1];
+                if (!inFence) {
+                  inFence = true;
+                  fenceChar = marker[0];
+                  fenceLen = marker.length;
+                } else if (marker[0] === fenceChar && marker.length >= fenceLen && trimmedStart.slice(marker.length).trim() === "") {
+                  inFence = false;
+                  fenceChar = "";
+                  fenceLen = 0;
                 }
-                return "\\".repeat(slashes.length / 2) + "\n";
-              })
+                continue;
+              }
+              if (!inFence && /^##\s+\S/.test(lines[i])) {
+                lastHeadingIndex = i;
+              }
+            }
+
+            const section = (lastHeadingIndex >= 0 ? lines.slice(lastHeadingIndex) : lines)
+              .join("\n")
               .trim();
 
-            const outputFile = process.env.GITHUB_OUTPUT;
-            if (!formatted) {
+            if (!section) {
               fs.appendFileSync(outputFile, "body_path=\n");
-              console.log("No release notes provided.");
+              console.log(`No release notes found in ${changelogPath}.`);
               process.exit(0);
             }
 
             const notesPath = path.join(process.env.RUNNER_TEMP || "/tmp", "release-notes.md");
-            fs.writeFileSync(notesPath, `${formatted}\n`, "utf8");
+            fs.writeFileSync(notesPath, `${section}\n`, "utf8");
             fs.appendFileSync(outputFile, `body_path=${notesPath}\n`);
-            console.log(`Prepared release notes (${formatted.length} chars) at ${notesPath}`);
+            const heading = section.split("\n")[0];
+            console.log(`Prepared release notes from ${changelogPath} (${heading}, ${section.length} chars) at ${notesPath}`);
           '
 
       - name: Upload GitHub Release
