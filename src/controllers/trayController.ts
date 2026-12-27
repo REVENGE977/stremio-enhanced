@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { IPC_CHANNELS } from '../constants';
 import { getLogger } from '../utils/logger';
+import { isWindowFullscreen, setWindowFullscreen } from '../utils/WindowFullscreen';
 
 const logger = getLogger('TrayController');
 
@@ -121,10 +122,49 @@ export const trayController = {
                 }
             };
 
+            const hideWindow = (win: BrowserWindow) => {
+                if (process.platform === 'darwin' && isWindowFullscreen(win)) {
+                    if (win.isFullScreen()) {
+                        let hidden = false;
+                        const doHide = () => {
+                            if (hidden) return;
+                            hidden = true;
+                            if (!win.isDestroyed() && !isQuitting) {
+                                win.hide();
+                            }
+                        };
+                        const timer = setTimeout(doHide, 1000);
+                        win.once('leave-full-screen', () => {
+                            clearTimeout(timer);
+                            doHide();
+                        });
+                        setWindowFullscreen(win, false);
+                    } else {
+                        setWindowFullscreen(win, false);
+                        win.hide();
+                    }
+                } else {
+                    win.hide();
+                }
+            };
+
+            const toggleWindow = () => {
+                const win = getMainWindow();
+                if (win && !win.isDestroyed()) {
+                    if (win.isVisible() && !win.isMinimized()) {
+                        hideWindow(win);
+                    } else {
+                        showWindow();
+                    }
+                } else {
+                    onShowOrCreate();
+                }
+            };
+
             const contextMenu = Menu.buildFromTemplate([
                 {
-                    label: 'Show Stremio Enhanced',
-                    click: showWindow,
+                    label: 'Show / Hide Stremio Enhanced',
+                    click: toggleWindow,
                 },
                 { type: 'separator' },
                 {
@@ -140,11 +180,10 @@ export const trayController = {
 
             tray.on('click', () => {
                 if (process.platform !== 'darwin') {
-                    showWindow();
+                    toggleWindow();
                 }
             });
 
-            tray.on('double-click', showWindow);
             logger.info(`System tray initialized with icon: ${iconPath}`);
         } catch (err) {
             logger.error(`Failed to initialize system tray: ${err}`);

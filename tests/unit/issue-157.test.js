@@ -322,3 +322,114 @@ test("Issue #157: mpvPlayerController advertises nativeInterfaceScale, handles w
         fs.rmSync(tempDir, { recursive: true, force: true });
     }
 });
+
+test("Issue #157: clicking system tray icon toggles between hiding to tray and showing/restoring window", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "stremio-tray-toggle-test-"));
+    let trayInstance = null;
+    let menuTemplate = null;
+    let createdCount = 0;
+
+    let visible = true;
+    let minimized = false;
+    const actions = [];
+
+    const mockWin = Object.assign(new EventEmitter(), {
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        isMinimized: () => minimized,
+        isFullScreen: () => false,
+        hide: () => { visible = false; actions.push("hide"); },
+        show: () => { visible = true; actions.push("show"); },
+        restore: () => { minimized = false; actions.push("restore"); },
+        focus: () => { actions.push("focus"); },
+    });
+
+    class MockTray extends EventEmitter {
+        constructor() {
+            super();
+            trayInstance = this;
+        }
+        setToolTip() {}
+        setContextMenu() {}
+        destroy() {}
+    }
+
+    const electronMock = {
+        app: {
+            getAppPath: () => tempDir,
+            quit: () => {},
+        },
+        BrowserWindow: function () {},
+        ipcMain: { handle: () => {}, on: () => {} },
+        Menu: {
+            buildFromTemplate: (tpl) => {
+                menuTemplate = tpl;
+                return tpl;
+            },
+        },
+        nativeImage: {
+            createFromPath: () => ({ isEmpty: () => false, resize: () => ({ toPNG: () => Buffer.alloc(0) }) }),
+            createFromBuffer: () => ({ isEmpty: () => false }),
+            createEmpty: () => ({ addRepresentation: () => {}, isEmpty: () => false }),
+        },
+        Tray: MockTray,
+    };
+
+    let currentWin = mockWin;
+    const origLoad = Module._load;
+    Module._load = function (request, parent, isMain) {
+        if (request === "electron") return electronMock;
+        return origLoad.call(this, request, parent, isMain);
+    };
+
+    const trayModPath = path.join(distDir, "controllers/trayController.js");
+    const origResourcesPath = process.resourcesPath;
+    process.resourcesPath = tempDir;
+    try {
+        delete require.cache[require.resolve(trayModPath)];
+        const { trayController } = require(trayModPath);
+        trayController.setup(tempDir, () => currentWin, () => { createdCount += 1; });
+
+        assert.ok(trayInstance);
+        assert.ok(Array.isArray(menuTemplate));
+        const toggleMenuItem = menuTemplate[0];
+        assert.match(toggleMenuItem.label, /Show \/ Hide/i);
+
+        // 1. Window open & visible -> clicking tray hides it to tray
+        trayInstance.emit("click");
+        assert.equal(visible, false);
+        assert.deepEqual(actions, ["hide"]);
+
+        // 2. Window hidden -> clicking tray shows & focuses it
+        actions.length = 0;
+        trayInstance.emit("click");
+        assert.equal(visible, true);
+        assert.deepEqual(actions, ["show", "focus"]);
+
+        // 3. Window minimized -> clicking tray restores, shows & focuses it
+        actions.length = 0;
+        minimized = true;
+        trayInstance.emit("click");
+        assert.equal(minimized, false);
+        assert.equal(visible, true);
+        assert.deepEqual(actions, ["restore", "show", "focus"]);
+
+        // 4. Context menu item also toggles visibility (for Linux AppIndicator / macOS)
+        actions.length = 0;
+        toggleMenuItem.click();
+        assert.equal(visible, false);
+        assert.deepEqual(actions, ["hide"]);
+
+        // 5. No window -> calls onShowOrCreate
+        currentWin = null;
+        trayInstance.emit("click");
+        assert.equal(createdCount, 1);
+
+        trayController.destroy();
+    } finally {
+        process.resourcesPath = origResourcesPath;
+        Module._load = origLoad;
+        try { delete require.cache[require.resolve(trayModPath)]; } catch {}
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});
