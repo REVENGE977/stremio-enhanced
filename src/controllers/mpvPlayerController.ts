@@ -2705,6 +2705,15 @@ class MpvPlayerController {
                 } else if (event.name === 'seeking' || event.name === 'pause') {
                     // Force next time-pos update immediately after seek or pause toggle.
                     this.lastTimePosSentAt = 0;
+                    // There is no next update once paused: send the last position if the throttle held it back.
+                    if (
+                        event.name === 'pause' && data === true &&
+                        this.lastTimePosSentVal >= 0 && this.cachedTimePos !== null &&
+                        this.cachedTimePos !== this.lastTimePosSentVal
+                    ) {
+                        this.lastTimePosSentVal = this.cachedTimePos;
+                        this.sendShellEvent('mpv-prop-change', { name: 'time-pos', data: this.cachedTimePos });
+                    }
                 } else if (event.name === 'audio-params') {
                     if (data && typeof data === 'object' && !Array.isArray(data)) {
                         this.cachedAudioParams = data as Record<string, unknown>;
