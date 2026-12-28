@@ -6,6 +6,9 @@ import { IPC_CHANNELS } from '../constants';
 
 const logger = getLogger("GPUController");
 
+// Exposes HTMLMediaElement.audioTracks, which the HTML5 player's audio track menu relies on.
+const AUDIO_TRACKS_FEATURE = 'AudioVideoTracks';
+
 interface BootConfig {
     hardwareAcceleration?: boolean;
     renderer?: string;
@@ -34,11 +37,13 @@ export const gpuController = {
         if (!hardwareAcceleration) {
             logger.warn("Hardware acceleration disabled by user; falling back to software rendering.");
             app.disableHardwareAcceleration();
+            app.commandLine.appendSwitch('enable-features', AUDIO_TRACKS_FEATURE);
             return;
         }
 
         const enabledFeatures = [
             'PlatformHEVCDecoderSupport',
+            AUDIO_TRACKS_FEATURE,
         ];
 
         if (process.platform !== 'darwin') {

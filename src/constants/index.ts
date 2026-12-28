@@ -267,6 +267,7 @@ export const ENHANCED_API = {
         GET_SUBTITLE_SYNC_DATA: 'mpv-get-subtitle-sync-data',
         APPLY_SUBTITLE_DELAY: 'mpv-apply-subtitle-delay',
         FETCH_SUBTITLE_CUES: 'mpv-fetch-subtitle-cues',
+        SET_VIDEO_PLAYER: 'mpv-set-video-player',
         SET_MPV_CONFIG_LOCATION: 'mpv-set-config-location',
         BROWSE_MPV_CONFIG_FILE: 'mpv-browse-config-file',
         REQUEST_THUMBNAIL: 'mpv-request-thumbnail',

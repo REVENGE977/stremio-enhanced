@@ -1,6 +1,7 @@
 import { ipcRenderer } from "electron";
 import { CLASSES, FILE_EXTENSIONS, IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY, STORAGE_KEYS } from "../../../constants";
 import { type ExternalPlayer } from "../../../interfaces/ExternalPlayerTypes";
+import { isVideoPlayer } from "../../../interfaces/PlayerEnhancements";
 import DiscordPresence from "../../../core/DiscordPresence";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
@@ -156,6 +157,10 @@ function applyImportedPayload(
         if (playerSettings && typeof playerSettings === "object" && typeof playerSettings.subFontOverrideAss === "boolean") {
             setSubtitleFontOverrideAssState(playerSettings.subFontOverrideAss);
         }
+        const videoPlayerSelect = document.getElementById("videoPlayerSelect") as HTMLSelectElement | null;
+        if (videoPlayerSelect && isVideoPlayer(playerSettings?.videoPlayer)) {
+            videoPlayerSelect.value = playerSettings.videoPlayer;
+        }
         if (importedAppSettings.autoPreload && typeof importedAppSettings.autoPreload === "object") {
             setAutoPreloadPrefsState(importedAppSettings.autoPreload);
         }
@@ -264,7 +269,7 @@ async function importEnhancedSetup(): Promise<void> {
         showToast(
             "settings-import",
             "Setup Imported",
-            "Settings imported successfully. Reload if theme, transparency, hardware acceleration, or plugin changes require restart.",
+            "Settings imported successfully. Restart if you changed the theme, transparency, hardware acceleration, video player, or plugins.",
             "success"
         );
     } else if (!result?.cancelled) {

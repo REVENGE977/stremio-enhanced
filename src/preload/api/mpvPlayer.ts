@@ -1,6 +1,6 @@
 import { ipcRenderer } from 'electron';
 import { ENHANCED_API } from '../../constants';
-import { AudioMode, AudioModeChangeResult, ChapterInfo, PlaybackStats, PlayerEnhancementPrefs, ShaderPresetUiData, ThumbnailPayload } from '../../interfaces/PlayerEnhancements';
+import { AudioMode, AudioModeChangeResult, ChapterInfo, PlaybackStats, PlayerEnhancementPrefs, ShaderPresetUiData, ThumbnailPayload, VideoPlayer } from '../../interfaces/PlayerEnhancements';
 import type { SubtitleCue, SubtitleSlot, SubtitleSyncSnapshot } from '../../utils/SubtitleSync';
 import {
     isAllowedMpvCommandName,
@@ -94,6 +94,9 @@ export const mpvPlayerAPI = {
     },
     fetchSubtitleCues: (url: string): Promise<SubtitleCue[]> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.FETCH_SUBTITLE_CUES, url);
+    },
+    setVideoPlayer: (player: VideoPlayer): Promise<VideoPlayer> => {
+        return ipcRenderer.invoke(ENHANCED_API.MPV.SET_VIDEO_PLAYER, player);
     },
     setMpvConfigLocation: (location: string): Promise<string> => {
         return ipcRenderer.invoke(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, location);

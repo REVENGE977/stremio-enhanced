@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 import DiscordPresence from "../core/DiscordPresence";
 import { discordTracker } from "./ui/discordTracker";
+import EmbeddedSubtitles from "./ui/EmbeddedSubtitles";
+import AudioTracks from "./ui/AudioTracks";
 import VolumePersistency from "../utils/VolumePersistency";
 import { STORAGE_KEYS, IPC_CHANNELS } from "../constants";
 
@@ -88,6 +90,33 @@ function parseRuntime(runtime: string | undefined): number | undefined {
     return match ? parseInt(match[1]) * 60 : undefined;
 }
 
+/**
+ * Fills the gaps in Stremio Web's HTML5 player: embedded subtitles, audio tracks, and saved volume.
+ * Stremio Web can replace the <video> element between videos, so listen on the document (media events
+ * don't bubble, but they can be captured) instead of binding to one element.
+ */
+function setupHtml5Player(): void {
+    Helpers.patchReactDom();
+    void VolumePersistency.checkWatching();
+
+    document.addEventListener("loadedmetadata", (e) => {
+        const video = document.querySelector("video");
+        if (!video || e.target !== video || !location.hash.startsWith("#/player")) return;
+        void VolumePersistency.checkWatching();
+        void EmbeddedSubtitles.handleMetadata(video);
+        AudioTracks.handleMetadata(video);
+    }, true);
+
+    let playerHref = location.href;
+    window.addEventListener("hashchange", () => {
+        void VolumePersistency.checkWatching();
+        if (location.href === playerHref) return;
+        playerHref = location.href;
+        EmbeddedSubtitles.reset();
+        AudioTracks.reset();
+    });
+}
+
 const ASPECT_RATIO_CYCLE: Array<{ id: string; label: string }> = [
     { id: 'default', label: 'Default (Auto)' },
     { id: '16:9', label: '16:9' },
@@ -167,6 +196,8 @@ window.addEventListener("load", () => {
                 Helpers.createToast('aspectRatioToast', 'Aspect Ratio', next.label, 'info', 2000);
             }
         });
+    } else {
+        setupHtml5Player();
     }
 
     loadEnabledPlugins();
@@ -182,8 +213,6 @@ window.addEventListener("load", () => {
         checkExternalPlayer();
         if (isEmbeddedMpvEnabled()) {
             ensureBridgeVideo();
-        } else {
-            VolumePersistency.checkWatching();
         }
     });
 

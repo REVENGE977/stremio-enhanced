@@ -67,7 +67,15 @@ export interface ThumbnailPayload {
     maxWidth?: number;
 }
 
+/** Which player Stremio Web uses: embedded libmpv, or Chromium's own <video> element. */
+export type VideoPlayer = 'mpv' | 'html5';
+
+export function isVideoPlayer(value: unknown): value is VideoPlayer {
+    return value === 'mpv' || value === 'html5';
+}
+
 export interface PlayerEnhancementPrefs {
+    videoPlayer: VideoPlayer;
     thumbnailPreview: boolean;
     chapterMarkers: boolean;
     shaderPreset: string;

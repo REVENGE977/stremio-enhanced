@@ -1,6 +1,7 @@
 import Helpers from "../../../utils/Helpers";
 import { CLASSES } from "../../../constants";
 import { mpvPlayerAPI } from "../../api/mpvPlayer";
+import { alertAPI } from "../../api/alert";
 import { preloadAPI } from "../../api/preload";
 import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
 import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
@@ -40,13 +41,42 @@ function formatBytes(bytes: number): string {
 }
 
 export function buildPlayerCategoryContent(category: HTMLElement): void {
+    const { row: videoPlayerOption, select: videoPlayerSelect } = createSelectOption({
+        id: "videoPlayerSelect",
+        label: "Video Player",
+        description: "Try HTML5 if playback is slow on your PC. It plays fewer formats and turns off the other Player settings (requires restart).",
+        value: "mpv",
+        options: [
+            { value: "mpv", label: "Embedded MPV (Default)" },
+            { value: "html5", label: "HTML5" },
+        ],
+        onChange: async (val) => {
+            await mpvPlayerAPI.setVideoPlayer(val === "html5" ? "html5" : "mpv");
+            await alertAPI.showAlert(
+                "info",
+                "Restart Required",
+                "Your video player setting has been saved. Please restart Stremio Enhanced to apply the changes.",
+                ["OK"]
+            );
+        },
+    });
+    category.appendChild(videoPlayerOption);
+
     if (!isEmbeddedMpvEnabled()) {
-        category.appendChild(
-            createOptionRow({
-                label: "Embedded MPV Unavailable",
-                description: "Thumbnail preview, chapter markers, Stats for Nerds, and GLSL shaders require the embedded libmpv player.",
-            })
-        );
+        const unavailableRow = createOptionRow({
+            label: "Embedded MPV Unavailable",
+            description: "Embedded MPV could not be loaded, so the HTML5 player is being used. Thumbnail preview, chapter markers, audio modes, Stats for Nerds, and GLSL shaders need embedded MPV.",
+        });
+        category.appendChild(unavailableRow);
+        mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
+            videoPlayerSelect.value = prefs.videoPlayer;
+            if (prefs.videoPlayer === "html5") {
+                unavailableRow.replaceWith(createOptionRow({
+                    label: "Using the HTML5 Player",
+                    description: "Thumbnail preview, chapter markers, audio modes, Stats for Nerds, and GLSL shaders need embedded MPV.",
+                }));
+            }
+        }).catch(() => {});
         return;
     }
 
@@ -334,6 +364,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
 
     syncShaderSettingsUI();
     mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
+        videoPlayerSelect.value = prefs.videoPlayer;
         setThumbnailPreviewEnabledState(prefs.thumbnailPreview);
         setChapterMarkersEnabledState(prefs.chapterMarkers);
         setShaderControlsState(prefs.shaderPreset, prefs.shaderPresets);

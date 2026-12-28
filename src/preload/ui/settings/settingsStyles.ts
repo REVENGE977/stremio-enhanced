@@ -141,6 +141,8 @@ export const SETTINGS_STYLES = `
     margin-top: 0.25rem;
     line-height: 1.4;
 }
+/* Stremio Web sets font-size: 1rem on every element, which makes inline tags larger than their text. */
+.enhanced-option-description * { font-size: inherit; }
 .enhanced-option-content { flex: none; display: flex; align-items: center; gap: 0.5rem; }
 .enhanced-option-input-group {
     flex: 0 1 24rem;

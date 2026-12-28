@@ -20,7 +20,7 @@ import { thumbnailController } from './thumbnailController';
 import { isSafeExternalUrl, openExternalUrlOrPlaylist } from './externalPlayerController';
 import { subtitleProxyController } from './subtitleProxyController';
 import { preloadController } from './preloadController';
-import { ChapterInfo, PlaybackStats, PlayerEnhancementPrefs } from '../interfaces/PlayerEnhancements';
+import { ChapterInfo, isVideoPlayer, PlaybackStats, PlayerEnhancementPrefs, VideoPlayer } from '../interfaces/PlayerEnhancements';
 import {
     AUDIO_MODE_FILTER_LABEL,
     AudioMode,
@@ -382,6 +382,7 @@ class MpvPlayerController {
     private initialMpvAssStyleOverrides: string[] = [];
     private assFontOverrideApplied = false;
     private mpvConfigLocation = '';
+    private videoPlayer: VideoPlayer = 'mpv';
     private loadfileHasIndexArg = true;
 
     public isAvailable(): boolean {
@@ -434,6 +435,12 @@ class MpvPlayerController {
         });
 
         if (this.mpv) return this.available;
+
+        if (this.videoPlayer === 'html5') {
+            logger.info('HTML5 player selected in settings; embedded libmpv will not be loaded.');
+            this.available = false;
+            return false;
+        }
 
         try {
             const configPath = this.resolveMpvConfigPath();
@@ -797,6 +804,9 @@ class MpvPlayerController {
             if (typeof parsed.mpvConfigLocation === 'string') {
                 this.mpvConfigLocation = parsed.mpvConfigLocation.trim();
             }
+            if (isVideoPlayer(parsed.videoPlayer)) {
+                this.videoPlayer = parsed.videoPlayer;
+            }
         } catch (err) {
             logger.warn(`Failed to read player-settings.json: ${err}`);
         }
@@ -819,6 +829,7 @@ class MpvPlayerController {
                         subFont: this.subFont,
                         subFontOverrideAss: this.subFontOverrideAss,
                         mpvConfigLocation: this.mpvConfigLocation,
+                        videoPlayer: this.videoPlayer,
                     },
                     null,
                     2
@@ -843,6 +854,7 @@ class MpvPlayerController {
             subFont: this.subFont,
             subFontOverrideAss: this.subFontOverrideAss,
             mpvConfigLocation: this.mpvConfigLocation,
+            videoPlayer: this.videoPlayer,
         };
     }
 
@@ -897,12 +909,17 @@ class MpvPlayerController {
         if (typeof parsed.mpvConfigLocation === 'string') {
             this.mpvConfigLocation = parsed.mpvConfigLocation.trim();
         }
+        // Takes effect on the next launch, like the settings toggle.
+        if (isVideoPlayer(parsed.videoPlayer)) {
+            this.videoPlayer = parsed.videoPlayer;
+        }
         this.savePlayerPrefs();
     }
 
     public getPlayerPrefs(): PlayerEnhancementPrefs {
         const baseDir = this.userDataPath || app.getPath('userData');
         return {
+            videoPlayer: this.videoPlayer,
             thumbnailPreview: this.thumbnailPreviewEnabled,
             chapterMarkers: this.chapterMarkersEnabled,
             shaderPreset: this.shaderPreset,
@@ -2010,6 +2027,15 @@ class MpvPlayerController {
                 logger.warn(`Failed to fetch/parse addon subtitle cues: ${err}`);
                 return [];
             }
+        });
+
+        ipcMain.handle(ENHANCED_API.MPV.SET_VIDEO_PLAYER, (_event, player: unknown) => {
+            if (isVideoPlayer(player)) {
+                this.videoPlayer = player;
+                this.savePlayerPrefs();
+                logger.info(`Video player set to ${player}. Requires restart.`);
+            }
+            return this.videoPlayer;
         });
 
         ipcMain.handle(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, (_event, location: unknown) => {

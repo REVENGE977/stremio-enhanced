@@ -59,6 +59,25 @@ class Helpers {
         });
     }
 
+    /**
+     * Prevents React in the page from crashing when the browser moves DOM nodes while the
+     * HTML5 player switches audio tracks. Runs in the page's main world.
+     */
+    public static patchReactDom(): void {
+        webFrame.executeJavaScript(`
+            if (!window._patchedReactDomPage) {
+                window._patchedReactDomPage = true;
+                const originalRemoveChild = Node.prototype.removeChild;
+                Node.prototype.removeChild = function (child) {
+                    if (location.href.includes('#/player') && child && child.parentNode !== this) {
+                        return child;
+                    }
+                    return originalRemoveChild.call(this, child);
+                };
+            }
+        `).catch((err) => logger.error(`Failed to patch React DOM: ${err}`));
+    }
+
     public static async createToast(
         toastId: string,
         title: string,

@@ -76,6 +76,7 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
 - **Frame Interpolation (Smooth Motion)** – Optional MPV temporal interpolation (`video-sync=display-resample`, `tscale=oversample`) for smoother playback on high-refresh displays.
 - **Seeking Thumbnail Previews (ThumbFast)** – Show frame preview thumbnails when hovering or scrubbing the seek bar (works best with HTTP/debrid streams).
 - **Stats for Nerds Overlay** – Press <kbd>I</kbd> during playback for live codec, HDR, hardware decoding, and cache/stream telemetry.
+- **HTML5 Player Option** – Switch from embedded mpv to Chromium's built-in player under **Player** settings, for example on PCs without working GPU acceleration. Embedded subtitles and audio tracks are still loaded when Stremio Web misses them.
 
 #### Customization
 - **Themes** – Customize the look and feel of Stremio with different themes to match your style.
