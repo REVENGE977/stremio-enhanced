@@ -21,6 +21,7 @@ import { setupPluginAlertAPI } from "./controllers/api/AlertApiController";
 import { attachWindowControls, initWindowControlsIPC } from "./controllers/windowController";
 import { setupWindowTransparency } from "./controllers/transparencyController";
 import { gpuController } from "./controllers/gpuController";
+import { updateController } from "./controllers/updateController";
 import { externalPlayerController, openExternalUrlOrPlaylist } from "./controllers/externalPlayerController";
 import { mpvPlayerController } from "./controllers/mpvPlayerController";
 import { pipController } from "./controllers/pipController";
@@ -397,6 +398,7 @@ app.on("ready", async () => {
     if (transparencyEnabled) initWindowControlsIPC();
     setupWindowTransparency(transparencyFlagPath);
     gpuController.initIPC(userDataPath);
+    updateController.initIPC(userDataPath);
     externalPlayerController.initIPC();
     gamepadController.initIPC(() => mainWindow);
 

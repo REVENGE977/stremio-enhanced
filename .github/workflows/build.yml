@@ -264,6 +264,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify macOS ad-hoc signature
+        if: matrix.target == 'mac'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APPS=(release-builds/mac*/*.app)
+          if [[ ${#APPS[@]} -ne 1 ]]; then
+            echo "Expected exactly one .app, found ${#APPS[@]}" >&2
+            exit 1
+          fi
+          # Without a sealed signature, macOS reports a downloaded copy as "damaged"
+          codesign --verify --deep --strict --verbose=2 "${APPS[0]}"
+
       - name: "Debug: List release-builds directory"
         run: |
           echo "Contents of release-builds directory:"
@@ -306,14 +319,14 @@ jobs:
               mv release-builds/*.dmg prepared-artifacts/
             fi
 
-            # Compress unpacked folders appropriately
+            # Compress unpacked folders appropriately (-y keeps symlinks, which the signature covers)
             if [[ "${{ matrix.arch }}" == "x64" && -d release-builds/mac ]]; then
               cd release-builds
-              zip -r ../prepared-artifacts/mac-unpacked.zip mac
+              zip -ry ../prepared-artifacts/mac-unpacked.zip mac
               cd ..
             elif [[ -d release-builds/mac-${{ matrix.arch }} ]]; then
               cd release-builds
-              zip -r ../prepared-artifacts/mac-${{ matrix.arch }}.zip mac-${{ matrix.arch }}
+              zip -ry ../prepared-artifacts/mac-${{ matrix.arch }}.zip mac-${{ matrix.arch }}
               cd ..
             fi
           fi

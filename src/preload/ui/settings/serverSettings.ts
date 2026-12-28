@@ -187,7 +187,7 @@ export async function checkServerJsUpdateAndSetup(isManual = false): Promise<voi
             const choice = await showRichAlert(
                 "info",
                 "Server Update Available",
-                `<div>A new version of the Stremio local server (<strong>${Helpers.escapeHtml(latestVersion)}</strong>) is available. Do you want to update it now?</div>`,
+                `<div>A new version of the Stremio local server (<strong>${Helpers.escapeHtml(latestVersion)}</strong>) is available. Do you want to see how to update it yourself?</div>`,
                 ["Yes", "No", "No and don't ask again"]
             );
 

@@ -556,6 +556,7 @@ class StreamingServer {
             const normalizedLatest = latestVersion.replace(/^v/i, "");
             const skipVersionPath = join(Properties.enhancedPath, "skip_server_version.txt");
             const currentVersionPath = join(this.streamingServerDir, "version.txt");
+            const declinedVersionPath = join(Properties.enhancedPath, "declined_server_version.txt");
             
             if (existsSync(skipVersionPath)) {
                 const skippedVersion = readFileSync(skipVersionPath, "utf8").trim().replace(/^v/i, "");
@@ -584,9 +585,24 @@ class StreamingServer {
                 return false;
             }
 
+
+            // A server.js placed by hand may have no version.txt. We can't tell how old it is, so ask
+            // only once per server version instead of on every launch.
+            const isVersionUnknown = !isMissing && !currentVersion;
+            if (isVersionUnknown && existsSync(declinedVersionPath)) {
+                const declinedVersion = readFileSync(declinedVersionPath, "utf8").trim().replace(/^v/i, "");
+                if (declinedVersion === normalizedLatest) {
+                    this.logger.info(`Installed server.js version is unknown and ${latestVersion} was already declined.`);
+                    return false;
+                }
+            }
+
+            // server.js is never downloaded by the app (licensing), so don't suggest that it will be.
             const promptMessage = isMissing 
-                ? `The local streaming server (server.js) version ${latestVersion} is required to play videos. Do you want to download and install it now?`
-                : `A new version of the Stremio local server (${latestVersion}) is available. Do you want to update it now?`;
+                ? `The local streaming server (server.js) version ${latestVersion} is required to play videos. You need to download the file and place it in a folder yourself. Do you want to set it up now? The next step shows you how.`
+                : isVersionUnknown
+                    ? `The app can't tell which version of the Stremio local server (server.js) you have. The latest is ${latestVersion}. Do you want to see how to update it yourself?`
+                    : `A new version of the Stremio local server (${latestVersion}) is available. Do you want to see how to update it yourself?`;
 
             const response = await Helpers.showAlert(
                 "question",
@@ -604,6 +620,8 @@ class StreamingServer {
             } else if (response === 2) { // No and don't ask again
                 writeFileSync(skipVersionPath, latestVersion, "utf8");
                 this.logger.info(`Saved skip preference for version ${latestVersion}`);
+            } else if (isVersionUnknown) { // No
+                writeFileSync(declinedVersionPath, latestVersion, "utf8");
             }
             return false;
         } catch (error) {
