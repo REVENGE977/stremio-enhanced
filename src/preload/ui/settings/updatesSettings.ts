@@ -1,15 +1,55 @@
 import { shell } from "electron";
 import { Marked } from "marked";
 import Updater, { LatestClientRelease } from "../../../core/Updater";
+import type { UpdateCheckResult, UpdateState } from "../../../core/UpdateManager";
+import { updatesAPI } from "../../api/updates";
 import { CLASSES, STORAGE_KEYS, URLS } from "../../../constants";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
+import { isPreviewVersion } from "../../../utils/version";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
 import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 
 const logger = getLogger("UpdatesSettings");
 
 let clientUpdateCheckInProgress = false;
+let updateModalOpen = false;
+let latestRelease: LatestClientRelease | null = null;
+let updateState: UpdateState | null = null;
+let stateListenerBound = false;
+
+function bindUpdateState(): void {
+    if (stateListenerBound) return;
+    stateListenerBound = true;
+    updatesAPI.onStateChanged((state) => {
+        updateState = state;
+        renderClientVersionInfo();
+    });
+}
+
+/** Ask the main process for the latest release. Throws with a message that can be shown to the user. */
+async function fetchLatest(): Promise<UpdateCheckResult> {
+    bindUpdateState();
+    const response = await updatesAPI.check();
+    if (!response.ok) throw new Error(response.error);
+    latestRelease = response.result.release;
+    updateState = await updatesAPI.getState();
+    return response.result;
+}
+
+function getDownloadPercent(state: UpdateState): number {
+    return state.total > 0 ? Math.min(100, Math.floor((state.received / state.total) * 100)) : 0;
+}
+
+function getStateSummary(state: UpdateState | null): string {
+    switch (state?.status) {
+        case "downloading": return `Downloading ${getDownloadPercent(state)}%`;
+        case "ready": return state.mode === "reveal" ? "Downloaded" : "Ready to install";
+        case "installing": return "Installing...";
+        case "error": return "Update failed";
+        default: return "";
+    }
+}
 
 function escapeHtml(text: string): string {
     return text
@@ -77,13 +117,14 @@ export function renderPatchNotesMarkdown(markdown?: string): string {
     return `<div class="enhanced-markdown">${rendered}</div>`;
 }
 
-function renderClientVersionInfo(): void {
-    const clientVersionInfo = document.getElementById("enhanced-client-version-info");
-    const patchNotesContainer = document.getElementById("enhanced-client-patch-notes");
+/** @param root pass the settings category while it isn't attached to the page yet */
+function renderClientVersionInfo(root: ParentNode = document): void {
+    const clientVersionInfo = root.querySelector<HTMLElement>("#enhanced-client-version-info");
+    const patchNotesContainer = root.querySelector<HTMLElement>("#enhanced-client-patch-notes");
     if (!clientVersionInfo) return;
 
     const currentVer = Updater.getCurrentVersion();
-    const latest = Updater.getLatestClientRelease();
+    const latest = latestRelease;
     if (!latest) {
         clientVersionInfo.innerHTML = `<span style="color: #ddd; font-weight: 600;">Installed Version:</span> v${escapeHtml(currentVer)}`;
         if (patchNotesContainer) patchNotesContainer.style.display = "none";
@@ -91,9 +132,12 @@ function renderClientVersionInfo(): void {
     }
 
     const hasUpdate = Helpers.isNewerVersion(latest.version, currentVer);
+    const summary = getStateSummary(updateState);
     const badge = hasUpdate
-        ? `<span style="color: #fcc419; font-weight: 600;">● Update available: v${escapeHtml(latest.version)}</span>`
-        : `<span style="color: #51cf66;">● Up to date (v${escapeHtml(latest.version)})</span>`;
+        ? `<span style="color: #fcc419; font-weight: 600;">● Update available: v${escapeHtml(latest.version)}${summary ? ` (${escapeHtml(summary)})` : ""}</span>`
+        : isPreviewVersion(currentVer)
+            ? `<span style="color: #a78bfa;">● Preview build (latest stable: v${escapeHtml(latest.version)})</span>`
+            : `<span style="color: #51cf66;">● Up to date (v${escapeHtml(latest.version)})</span>`;
     clientVersionInfo.innerHTML = `<span style="color: #ddd; font-weight: 600;">Installed Version:</span> v${escapeHtml(currentVer)} &bull; ${badge}`;
 
     if (patchNotesContainer) {
@@ -111,10 +155,14 @@ function renderClientVersionInfo(): void {
 }
 
 export async function showPatchNotesModal(release?: LatestClientRelease | null): Promise<void> {
-    const target = release || Updater.getLatestClientRelease() || (await Updater.fetchLatestClientRelease());
+    let target = release || latestRelease;
     if (!target) {
-        showToast("patch-notes-err", "Release Notes Unavailable", "Could not fetch release notes from GitHub.", "fail");
-        return;
+        try {
+            target = (await fetchLatest()).release;
+        } catch (err) {
+            showToast("patch-notes-err", "Release Notes Unavailable", (err as Error).message, "fail");
+            return;
+        }
     }
 
     renderClientVersionInfo();
@@ -142,6 +190,143 @@ export async function showPatchNotesModal(release?: LatestClientRelease | null):
 
     if (choice === 0) {
         openExternalUrl(target.releaseUrl);
+    }
+}
+
+/** What the main button does and says for each state of the update. */
+function getPrimaryAction(state: UpdateState): { label: string; run: (() => Promise<unknown>) | null } {
+    switch (state.status) {
+        case "downloading":
+            return { label: `Downloading... ${getDownloadPercent(state)}%`, run: null };
+        case "ready":
+            return { label: state.mode === "reveal" ? "Show New Version" : "Restart & Install", run: updatesAPI.install };
+        case "installing":
+            return { label: "Installing...", run: null };
+        case "error":
+            return { label: "Retry", run: updatesAPI.download };
+        default:
+            return { label: "Download", run: updatesAPI.download };
+    }
+}
+
+function renderUpdateModalState(statusEl: HTMLElement, state: UpdateState): void {
+    const button = statusEl.closest(".enhanced-modal-dialog")?.querySelector<HTMLElement>(".enhanced-modal-btn.variant-primary");
+    if (button) {
+        const action = getPrimaryAction(state);
+        const labelEl = button.querySelector<HTMLElement>(".enhanced-modal-btn-label") || button;
+        labelEl.textContent = action.label;
+        button.title = action.label;
+        button.style.pointerEvents = action.run ? "auto" : "none";
+        button.setAttribute("aria-disabled", action.run ? "false" : "true");
+    }
+
+    statusEl.replaceChildren();
+    statusEl.hidden = true;
+    const showText = (text: string, color: string) => {
+        const line = document.createElement("div");
+        line.textContent = text;
+        line.style.color = color;
+        statusEl.appendChild(line);
+        statusEl.hidden = false;
+    };
+
+    if (state.status === "error") {
+        showText(state.error || "The update failed.", "#ff8787");
+        if (state.hasFile) {
+            const openBtn = document.createElement("button");
+            openBtn.type = "button";
+            openBtn.className = "enhanced-modal-btn variant-secondary";
+            openBtn.textContent = "Open Downloaded File";
+            openBtn.style.marginTop = "8px";
+            openBtn.addEventListener("click", () => { void updatesAPI.openDownloaded(); });
+            statusEl.appendChild(openBtn);
+        }
+    } else if (state.status === "ready") {
+        showText(
+            state.mode === "reveal"
+                ? "The new version is downloaded. Close the app, then use the new file in place of the old one."
+                : "The update is ready. The app will close and reopen on the new version.",
+            "#8ce99a"
+        );
+    }
+}
+
+async function showUpdateModal(remote: LatestClientRelease, canDownload: boolean): Promise<void> {
+    if (updateModalOpen) return;
+    updateModalOpen = true;
+    let unsubscribe: (() => void) | null = null;
+
+    try {
+        const state = await updatesAPI.getState();
+        const statusId = "enhanced-update-status";
+        const detailsHtml = `
+            <div style="margin-bottom:10px;color:#e4e4e7;">A new version of <strong>Stremio Enhanced</strong> is available!</div>
+            <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:0.88rem;padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.05);margin-bottom:12px;">
+                <div style="color:rgba(255,255,255,0.6);">Installed:</div>
+                <div>v${escapeHtml(Updater.getCurrentVersion())}</div>
+                <div style="color:rgba(255,255,255,0.6);">Latest:</div>
+                <div style="color:#a78bfa;font-weight:700;">v${escapeHtml(remote.version)}</div>
+            </div>
+            <div id="${statusId}" role="status" style="margin-bottom:12px;" hidden></div>
+            ${remote.body ? `
+                <div style="font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.58);margin-bottom:6px;">What's New</div>
+                <div style="padding:10px 12px;border-radius:8px;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.08);">
+                    ${renderPatchNotesMarkdown(remote.body)}
+                </div>
+            ` : ""}
+        `;
+
+        const downloadButton = {
+            label: "Download",
+            primary: true,
+            keepOpen: true,
+            onClick: async () => {
+                await getPrimaryAction(await updatesAPI.getState()).run?.();
+            },
+        };
+        const choicePromise = showRichAlert("info", "Client Update Available", detailsHtml, [
+            ...(canDownload ? [downloadButton] : []),
+            { label: "Open Release Page", primary: !canDownload },
+            { label: "Skip This Version", primary: false },
+            { label: "Later", primary: false },
+        ]);
+
+        // The dialog is in the page as soon as showRichAlert returns
+        const statusEl = document.getElementById(statusId);
+        if (canDownload && statusEl) {
+            unsubscribe = updatesAPI.onStateChanged((next) => renderUpdateModalState(statusEl, next));
+            renderUpdateModalState(statusEl, state);
+        }
+
+        const choice = (await choicePromise) - (canDownload ? 1 : 0);
+        if (choice === 0) {
+            openExternalUrl(remote.releaseUrl);
+        } else if (choice === 1) {
+            localStorage.setItem(STORAGE_KEYS.SKIPPED_CLIENT_VERSION, remote.version);
+            showToast("client-update-skipped", "Version Skipped", `Skipped client update v${remote.version}.`, "info");
+        }
+    } finally {
+        unsubscribe?.();
+        updateModalOpen = false;
+    }
+}
+
+async function downloadInBackground(remote: LatestClientRelease): Promise<void> {
+    try {
+        const state = await updatesAPI.download();
+        if (updateModalOpen) return;
+        if (state.status === "error") {
+            showToast("client-update-error", "Update Download Failed", state.error || "The download failed.", "fail");
+        } else if (state.status === "ready") {
+            if (location.hash.startsWith("#/player")) {
+                // Don't cover the video with a dialog
+                showToast("client-update-ready", "Update Ready", `v${remote.version} is downloaded. Install it from Settings > Client Updates.`, "info");
+            } else {
+                await showUpdateModal(remote, true);
+            }
+        }
+    } catch (err) {
+        logger.error(`Background update download failed: ${(err as Error).message}`);
     }
 }
 
@@ -174,22 +359,9 @@ export async function checkClientUpdate(isManual = false): Promise<boolean> {
         }
 
         const skippedVersion = localStorage.getItem(STORAGE_KEYS.SKIPPED_CLIENT_VERSION);
-        const remote = await Updater.fetchLatestClientRelease();
+        const { release: remote, hasUpdate, hasAsset } = await fetchLatest();
         renderClientVersionInfo();
 
-        if (!remote) {
-            if (isManual) {
-                showToast(
-                    "client-update-error",
-                    "Update Check Failed",
-                    "Could not fetch the latest client version from GitHub.",
-                    "fail"
-                );
-            }
-            return false;
-        }
-
-        const hasUpdate = Helpers.isNewerVersion(remote.version, currentVersion);
         if (!hasUpdate) {
             if (isManual) {
                 showToast(
@@ -207,59 +379,20 @@ export async function checkClientUpdate(isManual = false): Promise<boolean> {
             return true;
         }
 
-        const detailsHtml = `
-            <div style="margin-bottom:10px;color:#e4e4e7;">A new version of <strong>Stremio Enhanced</strong> is available!</div>
-            <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:0.88rem;padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.05);margin-bottom:12px;">
-                <div style="color:rgba(255,255,255,0.6);">Installed:</div>
-                <div>v${escapeHtml(currentVersion)}</div>
-                <div style="color:rgba(255,255,255,0.6);">Latest:</div>
-                <div style="color:#a78bfa;font-weight:700;">v${escapeHtml(remote.version)}</div>
-            </div>
-            ${remote.body ? `
-                <div style="font-size:0.82rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.58);margin-bottom:6px;">What's New</div>
-                <div style="padding:10px 12px;border-radius:8px;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.08);">
-                    ${renderPatchNotesMarkdown(remote.body)}
-                </div>
-            ` : ""}
-        `;
-
-        const choice = await showRichAlert(
-            "info",
-            "Client Update Available",
-            detailsHtml,
-            [
-                {
-                    label: "Download",
-                    primary: true,
-                    keepOpen: true,
-                    onClick: async (btnEl) => {
-                        if (btnEl.style.pointerEvents === "none") return;
-                        btnEl.style.pointerEvents = "none";
-                        const labelEl = btnEl.querySelector<HTMLElement>(".enhanced-modal-btn-label") || btnEl;
-                        await Updater.downloadAndExecuteUpdate(labelEl, remote.assets);
-                        if (labelEl.innerText === "Download Failed") {
-                            btnEl.style.pointerEvents = "auto";
-                        }
-                    },
-                },
-                { label: "Open Release Page" },
-                { label: "Skip This Version" },
-                { label: "Later" },
-            ]
-        );
-
-        if (choice === 1) {
-            openExternalUrl(remote.releaseUrl);
-        } else if (choice === 2) {
-            localStorage.setItem(STORAGE_KEYS.SKIPPED_CLIENT_VERSION, remote.version);
-            showToast(
-                "client-update-skipped",
-                "Version Skipped",
-                `Skipped client update v${remote.version}.`,
-                "info"
-            );
+        const canDownload = updateState?.mode === "restart" || updateState?.mode === "reveal";
+        if (!isManual && canDownload && !hasAsset) {
+            logger.info(`v${remote.version} has no download for this system yet.`);
+            return true;
         }
 
+        const autoDownload = localStorage.getItem(STORAGE_KEYS.AUTO_DOWNLOAD_UPDATES) === "true";
+        if (!isManual && canDownload && autoDownload && updateState?.status === "idle") {
+            // Not awaited, so a manual check can still open the dialog and show progress
+            void downloadInBackground(remote);
+            return true;
+        }
+
+        await showUpdateModal(remote, canDownload && hasAsset);
         return true;
     } catch (err) {
         logger.error(`Error checking for client updates: ${(err as Error).message}`);
@@ -267,7 +400,7 @@ export async function checkClientUpdate(isManual = false): Promise<boolean> {
             showToast(
                 "client-update-error",
                 "Update Check Failed",
-                "An unexpected error occurred while checking for client updates.",
+                (err as Error).message,
                 "fail"
             );
         }
@@ -296,14 +429,14 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
     const viewPatchNotesBtn = createButton({
         id: "viewpatchnotesBtn",
         label: "View Patch Notes",
-        onClick: () => { void showPatchNotesModal(Updater.getLatestClientRelease()); },
+        onClick: () => { void showPatchNotesModal(latestRelease); },
     });
     const openClientReleasesBtn = createButton({
         id: "openclientreleasesBtn",
         label: "View Releases",
         title: "View Releases on GitHub",
         onClick: () => {
-            const url = Updater.getLatestClientRelease()?.releaseUrl || URLS.RELEASES_PAGE;
+            const url = latestRelease?.releaseUrl || URLS.RELEASES_PAGE;
             openExternalUrl(url);
         },
     });
@@ -336,13 +469,29 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
         },
     });
 
+    const { row: autoDownloadOption } = createToggleOption({
+        id: "autoDownloadUpdates",
+        label: "Download updates automatically",
+        description: "Download new versions found by the startup check in the background (about 200-300 MB). You choose when to install them.",
+        checked: localStorage.getItem(STORAGE_KEYS.AUTO_DOWNLOAD_UPDATES) === "true",
+        // Flatpak updates come from Flathub
+        hidden: Boolean(process.env.FLATPAK_ID),
+        onChange: (isChecked) => {
+            logger.info(`Automatic update downloads toggled ${isChecked ? "ON" : "OFF"}`);
+            localStorage.setItem(STORAGE_KEYS.AUTO_DOWNLOAD_UPDATES, isChecked ? "true" : "false");
+        },
+    });
+
     category.appendChild(optionRow);
     category.appendChild(clientVersionInfo);
     category.appendChild(patchNotesContainer);
     category.appendChild(startupOption);
+    category.appendChild(autoDownloadOption);
 
-    renderClientVersionInfo();
-    if (!Updater.getLatestClientRelease()) {
-        Updater.fetchLatestClientRelease().then(() => renderClientVersionInfo()).catch(() => {});
+    renderClientVersionInfo(category);
+    if (!latestRelease) {
+        fetchLatest().then(() => renderClientVersionInfo()).catch((err) => {
+            logger.warn(`Could not fetch the latest release: ${(err as Error).message}`);
+        });
     }
 }

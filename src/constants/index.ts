@@ -65,6 +65,7 @@ export const STORAGE_KEYS = {
     CURRENT_THEME: 'currentTheme',
     DISCORD_RPC: 'discordrichpresence',
     CHECK_UPDATES_ON_STARTUP: 'checkForUpdatesOnStartup',
+    AUTO_DOWNLOAD_UPDATES: 'autoDownloadUpdates',
     SKIPPED_CLIENT_VERSION: 'skippedClientVersion',
     AUTOKILL_SERVICE: 'autokillService',
     EXTERNAL_PLAYER: 'externalPlayer',
@@ -156,6 +157,12 @@ export const IPC_CHANNELS = {
     SERVER_PREPARE_UPDATE: 'server-prepare-update',
     SERVER_SKIP_VERSION: 'server-skip-version',
     SERVER_OPTIMIZE_SETTINGS: 'server-optimize-settings',
+    UPDATE_CHECK: 'update-check',
+    UPDATE_GET_STATE: 'update-get-state',
+    UPDATE_DOWNLOAD: 'update-download',
+    UPDATE_INSTALL: 'update-install',
+    UPDATE_OPEN_DOWNLOADED: 'update-open-downloaded',
+    UPDATE_STATE_CHANGED: 'update-state-changed',
     EXPORT_SETTINGS: 'export-settings',
     IMPORT_SETTINGS: 'import-settings',
 } as const;
@@ -180,6 +187,8 @@ export const URLS = {
 } as const;
 
 // server.js (Stremio streaming server) Download URL
+// Only ever show this link or open it in the browser. Because of licensing, the app must never download
+// server.js itself or include it in a build; the user has to set it up manually.
 export const SERVER_JS_URL = "https://dl.strem.io/server/v4.20.17/desktop/server.js";
 
 // FFmpeg Download URLs
