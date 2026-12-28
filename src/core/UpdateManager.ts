@@ -1,10 +1,11 @@
 import { existsSync } from "fs";
-import { copyFile, mkdir, readFile, readdir, rm, rmdir, writeFile } from "fs/promises";
+import { chmod, copyFile, mkdir, readFile, readdir, rm, rmdir, writeFile } from "fs/promises";
 import { basename, dirname, join } from "path";
 import Updater, { GitHubReleaseAsset, LatestClientRelease } from "./Updater";
 import { downloadVerified, ExpectedFile, FetchLike, fileMatches, parseSha256Digest } from "../utils/updateDownload";
 import {
     cleanMacLeftovers,
+    getAppImageRelaunchEnv,
     getMacBundlePath,
     getUpdateMode,
     InstallType,
@@ -209,6 +210,11 @@ export class UpdateManager {
                 log("info", `Downloaded and verified ${dest}`);
             }
 
+            if (this.deps.installType === "linux-appimage") {
+                // If the app can't replace itself, the user gets this file and it has to start
+                await chmod(dest, 0o755).catch((err) => log("warn", `Couldn't make ${dest} executable: ${describeError(err)}`));
+            }
+
             this.downloaded = { path: dest, version: release.version, ...expected };
             this.setState({ status: "ready", received: expected.size });
         } catch (err) {
@@ -274,10 +280,7 @@ export class UpdateManager {
             case "linux-appimage": {
                 if (!env.APPIMAGE) throw new Error("Couldn't find the AppImage's location.");
                 const target = await installAppImage(update.path, env.APPIMAGE);
-                // The new AppImage sets these itself
-                const cleanEnv = { ...env };
-                for (const key of ["APPIMAGE", "APPDIR", "ARGV0", "OWD"]) delete cleanEnv[key];
-                await this.relaunchAfterExit([pid, target, "", "linux"], cleanEnv);
+                await this.relaunchAfterExit([pid, target, "", "linux"], getAppImageRelaunchEnv(env));
                 break;
             }
 

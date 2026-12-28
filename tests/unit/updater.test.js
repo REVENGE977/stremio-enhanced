@@ -84,6 +84,8 @@ test("detectInstallType tells every package apart", () => {
     assert.equal(detect({ platform: "linux", execPath: "/tmp/.mount_abc/stremio-enhanced", env: appImageEnv }), "linux-appimage");
     // A tar.gz copy started from a different AppImage inherits its variables
     assert.equal(detect({ platform: "linux", execPath: "/opt/stremio/stremio-enhanced", env: appImageEnv }), "manual");
+    // Without APPDIR there is no telling whose APPIMAGE it is
+    assert.equal(detect({ platform: "linux", execPath: "/opt/stremio/stremio-enhanced", env: { APPIMAGE: "/home/me/app.AppImage" } }), "manual");
     assert.equal(detect({ platform: "linux", execPath: "/app/x", env: { ...appImageEnv, FLATPAK_ID: "io.x" } }), "flatpak");
     assert.equal(detect({ platform: "win32", execPath: winExe, isPackaged: false, exists: () => true }), "manual");
 });
@@ -451,7 +453,18 @@ test("Linux AppImage: replaced before quitting, then reopened with a clean envir
     const h = createHarness(t, {
         dir,
         installType: "linux-appimage",
-        env: { APPIMAGE: appImage, APPDIR: "/tmp/.mount_x", HOME: "/home/me" },
+        env: {
+            APPIMAGE: appImage,
+            APPDIR: "/tmp/.mount_x",
+            ARGV0: appImage,
+            OWD: "/home/me",
+            HOME: "/home/me",
+            // As set by AppRun, in front of what the user already had
+            PATH: "/tmp/.mount_x:/tmp/.mount_x/usr/sbin:/usr/bin:/tmp/.mount_xyz/bin",
+            LD_LIBRARY_PATH: "/tmp/.mount_x/usr/lib",
+            XDG_DATA_DIRS: "/tmp/.mount_x/usr/share/:/usr/local/share/:/usr/share/",
+            GSETTINGS_SCHEMA_DIR: "/tmp/.mount_x/usr/share/glib-2.0/schemas:/opt/schemas",
+        },
         launchArgs: ["--devtools"],
         spawnDetached: async (file, args, env) => { spawned = { file, args, env }; },
     });
@@ -461,8 +474,34 @@ test("Linux AppImage: replaced before quitting, then reopened with a clean envir
     assert.equal(fs.readFileSync(appImage, "utf8"), "installer");
     assert.equal(spawned.file, "/bin/sh");
     assert.deepEqual(spawned.args.slice(3), [String(process.pid), fs.realpathSync(appImage), "", "linux", "--devtools"]);
-    assert.deepEqual(spawned.env, { HOME: "/home/me" });
+    assert.deepEqual(spawned.env, {
+        HOME: "/home/me",
+        PATH: "/usr/bin:/tmp/.mount_xyz/bin",
+        XDG_DATA_DIRS: "/usr/local/share/:/usr/share/",
+        GSETTINGS_SCHEMA_DIR: "/opt/schemas",
+    }, "nothing points at the old mount");
     assert.equal(h.of("quit").length, 1);
+});
+
+test("Linux AppImage: when it can't be replaced, the user gets a file that can be started", {
+    skip: process.platform === "win32" ? "needs POSIX permissions" : false,
+}, async (t) => {
+    const dir = tempDir(t);
+    const env = { APPIMAGE: path.join(dir, "missing", "Stremio.AppImage"), APPDIR: "/tmp/.mount_x" };
+    const h = createHarness(t, { dir, installType: "linux-appimage", env });
+    const file = path.join(dir, "updates", "9.0.0", h.asset.name);
+    await h.manager.check();
+    await h.manager.download();
+    assert.equal(fs.statSync(file).mode & 0o777, 0o755);
+
+    assert.equal((await h.manager.install()).status, "error");
+    assert.deepEqual(h.of("show"), [["show", file]]);
+    assert.equal(h.of("spawn").length + h.of("quit").length, 0);
+
+    // Also when Retry reuses a file that isn't executable
+    fs.chmodSync(file, 0o644);
+    assert.equal((await h.manager.download()).status, "ready");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o755);
 });
 
 test("a version bumped before its release is published is not offered", async () => {

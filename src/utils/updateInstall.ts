@@ -57,8 +57,9 @@ export function detectInstallType(ctx: InstallContext): InstallType {
     if (ctx.platform === "linux" && ctx.env.APPIMAGE) {
         // APPIMAGE is inherited by child processes, so make sure it describes this app
         // and not some other AppImage (a terminal or launcher) that started a tar.gz copy.
+        // AppImages always set both, so without APPDIR we can't tell and must not replace that file.
         const appDir = ctx.env.APPDIR;
-        return !appDir || isInsideAppDir(ctx.execPath, appDir) ? "linux-appimage" : "manual";
+        return appDir && isInsideAppDir(ctx.execPath, appDir) ? "linux-appimage" : "manual";
     }
     return "manual";
 }
@@ -265,6 +266,23 @@ exec "$target" "$@"
 /** Launch options to keep across a restart, without the stremio:// link the app may have been opened with. */
 export function getRelaunchArgs(argv: string[]): string[] {
     return argv.slice(1).filter((arg) => !arg.startsWith("stremio://"));
+}
+
+/**
+ * The environment for reopening an updated AppImage, without what the old one added to it. Its AppRun puts
+ * folders of its mount in front of these lists, and that mount (in the shared /tmp) is gone after the restart.
+ */
+export function getAppImageRelaunchEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const { APPIMAGE, APPDIR, ARGV0, OWD, ...clean } = env;
+    if (!APPDIR) return clean;
+    for (const key of ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "GSETTINGS_SCHEMA_DIR"]) {
+        const value = clean[key];
+        if (!value) continue;
+        const kept = value.split(":").filter((dir) => !isInsideAppDir(`${dir}/`, APPDIR));
+        if (kept.length > 0) clean[key] = kept.join(":");
+        else delete clean[key];
+    }
+    return clean;
 }
 
 export type SpawnDetached = (file: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<void>;
