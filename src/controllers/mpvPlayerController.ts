@@ -1613,7 +1613,9 @@ class MpvPlayerController {
             colorGamma: asStr(vp?.gamma),
             colorMatrix: asStr(vp?.colormatrix),
             sigPeak: asNum(vp?.['sig-peak']),
-            pixelFormat: asStr(vp?.pixelformat),
+            // With zero-copy hwdec, pixelformat is only the surface type (vaapi, d3d11, ...);
+            // hw-pixelformat holds the real format (nv12, p010) and is absent otherwise.
+            pixelFormat: asStr(vp?.['hw-pixelformat']) ?? asStr(vp?.pixelformat),
             audioCodec: getStr('audio-codec-name'),
             audioChannels: asStr(ap?.['hr-channels']) ?? asStr(ap?.channels),
             audioSampleRate: asInt(ap?.samplerate),
