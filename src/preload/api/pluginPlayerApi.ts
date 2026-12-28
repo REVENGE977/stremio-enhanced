@@ -17,11 +17,9 @@ type PlayerListener = (payload: any) => void;
 
 const propListeners = new Map<string, Set<MpvPropCallback>>();
 const observedInSession = new Set<string>();
-const extraObservedProps = new Set<string>();
 const playerListeners = new Map<PlayerEventName, Set<PlayerListener>>();
 
 let initialized = false;
-let needsReobserve = false;
 
 let paused = false;
 let hasPauseState = false;
@@ -43,20 +41,9 @@ function postMpvIpc(args: any[]): void {
 
 function ensureObservedProp(prop: string): void {
     if (typeof prop !== 'string' || !prop) return;
-    extraObservedProps.add(prop);
     if (!observedInSession.has(prop)) {
         observedInSession.add(prop);
-        postMpvIpc(['mpv-observe-prop', prop]);
-    }
-}
-
-function reobserveActiveProps(): void {
-    const toObserve = new Set<string>([...propListeners.keys(), ...extraObservedProps]);
-    for (const prop of toObserve) {
-        if (!observedInSession.has(prop)) {
-            observedInSession.add(prop);
-            postMpvIpc(['mpv-observe-prop', prop]);
-        }
+        postMpvIpc(['mpv-observe-plugin-prop', prop]);
     }
 }
 
@@ -121,12 +108,11 @@ export function setupPluginPlayerApi(): void {
             if (!msg || !Array.isArray(msg.args)) return;
             const [action, payload] = msg.args;
 
-            if (action === 'mpv-prop-change' && payload && typeof payload.name === 'string') {
-                if (needsReobserve) {
-                    needsReobserve = false;
-                    reobserveActiveProps();
-                }
-
+            if (
+                (action === 'mpv-prop-change' || action === 'mpv-plugin-prop-sync') &&
+                payload &&
+                typeof payload.name === 'string'
+            ) {
                 const { name, data } = payload;
 
                 const listeners = propListeners.get(name);
@@ -213,13 +199,7 @@ export function setupPluginPlayerApi(): void {
                         });
                     }
                 }
-            } else if (action === 'mpv-observers-reset') {
-                observedInSession.clear();
-                needsReobserve = false;
-                reobserveActiveProps();
             } else if (action === 'mpv-event-ended') {
-                observedInSession.clear();
-                needsReobserve = true;
                 ended = true;
                 wasSeeking = false;
                 hasPauseState = false;
@@ -267,7 +247,7 @@ export const pluginPlayerAPI = {
 
             if (!observedInSession.has(prop)) {
                 observedInSession.add(prop);
-                postMpvIpc(['mpv-observe-prop', prop]);
+                postMpvIpc(['mpv-observe-plugin-prop', prop]);
             }
 
             return () => {

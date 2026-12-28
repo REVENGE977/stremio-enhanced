@@ -325,7 +325,9 @@ class MpvPlayerController {
 
     private videoReadyState = new VideoReadyState();
     private observedProperties = new Set<string>();
+    private pluginObservedProperties = new Set<string>();
     private registeredMpvObservers = new Set<string>();
+    private pendingInitialProperties = new Set<string>();
     private readonly internalObservedProperties = new Set<string>([
         'audio-params',
         'paused-for-cache',
@@ -687,8 +689,15 @@ class MpvPlayerController {
             if (isMainFrame && !isInPlace) {
                 this.rendererReady = false;
                 interfaceZoom.onMainFrameNavigation();
-                this.resetSessionState();
+                this.resetSessionState(false);
                 this.stopPlayback();
+            }
+        });
+
+        win.webContents.on('did-navigate', () => {
+            if (this.pluginObservedProperties.size > 0) {
+                this.pluginObservedProperties.clear();
+                this.resetMpvObservers();
             }
         });
 
@@ -703,7 +712,7 @@ class MpvPlayerController {
             this.windowMinimized = false;
             this.rendererReady = false;
             this.windowHooksAttached = false;
-            this.resetSessionState();
+            this.resetSessionState(true);
             this.stopPlayback();
         });
 
@@ -1067,8 +1076,10 @@ class MpvPlayerController {
 
     private observeMpvPropertyOnce(name: string): void {
         if (!this.mpv || !this.available || this.registeredMpvObservers.has(name)) return;
+        const rc = this.mpv.observeProperty(name, observeFormatForProperty(name));
+        if (typeof rc === 'number' && rc < 0) return;
         this.registeredMpvObservers.add(name);
-        this.mpv.observeProperty(name, observeFormatForProperty(name));
+        this.pendingInitialProperties.add(name);
     }
 
     private ensureInternalObservers(): void {
@@ -1080,9 +1091,67 @@ class MpvPlayerController {
     private resetMpvObservers(): void {
         this.observedProperties.clear();
         this.registeredMpvObservers.clear();
+        this.pendingInitialProperties.clear();
         if (this.mpv && this.available) {
             this.mpv.unobserveAll();
             this.ensureInternalObservers();
+            for (const prop of this.pluginObservedProperties) {
+                this.observeMpvPropertyOnce(prop);
+            }
+        }
+    }
+
+    private isForwardedProperty(name: string): boolean {
+        return this.observedProperties.has(name) || this.pluginObservedProperties.has(name);
+    }
+
+    private observeForwardedProperty(
+        name: string,
+        observers: Set<string>,
+        syncEvent: 'mpv-prop-change' | 'mpv-plugin-prop-sync'
+    ): void {
+        const alreadyRegistered = this.registeredMpvObservers.has(name);
+        const isNewObserver = !observers.has(name);
+        observers.add(name);
+        this.observeMpvPropertyOnce(name);
+        // mpv only reports the initial value when a property is first registered, so a later
+        // observer of the same property has to be sent the current value explicitly—unless
+        // mpv's initial property-change for that registration is still in flight.
+        if (alreadyRegistered && isNewObserver && !this.pendingInitialProperties.has(name)) {
+            this.sendCurrentPropertyValue(name, syncEvent);
+        }
+    }
+
+    private sendCurrentPropertyValue(name: string, eventName: 'mpv-prop-change' | 'mpv-plugin-prop-sync'): void {
+        if (!this.mpv || !this.available) return;
+        let data: unknown;
+        if (name === 'audio-params') {
+            data = this.cachedAudioParams;
+        } else if (name === 'paused-for-cache') {
+            if (this.cachedPausedForCache === null) return;
+            data = this.cachedPausedForCache;
+        } else {
+            let raw: unknown;
+            try {
+                raw = this.mpv.getRawProperty(name, NODE_PROPERTIES.has(name) ? 'node' : 'string') ?? null;
+            } catch {
+                return;
+            }
+            data = raw === null ? null : parseShellPropertyValue(name, raw);
+            if (name === 'time-pos' && data === null) return;
+            if (data === null && (name === 'sub-text' || name === 'secondary-sub-text')) data = '';
+            if (name === 'track-list') this.unwrapTrackListUrls(data);
+        }
+        this.sendShellEvent(eventName, { name, data });
+    }
+
+    private unwrapTrackListUrls(trackList: unknown): void {
+        if (!Array.isArray(trackList)) return;
+        for (const track of trackList) {
+            if (track && typeof track === 'object' && typeof (track as Record<string, unknown>)['external-filename'] === 'string') {
+                (track as Record<string, unknown>)['external-filename'] =
+                    subtitleProxyController.unwrapUrl((track as Record<string, unknown>)['external-filename'] as string);
+            }
         }
     }
 
@@ -1674,7 +1743,7 @@ class MpvPlayerController {
         this.syncedSecondarySubTrackId = null;
     }
 
-    private resetSessionState(): void {
+    private resetSessionState(clearPluginObservers = false): void {
         this.mediaEpoch += 1;
         this.pendingMediaUrl = null;
         this.clearCachedStreamStats();
@@ -1689,6 +1758,9 @@ class MpvPlayerController {
         this.lastBufferingStateSentAt = 0;
         this.streamHdrGamma = null;
         this.resetAudioFilterForTransition();
+        if (clearPluginObservers) {
+            this.pluginObservedProperties.clear();
+        }
         this.resetMpvObservers();
         if (this.mpv && this.available) {
             this.reconcileHdrMode();
@@ -1736,7 +1808,9 @@ class MpvPlayerController {
         this.clearPendingSubCommands();
         this.videoReadyState.reset();
         this.observedProperties.clear();
+        this.pluginObservedProperties.clear();
         this.registeredMpvObservers.clear();
+        this.pendingInitialProperties.clear();
         this.observedSubCues.clear();
         this.cachedAudioParams = null;
         this.appliedAudioFilterSpec = null;
@@ -2221,34 +2295,23 @@ class MpvPlayerController {
                     // we never wipe properties observed before 'path'.
                     if (data === 'path' && this.observedProperties.has('path')) {
                         this.resetMpvObservers();
-                        this.sendShellEvent('mpv-observers-reset', null);
                     }
-                    const wasObservedByShell = this.observedProperties.has(data);
-                    const alreadyRegistered = this.registeredMpvObservers.has(data);
-                    this.observedProperties.add(data);
-                    this.observeMpvPropertyOnce(data);
-                    if (alreadyRegistered && !wasObservedByShell && data === 'audio-params') {
-                        this.sendShellEvent('mpv-prop-change', {
-                            name: 'audio-params',
-                            data: this.cachedAudioParams,
-                        });
-                    } else if (alreadyRegistered && !wasObservedByShell && data === 'paused-for-cache' && this.cachedPausedForCache !== null) {
-                        this.sendShellEvent('mpv-prop-change', {
-                            name: 'paused-for-cache',
-                            data: this.cachedPausedForCache,
-                        });
-                    } else if (alreadyRegistered && !wasObservedByShell && (data === 'sub-text' || data === 'secondary-sub-text')) {
-                        this.sendShellEvent('mpv-prop-change', {
-                            name: data,
-                            data: this.mpv.getRawProperty(data) ?? '',
-                        });
-                    } else if (alreadyRegistered && !wasObservedByShell && data === 'mute') {
-                        const rawMute = this.mpv.getRawProperty('mute', 'string');
-                        this.sendShellEvent('mpv-prop-change', {
-                            name: 'mute',
-                            data: rawMute === 'yes' || rawMute === 'true',
-                        });
+                    this.observeForwardedProperty(data, this.observedProperties, 'mpv-prop-change');
+                }
+                break;
+            }
+
+            // Plugin observers are tracked apart from Stremio Web's, so a plugin observing 'path'
+            // is never mistaken for a ShellVideo re-mount (#158). Initial value syncs use a
+            // plugin-only event so observing a property mid-playback never broadcasts a spurious
+            // mpv-prop-change to Stremio Web, videoBridge, or mpvPlaybackState.
+            case 'mpv-observe-plugin-prop': {
+                if (typeof data === 'string' && this.mpv) {
+                    if (!isAllowedMpvReadProperty(data)) {
+                        logger.warn(`Blocked disallowed mpv property observe: '${data}'`);
+                        break;
                     }
+                    this.observeForwardedProperty(data, this.pluginObservedProperties, 'mpv-plugin-prop-sync');
                 }
                 break;
             }
@@ -2558,6 +2621,7 @@ class MpvPlayerController {
             }
             case 'property-change': {
                 if (!event.name || event.value === undefined) return;
+                this.pendingInitialProperties.delete(event.name);
 
                 const data = event.value === null ? null : parseShellPropertyValue(event.name, event.value);
                 // mpv clears time-pos as a file ends, before end-file; Stremio would read it as 0 and ignore the end.
@@ -2597,19 +2661,19 @@ class MpvPlayerController {
                     this.cachedVolume = typeof data === 'number' && Number.isFinite(data) ? data : null;
                 } else if (event.name === 'sub-text' || event.name === 'secondary-sub-text') {
                     this.recordObservedSubtitleCue(event.name === 'secondary-sub-text' ? 'secondary' : 'primary', data);
-                    if (!this.observedProperties.has(event.name)) {
+                    if (!this.isForwardedProperty(event.name)) {
                         break;
                     }
                 } else if (event.name === 'sid' || event.name === 'secondary-sid') {
                     this.handleSubtitleTrackChange(event.name === 'secondary-sid' ? 'secondary' : 'primary', data);
-                    if (!this.observedProperties.has(event.name)) {
+                    if (!this.isForwardedProperty(event.name)) {
                         break;
                     }
                 } else if (event.name === 'paused-for-cache') {
                     const isBuffering = data === true || data === 'yes' || data === 'true';
                     this.cachedPausedForCache = isBuffering;
                     preloadController.setPlaybackBuffering(isBuffering);
-                    if (!this.observedProperties.has('paused-for-cache')) {
+                    if (!this.isForwardedProperty('paused-for-cache')) {
                         break;
                     }
                 } else if (event.name === 'seeking' || event.name === 'pause') {
@@ -2622,7 +2686,7 @@ class MpvPlayerController {
                     } else if (!this.playbackActive) {
                         this.cachedAudioParams = null;
                     }
-                    if (!this.observedProperties.has('audio-params')) {
+                    if (!this.isForwardedProperty('audio-params')) {
                         break;
                     }
                 } else if (event.name === 'video-params') {
@@ -2637,13 +2701,8 @@ class MpvPlayerController {
                         this.streamHdrGamma = null;
                     }
                     this.reconcileHdrMode();
-                } else if (event.name === 'track-list' && Array.isArray(data)) {
-                    for (const track of data) {
-                        if (track && typeof track === 'object' && typeof (track as Record<string, unknown>)['external-filename'] === 'string') {
-                            (track as Record<string, unknown>)['external-filename'] =
-                                subtitleProxyController.unwrapUrl((track as Record<string, unknown>)['external-filename'] as string);
-                        }
-                    }
+                } else if (event.name === 'track-list') {
+                    this.unwrapTrackListUrls(data);
                 }
 
                 this.sendShellEvent('mpv-prop-change', {

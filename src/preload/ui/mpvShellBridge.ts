@@ -545,7 +545,7 @@ export function setupMpvShellBridge(): boolean {
             // Non-JSON or unrelated payload
         }
 
-        if (mainWorldCallback) {
+        if (mainWorldCallback && parsed?.args?.[0] !== 'mpv-plugin-prop-sync') {
             try {
                 mainWorldCallback(message);
             } catch {
@@ -601,6 +601,9 @@ export function setupMpvShellBridge(): boolean {
                             console.warn(`[MpvShellBridge] Blocked disallowed mpv-observe-prop: '${String(arg)}'`);
                             return;
                         }
+                    } else if (method === 'mpv-observe-plugin-prop') {
+                        console.warn(`[MpvShellBridge] Blocked direct page-world mpv-observe-plugin-prop: '${String(arg)}'`);
+                        return;
                     }
                 }
             } catch {
