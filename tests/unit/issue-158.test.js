@@ -383,3 +383,34 @@ test("Issue #158: a committed page reload and window close forget plugin observe
         h.cleanup();
     }
 });
+
+test("Pausing sends the last position when the time-pos throttle held it back", () => {
+    const h = createHarness();
+    try {
+        const change = (name, value) => h.controller.handleMpvEvent({ type: "property-change", name, value });
+        const sent = () => h.toStremio.splice(0).map(([, prop]) => [prop.name, prop.data]);
+
+        change("path", "http://127.0.0.1/a.mkv");
+        change("time-pos", "10");
+        change("time-pos", "10.1"); // within 200 ms of the last one
+        assert.deepEqual(sent().filter(([name]) => name === "time-pos"), [["time-pos", 10]]);
+
+        change("pause", "yes");
+        assert.deepEqual(sent(), [["time-pos", 10.1], ["pause", true]]);
+
+        // Nothing new to send, and nothing on resume.
+        change("pause", "no");
+        change("pause", "yes");
+        assert.deepEqual(sent(), [["pause", false], ["pause", true]]);
+
+        // The position of the previous file isn't sent for the next one.
+        change("time-pos", "10.2");
+        change("time-pos", "10.3");
+        change("path", "http://127.0.0.1/b.mkv");
+        sent();
+        change("pause", "yes");
+        assert.deepEqual(sent(), [["pause", true]]);
+    } finally {
+        h.cleanup();
+    }
+});
