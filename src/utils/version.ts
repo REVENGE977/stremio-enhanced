@@ -48,3 +48,8 @@ export function isNewerVersion(version1: string, version2: string): boolean {
     }
     return comparePrerelease(a.prerelease, b.prerelease) > 0;
 }
+
+/** True for versions such as "1.3.3-preview.3". */
+export function isPreviewVersion(version: string): boolean {
+    return parseVersion(version).prerelease.length > 0;
+}

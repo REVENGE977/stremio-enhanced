@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const distDir = path.resolve(__dirname, "../../dist");
-const { isNewerVersion } = require(path.join(distDir, "utils/version.js"));
+const { isNewerVersion, isPreviewVersion } = require(path.join(distDir, "utils/version.js"));
 const install = require(path.join(distDir, "utils/updateInstall.js"));
 const { downloadVerified, parseSha256Digest, fileMatches } = require(path.join(distDir, "utils/updateDownload.js"));
 const { UpdateManager } = require(path.join(distDir, "core/UpdateManager.js"));
@@ -62,6 +62,12 @@ test("isNewerVersion follows semver order, including previews", () => {
     }
     assert.equal(isNewerVersion("v1.3.2", "1.3.2"), false);
     assert.equal(isNewerVersion("1.3", "1.3.0"), false);
+});
+
+test("isPreviewVersion only matches versions with a suffix", () => {
+    assert.equal(isPreviewVersion("1.3.3-preview.3"), true);
+    assert.equal(isPreviewVersion("v1.3.2-preview"), true);
+    assert.equal(isPreviewVersion("1.3.3"), false);
 });
 
 test("detectInstallType tells every package apart", () => {

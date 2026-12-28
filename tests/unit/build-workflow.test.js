@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const yaml = require("js-yaml");
 
 const repoRoot = path.resolve(__dirname, "../..");
@@ -102,6 +102,48 @@ test("build.yml wires prerelease, make_latest, and changelog body_path into Uplo
     });
     assert.deepEqual(evaluateReleaseFlags(false), { prerelease: false, make_latest: "true" });
     assert.deepEqual(evaluateReleaseFlags(true), { prerelease: true, make_latest: "false" });
+});
+
+test("build.yml writes the preview version into every build, before anything is built", () => {
+    const { jobs } = loadWorkflow();
+    assert.equal(jobs.configure.outputs.preview_version, "${{ steps.preview.outputs.version }}");
+    assert.equal(jobs.configure.steps.find((step) => step.id === "preview").if, "inputs.release_prerelease");
+
+    for (const jobName of ["build", "flatpak"]) {
+        const job = jobs[jobName];
+        assert.equal(job.needs, "configure", `${jobName} needs the configure outputs`);
+        const index = job.steps.findIndex((step) => step.name === "Set preview version");
+        assert.equal(index, 1, `${jobName} should set the version right after checkout`);
+        const step = job.steps[index];
+        assert.equal(step.if, "needs.configure.outputs.preview_version != ''");
+        assert.equal(step.env.PREVIEW_VERSION, "${{ needs.configure.outputs.preview_version }}");
+        assert.match(step.run, /> version$/);
+    }
+});
+
+test("build.yml takes the preview version from the release tag and rejects unusable tags", (t) => {
+    const script = loadWorkflow().jobs.configure.steps.find((step) => step.id === "preview").run;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stremio-preview-version-test-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const resolve = (releaseTag, ref = {}) => {
+        fs.writeFileSync(path.join(dir, "output"), "");
+        const result = spawnSync("bash", ["-c", script], {
+            cwd: dir,
+            env: { ...process.env, GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main", ...ref, RELEASE_TAG: releaseTag, GITHUB_OUTPUT: "output" },
+            encoding: "utf8",
+        });
+        if (result.error) throw result.error;
+        const output = fs.readFileSync(path.join(dir, "output"), "utf8");
+        return result.status === 0 ? output.trim().replace(/^version=/, "") : null;
+    };
+
+    assert.equal(resolve("v1.3.3-preview.3"), "1.3.3-preview.3");
+    assert.equal(resolve("  1.3.3-preview  "), "1.3.3-preview");
+    assert.equal(resolve("", { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.3.3-preview.4" }), "1.3.3-preview.4");
+    for (const bad of ["", "v1.3.3", "preview.3", "v20261225181539", "v1.3.3-preview.", "v1.3.3-preview 3"]) {
+        assert.equal(resolve(bad), null, `"${bad}" should be rejected`);
+    }
 });
 
 test("build.yml extracts the latest section from the repository changelog.md", () => {

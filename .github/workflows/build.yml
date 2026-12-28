@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: 'Release tag (optional; defaults to current tag or vYYYYMMDDHHMMSS)'
+        description: 'Release tag, e.g. v1.3.3-preview.3 (required for a pre-release; otherwise defaults to current tag or vYYYYMMDDHHMMSS)'
         type: string
         required: false
         default: ''
@@ -45,7 +45,29 @@ jobs:
     outputs:
       build_matrix: ${{ steps.matrix.outputs.build_matrix }}
       has_build: ${{ steps.matrix.outputs.has_build }}
+      preview_version: ${{ steps.preview.outputs.version }}
     steps:
+      # The version file on main must stay at the latest full release: released clients read it to look
+      # for updates. A preview only gets its own version inside the build.
+      - name: Get preview version from release tag
+        id: preview
+        if: inputs.release_prerelease
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          TAG="$(printf '%s' "${RELEASE_TAG:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [[ -z "$TAG" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME:-}"
+          fi
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::A pre-release needs a release tag like v1.3.3-preview.3 (got '${TAG}')."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Preview version: $VERSION"
+
       - name: Build matrix from inputs
         id: matrix
         env:
@@ -89,6 +111,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Set preview version
+        if: needs.configure.outputs.preview_version != ''
+        shell: bash
+        env:
+          PREVIEW_VERSION: ${{ needs.configure.outputs.preview_version }}
+        run: printf '%s' "$PREVIEW_VERSION" > version
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -390,6 +419,7 @@ jobs:
 
   flatpak:
     name: Build Flatpak (${{ matrix.arch }})
+    needs: configure
     if: inputs.build_flatpak
     runs-on: ${{ matrix.os }}
     strategy:
@@ -405,6 +435,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Set preview version
+        if: needs.configure.outputs.preview_version != ''
+        shell: bash
+        env:
+          PREVIEW_VERSION: ${{ needs.configure.outputs.preview_version }}
+        run: printf '%s' "$PREVIEW_VERSION" > version
 
       - name: Set up Node.js
         uses: actions/setup-node@v7

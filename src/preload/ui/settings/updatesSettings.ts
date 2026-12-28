@@ -6,6 +6,7 @@ import { updatesAPI } from "../../api/updates";
 import { CLASSES, STORAGE_KEYS, URLS } from "../../../constants";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
+import { isPreviewVersion } from "../../../utils/version";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
 import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 
@@ -134,7 +135,9 @@ function renderClientVersionInfo(root: ParentNode = document): void {
     const summary = getStateSummary(updateState);
     const badge = hasUpdate
         ? `<span style="color: #fcc419; font-weight: 600;">● Update available: v${escapeHtml(latest.version)}${summary ? ` (${escapeHtml(summary)})` : ""}</span>`
-        : `<span style="color: #51cf66;">● Up to date (v${escapeHtml(latest.version)})</span>`;
+        : isPreviewVersion(currentVer)
+            ? `<span style="color: #a78bfa;">● Preview build (latest stable: v${escapeHtml(latest.version)})</span>`
+            : `<span style="color: #51cf66;">● Up to date (v${escapeHtml(latest.version)})</span>`;
     clientVersionInfo.innerHTML = `<span style="color: #ddd; font-weight: 600;">Installed Version:</span> v${escapeHtml(currentVer)} &bull; ${badge}`;
 
     if (patchNotesContainer) {
