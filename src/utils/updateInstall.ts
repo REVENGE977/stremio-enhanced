@@ -1,5 +1,5 @@
 import { spawn } from "child_process";
-import { constants as fsConstants, existsSync } from "fs";
+import { constants as fsConstants, existsSync, realpathSync } from "fs";
 import { access, chmod, copyFile, mkdtemp, readdir, realpath, rename, rm, rmdir } from "fs/promises";
 import { basename, dirname, join, win32 } from "path";
 import type { GitHubReleaseAsset } from "../core/Updater";
@@ -29,6 +29,17 @@ export function getMacBundlePath(execPath: string): string | null {
     return match ? match[1] : null;
 }
 
+/** execPath has its symlinks resolved but APPDIR doesn't, e.g. when TMPDIR goes through a symlink. */
+function isInsideAppDir(execPath: string, appDir: string): boolean {
+    let resolved = appDir;
+    try {
+        resolved = realpathSync(appDir);
+    } catch {
+        // Compare the path as given
+    }
+    return [appDir, resolved].some((dir) => execPath.startsWith(`${dir.replace(/\/+$/, "")}/`));
+}
+
 export function detectInstallType(ctx: InstallContext): InstallType {
     const exists = ctx.exists ?? existsSync;
     if (ctx.env.FLATPAK_ID) return "flatpak";
@@ -47,7 +58,7 @@ export function detectInstallType(ctx: InstallContext): InstallType {
         // APPIMAGE is inherited by child processes, so make sure it describes this app
         // and not some other AppImage (a terminal or launcher) that started a tar.gz copy.
         const appDir = ctx.env.APPDIR;
-        return !appDir || ctx.execPath.startsWith(`${appDir}/`) ? "linux-appimage" : "manual";
+        return !appDir || isInsideAppDir(ctx.execPath, appDir) ? "linux-appimage" : "manual";
     }
     return "manual";
 }
@@ -221,7 +232,8 @@ export async function installAppImage(downloaded: string, appImagePath: string):
 /**
  * Waits for the app to exit, removes the previous version and opens the new one.
  * Paths are passed as arguments, never written into the script.
- * $1 = pid, $2 = app to open, $3 = path to delete (may be empty), $4 = "mac" to go through LaunchServices
+ * $1 = pid, $2 = app to open, $3 = path to delete (may be empty), $4 = "mac" to go through LaunchServices,
+ * anything after that = launch options for the app
  */
 export const RELAUNCH_SCRIPT = `
 i=0
@@ -231,9 +243,29 @@ while kill -0 "$1" 2>/dev/null; do
     sleep 0.2
 done
 [ -n "$3" ] && rm -rf -- "$3"
-[ "$4" = "mac" ] && exec /usr/bin/open "$2"
-exec "$2"
+target=$2
+mode=$4
+shift 4
+if [ "$mode" = "mac" ]; then
+    [ "$#" -gt 0 ] && exec /usr/bin/open "$target" --args "$@"
+    exec /usr/bin/open "$target"
+fi
+# Close files inherited from the old version, or they keep its AppImage mounted while the new one runs.
+# Needs bash (as AppRun does), because dash can't close descriptors above 9.
+command -v bash >/dev/null 2>&1 && exec bash -c '
+    for f in /proc/$$/fd/*; do
+        n=\${f##*/}
+        [ "$n" -gt 2 ] && eval "exec $n>&-"
+    done
+    exec "$0" "$@"
+' "$target" "$@"
+exec "$target" "$@"
 `;
+
+/** Launch options to keep across a restart, without the stremio:// link the app may have been opened with. */
+export function getRelaunchArgs(argv: string[]): string[] {
+    return argv.slice(1).filter((arg) => !arg.startsWith("stremio://"));
+}
 
 export type SpawnDetached = (file: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<void>;
 

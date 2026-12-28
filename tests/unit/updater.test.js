@@ -252,15 +252,50 @@ test("relaunch script waits for the app to exit, deletes the backup and opens th
     const target = path.join(dir, "it's a $(test) app");
     const marker = path.join(dir, "opened");
     const backup = path.join(dir, "old version");
-    fs.writeFileSync(target, `#!/bin/sh\n[ -e "${backup}" ] || touch "${marker}"\n`, { mode: 0o755 });
+    fs.writeFileSync(target, `#!/bin/sh\n[ -e "${backup}" ] || printf '%s\\n' "$@" > "${marker}"\n`, { mode: 0o755 });
     fs.mkdirSync(backup);
+    const launchArgs = ["--no-stremio-server", "--name=it's a $(test)"];
     const running = spawn("sleep", ["1"]);
-    const helper = spawn("/bin/sh", ["-c", install.RELAUNCH_SCRIPT, "x", String(running.pid), target, backup, "linux"]);
+    const helper = spawn("/bin/sh", ["-c", install.RELAUNCH_SCRIPT, "x", String(running.pid), target, backup, "linux", ...launchArgs]);
     const done = new Promise((r) => helper.once("exit", r));
     await new Promise((r) => setTimeout(r, 400));
     assert.equal(fs.existsSync(backup), true, "nothing happens while the app is running");
     await done;
-    assert.equal(fs.existsSync(marker), true);
+    assert.deepEqual(fs.readFileSync(marker, "utf8").trim().split("\n"), launchArgs, "launch options are passed on");
+    assert.deepEqual(install.getRelaunchArgs(["/app", "--devtools", "stremio://x"]), ["--devtools"]);
+});
+
+test("relaunch script closes files inherited from the old version", {
+    skip: process.platform !== "linux" || spawnSync("bash", ["-c", "exit 0"]).status !== 0 ? "needs /proc and bash" : false,
+}, async (t) => {
+    const dir = tempDir(t);
+    const target = path.join(dir, "app");
+    const marker = path.join(dir, "result");
+    fs.writeFileSync(target, `#!/bin/sh\n{ [ -e /proc/$$/fd/12 ] && echo leaked || echo closed; echo "$#"; } > "${marker}"\n`, { mode: 0o755 });
+    const inherited = fs.openSync(target, "r");
+    t.after(() => fs.closeSync(inherited));
+    // 12 because dash can only close descriptors up to 9
+    const stdio = Array(12).fill("ignore").concat(inherited);
+    const relaunch = (script) => {
+        assert.equal(spawnSync("/bin/sh", ["-c", script, "x", "999999999", target, "", "linux"], { stdio }).status, 0);
+        return fs.readFileSync(marker, "utf8").trim().split("\n");
+    };
+    assert.deepEqual(relaunch('exec "$2"'), ["leaked", "0"], "the descriptor is inherited without the script");
+    assert.deepEqual(relaunch(install.RELAUNCH_SCRIPT), ["closed", "0"]);
+});
+
+test("an AppImage mounted through a symlinked temp folder is still recognized", {
+    skip: process.platform === "win32" ? "needs POSIX paths" : false,
+}, (t) => {
+    const dir = fs.realpathSync(tempDir(t));
+    fs.mkdirSync(path.join(dir, "real", ".mount_a"), { recursive: true });
+    fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
+    const detect = (execPath, APPDIR) =>
+        install.detectInstallType({ platform: "linux", isPackaged: true, execPath, env: { APPIMAGE: "/x.AppImage", APPDIR } });
+    const execPath = path.join(dir, "real", ".mount_a", "stremio-enhanced");
+    assert.equal(detect(execPath, path.join(dir, "link", ".mount_a")), "linux-appimage");
+    assert.equal(detect(execPath, path.join(dir, "real", ".mount_a") + "/"), "linux-appimage");
+    assert.equal(detect("/opt/stremio/stremio-enhanced", path.join(dir, "link", ".mount_a")), "manual");
 });
 
 function createHarness(t, { installType = "win-setup", currentVersion = "8.0.0", body = Buffer.from("installer"), release = {}, assetPatch = {}, ...deps } = {}) {
@@ -282,6 +317,7 @@ function createHarness(t, { installType = "win-setup", currentVersion = "8.0.0",
         installType,
         arch: "x64",
         execPath: "/unused",
+        launchArgs: [],
         bundleId: "com.test.app",
         env: {},
         fetchImpl: async (url) => {
@@ -410,6 +446,7 @@ test("Linux AppImage: replaced before quitting, then reopened with a clean envir
         dir,
         installType: "linux-appimage",
         env: { APPIMAGE: appImage, APPDIR: "/tmp/.mount_x", HOME: "/home/me" },
+        launchArgs: ["--devtools"],
         spawnDetached: async (file, args, env) => { spawned = { file, args, env }; },
     });
     await h.manager.check();
@@ -417,7 +454,7 @@ test("Linux AppImage: replaced before quitting, then reopened with a clean envir
     await h.manager.install();
     assert.equal(fs.readFileSync(appImage, "utf8"), "installer");
     assert.equal(spawned.file, "/bin/sh");
-    assert.deepEqual(spawned.args.slice(3), [String(process.pid), fs.realpathSync(appImage), "", "linux"]);
+    assert.deepEqual(spawned.args.slice(3), [String(process.pid), fs.realpathSync(appImage), "", "linux", "--devtools"]);
     assert.deepEqual(spawned.env, { HOME: "/home/me" });
     assert.equal(h.of("quit").length, 1);
 });

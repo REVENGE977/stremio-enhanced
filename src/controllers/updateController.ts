@@ -6,7 +6,7 @@ import { IPC_CHANNELS } from "../constants";
 import Updater from "../core/Updater";
 import { UpdateCheckResult, UpdateManager } from "../core/UpdateManager";
 import { getLogger } from "../utils/logger";
-import { detectInstallType, RunCommand, spawnDetached } from "../utils/updateInstall";
+import { detectInstallType, getRelaunchArgs, RunCommand, spawnDetached } from "../utils/updateInstall";
 import { trayController } from "./trayController";
 
 const logger = getLogger("UpdateController");
@@ -50,6 +50,7 @@ export const updateController = {
             }),
             arch: process.arch,
             execPath: process.execPath,
+            launchArgs: getRelaunchArgs(process.argv),
             bundleId: APP_ID,
             env: process.env,
             // Uses Chromium's network stack, so system proxy settings apply

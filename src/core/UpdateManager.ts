@@ -45,6 +45,8 @@ export interface UpdateManagerDeps {
     installType: InstallType;
     arch: string;
     execPath: string;
+    /** Options the app was started with, passed on when it reopens. */
+    launchArgs: string[];
     bundleId: string;
     env: NodeJS.ProcessEnv;
     fetchImpl: FetchLike;
@@ -294,7 +296,7 @@ export class UpdateManager {
     /** The new version is already in place here, so failing to reopen it is not an install failure. */
     private async relaunchAfterExit(args: string[], env?: NodeJS.ProcessEnv): Promise<void> {
         try {
-            await this.deps.spawnDetached("/bin/sh", ["-c", RELAUNCH_SCRIPT, "stremio-enhanced-update", ...args], env);
+            await this.deps.spawnDetached("/bin/sh", ["-c", RELAUNCH_SCRIPT, "stremio-enhanced-update", ...args, ...this.deps.launchArgs], env);
         } catch (err) {
             this.deps.log("warn", `Updated, but the app can't reopen itself: ${describeError(err)}`);
         }
