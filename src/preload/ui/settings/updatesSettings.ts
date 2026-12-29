@@ -472,7 +472,7 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
     const { row: autoDownloadOption } = createToggleOption({
         id: "autoDownloadUpdates",
         label: "Download updates automatically",
-        description: "Download new versions found by the startup check in the background (about 200-300 MB). You choose when to install them.",
+        description: "Download new versions in the background (about 200-300 MB). You choose when to install them. Requires \"Check for updates on startup\" to be turned on.",
         checked: localStorage.getItem(STORAGE_KEYS.AUTO_DOWNLOAD_UPDATES) === "true",
         // Flatpak updates come from Flathub
         hidden: Boolean(process.env.FLATPAK_ID),
