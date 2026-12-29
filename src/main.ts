@@ -44,6 +44,9 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 app.setName("stremio-enhanced");
+// Must match the appId in package.json, which the installer gives to the Start Menu shortcut. Windows uses
+// it to find the app's name and icon, e.g. for the media controls (otherwise shown as "Unknown app").
+if (process.platform === "win32") app.setAppUserModelId("com.revenge977.stremio-enhanced");
 if (!app.commandLine.hasSwitch("user-data-dir")) {
     const targetUserDataPath = join(app.getPath("appData"), "stremio-enhanced");
     if (!existsSync(targetUserDataPath)) {
