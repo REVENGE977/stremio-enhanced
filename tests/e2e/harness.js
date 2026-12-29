@@ -99,7 +99,7 @@ async function runStep(name, fn) {
     return detail;
 }
 
-async function launchApp({ defaultWithServer = false } = {}) {
+async function launchApp({ defaultWithServer = false, playerSettings = null } = {}) {
     const args = new Set(process.argv.slice(2));
     const useClean = args.has("--clean");
     const useLiveProfile = args.has("--live-profile");
@@ -121,6 +121,9 @@ async function launchApp({ defaultWithServer = false } = {}) {
             copyDirSafe(realUserDataDir, tempUserData);
         } else {
             console.log(`[E2E] Launching Electron with clean guest profile: ${tempUserData}`);
+        }
+        if (playerSettings) {
+            fs.writeFileSync(path.join(tempUserData, "player-settings.json"), JSON.stringify(playerSettings));
         }
         electronArgs.push(`--user-data-dir=${tempUserData}`);
     }

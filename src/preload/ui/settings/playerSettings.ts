@@ -4,6 +4,7 @@ import { mpvPlayerAPI } from "../../api/mpvPlayer";
 import { alertAPI } from "../../api/alert";
 import { preloadAPI } from "../../api/preload";
 import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
+import { isPauseOnMinimizeEnabled, setPauseOnMinimizeEnabled } from "../pauseOnMinimize";
 import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
 import { isChapterMarkersEnabled, setChapterMarkersEnabledState } from "../player/chapterMarkers";
 import { setShaderControlsState, syncShaderSettingsUI } from "../player/shaderControls";
@@ -44,7 +45,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
     const { row: videoPlayerOption, select: videoPlayerSelect } = createSelectOption({
         id: "videoPlayerSelect",
         label: "Video Player",
-        description: "Try HTML5 if playback is slow on your PC. It plays fewer formats and turns off the other Player settings (requires restart).",
+        description: "Try HTML5 if playback is slow on your PC. It plays fewer formats and turns off most other Player settings (requires restart).",
         value: "mpv",
         options: [
             { value: "mpv", label: "Embedded MPV (Default)" },
@@ -68,6 +69,19 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
             description: "Embedded MPV could not be loaded, so the HTML5 player is being used. Thumbnail preview, chapter markers, audio modes, Stats for Nerds, and GLSL shaders need embedded MPV.",
         });
         category.appendChild(unavailableRow);
+
+        // Stremio Web only shows its own toggle for this setting when embedded MPV is active.
+        const pauseOnMinimizeToggle = createToggleOption({
+            id: "pauseonminimizeToggle",
+            label: "Pause When Minimized",
+            description: "Pause playback when the window is minimized or hidden to the tray, and resume it when the window is back.",
+            checked: isPauseOnMinimizeEnabled(),
+            onChange: (next) => {
+                setPauseOnMinimizeEnabled(next).catch(() => pauseOnMinimizeToggle.setChecked(!next));
+            },
+        });
+        category.appendChild(pauseOnMinimizeToggle.row);
+
         mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
             videoPlayerSelect.value = prefs.videoPlayer;
             if (prefs.videoPlayer === "html5") {

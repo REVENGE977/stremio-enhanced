@@ -26,6 +26,7 @@ import { setupMpvShellBridge, isEmbeddedMpvEnabled } from "./ui/mpvShellBridge";
 import { setupMpvPlaybackState } from "./ui/mpvPlaybackState";
 import { installProfileStorageSyncBridge, setupEscExitFullscreenSync } from "./ui/profileSyncBridge";
 import { setupTransparencyBridge } from "./ui/transparencyBridge";
+import { setupPauseOnMinimize } from "./ui/pauseOnMinimize";
 import { setupVideoBridge, ensureBridgeVideo, exposePipBridge } from "./ui/videoBridge";
 import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/chapterMarkers";
 import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
@@ -150,6 +151,7 @@ window.addEventListener("load", () => {
     ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
     reloadServer();
     applyUserTheme();
+    setupPauseOnMinimize(embeddedMpvActive);
 
     if (embeddedMpvActive) {
         VolumePersistency.initMpv();

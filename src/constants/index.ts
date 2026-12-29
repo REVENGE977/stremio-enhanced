@@ -90,6 +90,7 @@ export const IPC_CHANNELS = {
     MINIMIZE_WINDOW: 'minimize-window',
     MAXIMIZE_WINDOW: 'maximize-window',
     WINDOW_MAXIMIZED: 'window-maximized',
+    WINDOW_HIDDEN_CHANGED: 'window-hidden-changed',
     DRAG_WINDOW: 'drag-window',
     DRAG_WINDOW_START: 'drag-window-start',
     PIP_SET: 'pip-set',

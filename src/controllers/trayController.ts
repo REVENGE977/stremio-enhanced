@@ -4,6 +4,7 @@ import { dirname, join } from 'path';
 import { IPC_CHANNELS } from '../constants';
 import { getLogger } from '../utils/logger';
 import { isWindowFullscreen, setWindowFullscreen } from '../utils/WindowFullscreen';
+import { hideWindow } from '../utils/WindowHide';
 
 const logger = getLogger('TrayController');
 
@@ -125,7 +126,7 @@ export const trayController = {
                 }
             };
 
-            const hideWindow = (win: BrowserWindow) => {
+            const hideToTray = (win: BrowserWindow) => {
                 if (process.platform === 'darwin' && isWindowFullscreen(win)) {
                     if (win.isFullScreen()) {
                         let hidden = false;
@@ -133,7 +134,7 @@ export const trayController = {
                             if (hidden) return;
                             hidden = true;
                             if (!win.isDestroyed() && !isQuitting) {
-                                win.hide();
+                                hideWindow(win);
                             }
                         };
                         const timer = setTimeout(doHide, 1000);
@@ -144,10 +145,10 @@ export const trayController = {
                         setWindowFullscreen(win, false);
                     } else {
                         setWindowFullscreen(win, false);
-                        win.hide();
+                        hideWindow(win);
                     }
                 } else {
-                    win.hide();
+                    hideWindow(win);
                 }
             };
 
@@ -155,7 +156,7 @@ export const trayController = {
                 const win = getMainWindow();
                 if (win && !win.isDestroyed()) {
                     if (closeToTrayEnabled && win.isVisible() && !win.isMinimized()) {
-                        hideWindow(win);
+                        hideToTray(win);
                     } else {
                         showWindow();
                     }

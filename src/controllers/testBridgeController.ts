@@ -8,6 +8,8 @@ import { preloadController } from "./preloadController";
 import { downloadController } from "./downloadController";
 import { trayController } from "./trayController";
 import { parseAudioMode } from "../utils/AudioMode";
+import { isWindowFullscreen, setWindowFullscreen } from "../utils/WindowFullscreen";
+import { hideWindow } from "../utils/WindowHide";
 import logger from "../utils/logger";
 
 export const TEST_BRIDGE_IPC = {
@@ -266,6 +268,49 @@ class TestBridgeController {
             win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
             win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
             this.sendJson(res, 200, { ok: true });
+            return;
+        }
+
+        if (req.method === "POST" && url.pathname === "/window") {
+            const op = typeof body.op === "string" ? body.op : "state";
+            switch (op) {
+                case "state":
+                    break;
+                case "minimize":
+                    win.minimize();
+                    break;
+                case "restore":
+                    win.restore();
+                    break;
+                case "hide":
+                    hideWindow(win);
+                    break;
+                case "show":
+                    win.show();
+                    break;
+                case "maximize":
+                    win.maximize();
+                    break;
+                case "unmaximize":
+                    win.unmaximize();
+                    break;
+                case "fullscreen":
+                    setWindowFullscreen(win, Boolean(body.enabled));
+                    break;
+                default:
+                    this.sendJson(res, 400, { ok: false, error: `Unknown window op: ${op}` });
+                    return;
+            }
+            this.sendJson(res, 200, {
+                ok: true,
+                result: {
+                    minimized: win.isMinimized(),
+                    visible: win.isVisible(),
+                    maximized: win.isMaximized(),
+                    fullscreen: isWindowFullscreen(win),
+                    focused: win.isFocused(),
+                },
+            });
             return;
         }
 

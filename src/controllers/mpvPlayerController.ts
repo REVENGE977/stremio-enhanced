@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, isAbsolute, join, resolve } from 'path';
 import MPV from 'electron-libmpv';
-import { ENHANCED_API } from '../constants';
+import { ENHANCED_API, IPC_CHANNELS } from '../constants';
 import { mainWindow } from '../main';
 import { getLogger } from '../utils/logger';
 import { resolveBundledLibmpvPath } from '../utils/LibmpvResolver';
@@ -41,6 +41,7 @@ import {
 import { sanitizeSubFont } from '../utils/SubtitleFont';
 import { getSystemFontsFallback } from '../utils/SystemFonts';
 import { interfaceZoom } from '../utils/InterfaceZoom';
+import { isWindowHidden, markWindowShown } from '../utils/WindowHide';
 
 const logger = getLogger('MpvPlayerController');
 
@@ -310,7 +311,8 @@ class MpvPlayerController {
     private activeHdrGamma: 'pq' | 'hlg' | null = null;
     private hdrOutputActive = false;
 
-    private windowVisible = true;
+    private windowVisible = true; // On macOS, also false while the window is covered by another one
+    private windowHidden = false;
     private windowMinimized = false;
 
     private cachedVideoParams: Record<string, unknown> | null = null;
@@ -646,8 +648,10 @@ class MpvPlayerController {
             });
             this.sendWindowStateChanged(win);
         });
-        win.on('show', () => {
+        const onShown = () => {
+            markWindowShown(win);
             this.windowVisible = true;
+            this.windowHidden = false;
             if (!win.isMinimized()) {
                 this.windowMinimized = false;
             }
@@ -657,9 +661,12 @@ class MpvPlayerController {
                 isFullscreen: isWindowFullscreen(win),
             });
             this.sendWindowStateChanged(win);
-        });
+        };
+        win.on('show', onShown);
         win.on('hide', () => {
             this.windowVisible = false;
+            if (!isWindowHidden(win)) return; // Only covered (macOS), which must not pause playback
+            this.windowHidden = true;
             this.sendShellEvent('win-visibility-changed', {
                 visible: false,
                 visibility: 0,
@@ -675,6 +682,13 @@ class MpvPlayerController {
             this.windowMinimized = false;
             this.sendWindowStateChanged(win);
         });
+        // Windows reports restoring a minimized fullscreen window as entering fullscreen, not as a restore.
+        win.on('enter-full-screen', () => {
+            if (this.windowMinimized && !win.isMinimized()) {
+                this.windowMinimized = false;
+                this.sendWindowStateChanged(win);
+            }
+        });
         win.on('maximize', () => {
             this.windowMinimized = false;
             this.sendWindowStateChanged(win);
@@ -683,6 +697,8 @@ class MpvPlayerController {
             this.sendWindowStateChanged(win);
         });
         win.on('focus', () => {
+            // A focused window can't be hidden, even if its 'show' event never came.
+            if (this.windowHidden) onShown();
             if (this.windowMinimized && !win.isMinimized()) {
                 this.windowMinimized = false;
             }
@@ -716,6 +732,7 @@ class MpvPlayerController {
                 this.resizeDebounceTimer = null;
             }
             this.windowVisible = false;
+            this.windowHidden = false;
             this.windowMinimized = false;
             this.rendererReady = false;
             this.windowHooksAttached = false;
@@ -2176,6 +2193,11 @@ class MpvPlayerController {
 
     private sendWindowStateChanged(win: BrowserWindow): void {
         if (!win || win.isDestroyed()) return;
+        // Sent for both players: the HTML5 player has no shell bridge to receive win-state-changed.
+        win.webContents.send(
+            IPC_CHANNELS.WINDOW_HIDDEN_CHANGED,
+            this.windowHidden || this.windowMinimized || win.isMinimized()
+        );
         this.sendShellEvent('win-state-changed', {
             state: this.getWindowStateFlags(win),
         });
