@@ -41,7 +41,9 @@ class EmbeddedSubtitles {
         await new Promise(r => setTimeout(r, 1500));
         if (!video.isConnected || video.currentSrc !== source) return;
 
-        if (video.textTracks.length > 0) {
+        // Subtitles added by a plugin don't say anything about the ones in the stream.
+        const pluginTracks = video.querySelectorAll("track[data-enhanced-plugin]").length;
+        if (video.textTracks.length > pluginTracks) {
             logger.info("Embedded subtitles natively loaded. No need to use workaround.");
             return;
         }
@@ -206,7 +208,7 @@ class EmbeddedSubtitles {
             let defaultSubLang = this.getDefaultSubLang();
             let targetTrack: TextTrack | null = null;
 
-            const domTracks = Array.from(video.querySelectorAll('track'));
+            const domTracks = Array.from(video.querySelectorAll<HTMLTrackElement>('track[data-enhanced-embedded]'));
             for (const t of domTracks) {
                 if (t.track && t.srclang === defaultSubLang) {
                     targetTrack = t.track;

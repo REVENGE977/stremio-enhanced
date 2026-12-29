@@ -81,9 +81,11 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
             },
         });
         category.appendChild(pauseOnMinimizeToggle.row);
+        category.appendChild(createSubtitleFontOptionRow());
 
         mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
             videoPlayerSelect.value = prefs.videoPlayer;
+            setSubtitleFontState(prefs.subFont ?? null);
             if (prefs.videoPlayer === "html5") {
                 unavailableRow.replaceWith(createOptionRow({
                     label: "Using the HTML5 Player",

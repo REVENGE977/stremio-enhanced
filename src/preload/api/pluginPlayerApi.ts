@@ -1,3 +1,4 @@
+import type { Html5MpvAdapter, ShellEventHandler } from '../ui/html5MpvAdapter';
 import { addShellMessageListener, sendShellMessageToMain } from '../ui/mpvShellBridge';
 import { applyShaderPreset } from '../ui/player/shaderControls';
 import { applyAudioMode, getActiveAudioMode } from '../ui/player/audioControls';
@@ -20,6 +21,9 @@ const observedInSession = new Set<string>();
 const playerListeners = new Map<PlayerEventName, Set<PlayerListener>>();
 
 let initialized = false;
+/** Set when the HTML5 player is in use. Without it, everything goes to embedded mpv. */
+let html5: Html5MpvAdapter | null = null;
+const warnedUnsupported = new Set<string>();
 
 let paused = false;
 let hasPauseState = false;
@@ -35,7 +39,21 @@ let aid: string | number | boolean | null = null;
 let vid: string | number | boolean | null = null;
 let secondarySid: string | number | boolean | null = null;
 
+/** For features with no HTML5 equivalent, so plugins get a clear answer instead of a silent no-op. */
+function isUnsupportedInHtml5(feature: string): boolean {
+    if (!html5) return false;
+    if (!warnedUnsupported.has(feature)) {
+        warnedUnsupported.add(feature);
+        console.warn(`[Enhanced] ${feature} is not supported by the HTML5 player.`);
+    }
+    return true;
+}
+
 function postMpvIpc(args: any[]): void {
+    if (html5) {
+        html5.send(args);
+        return;
+    }
     sendShellMessageToMain(JSON.stringify({ type: 6, args }));
 }
 
@@ -98,11 +116,12 @@ function parseTrackList(data: any): any[] | null {
     return null;
 }
 
-export function setupPluginPlayerApi(): void {
+/** Pass createHtml5MpvAdapter when the HTML5 player is in use. */
+export function setupPluginPlayerApi(createHtml5Adapter?: (emit: ShellEventHandler) => Html5MpvAdapter): void {
     if (initialized) return;
     initialized = true;
 
-    addShellMessageListener((raw, parsed) => {
+    const handleShellMessage = (raw: string, parsed?: any) => {
         try {
             const msg = parsed ?? JSON.parse(raw);
             if (!msg || !Array.isArray(msg.args)) return;
@@ -212,7 +231,13 @@ export function setupPluginPlayerApi(): void {
         } catch {
             // Ignore malformed messages
         }
-    });
+    };
+
+    if (createHtml5Adapter) {
+        html5 = createHtml5Adapter((action, payload) => handleShellMessage('', { args: [action, payload] }));
+    } else {
+        addShellMessageListener(handleShellMessage);
+    }
 }
 
 export const pluginPlayerAPI = {
@@ -262,9 +287,11 @@ export const pluginPlayerAPI = {
     },
     shell: {
         setShaderPreset(id: string): Promise<boolean> {
+            if (isUnsupportedInHtml5('shell.setShaderPreset()')) return Promise.resolve(false);
             return applyShaderPreset(id);
         },
         setAudioMode(mode: AudioMode): Promise<AudioModeChangeResult | null> {
+            if (isUnsupportedInHtml5('shell.setAudioMode()')) return Promise.resolve(null);
             return applyAudioMode(mode, { showOsd: true });
         },
         getAudioMode(): AudioMode {
@@ -277,9 +304,11 @@ export const pluginPlayerAPI = {
             return getSubtitleFontState();
         },
         getPlaybackStats(): Promise<PlaybackStats | null> {
+            if (html5) return Promise.resolve(html5.getPlaybackStats());
             return requestPlaybackStats();
         },
         requestThumbnail(reqTime: number, maxWidth?: number): Promise<ThumbnailPayload | null> {
+            if (isUnsupportedInHtml5('shell.requestThumbnail()')) return Promise.resolve(null);
             return requestThumbnail(reqTime, maxWidth);
         },
     },

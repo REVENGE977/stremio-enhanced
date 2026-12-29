@@ -7,6 +7,7 @@ interface LocalFontDataLike {
 }
 
 const FONT_ATTR = 'data-enhanced-subfont';
+const CUE_FONT_STYLE_ID = 'stremio-enhanced-cue-font';
 
 let initialized = false;
 let observer: MutationObserver | null = null;
@@ -176,8 +177,25 @@ export function syncSubtitleFontSettingsUI(): void {
     }
 }
 
+/** Embedded subtitles in the HTML5 player are drawn by Chromium, which only ::cue rules can style. */
+function applyCueFont(): void {
+    const cssFont = currentSubFont ? formatCssFontFamily(currentSubFont) : '';
+    let style = document.getElementById(CUE_FONT_STYLE_ID);
+    if (!cssFont) {
+        style?.remove();
+        return;
+    }
+    if (!style) {
+        style = document.createElement('style');
+        style.id = CUE_FONT_STYLE_ID;
+        document.head.appendChild(style);
+    }
+    style.textContent = `video::cue { font-family: ${cssFont} !important; }`;
+}
+
 export function setSubtitleFontState(font: string | null): void {
     currentSubFont = sanitizeSubFont(font);
+    applyCueFont();
     syncObserver();
     syncSubtitleFontSettingsUI();
 }

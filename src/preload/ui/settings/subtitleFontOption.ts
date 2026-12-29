@@ -32,7 +32,7 @@ export function createSubtitleFontOptionRow(): HTMLElement {
     subFontOption.innerHTML = `
         <div class="enhanced-option-heading">
             <div class="enhanced-option-label">Subtitle Font</div>
-            <div class="enhanced-option-description">Choose an installed system font, preset, or type any custom font family name. Applies live during playback for embedded MPV and addon HTML subtitles.</div>
+            <div class="enhanced-option-description">Choose an installed system font, preset, or type any custom font family name. Applies live during playback to embedded and addon subtitles.</div>
         </div>
         <div class="enhanced-font-controls">
             <div class="enhanced-font-combobox">
