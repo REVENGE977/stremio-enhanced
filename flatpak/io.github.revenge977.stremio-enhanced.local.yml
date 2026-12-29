@@ -17,6 +17,7 @@ finish-args:
   - --device=input
   - --require-version=1.16.0
   - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.mpris.MediaPlayer2.chromium.*
   - --filesystem=xdg-run/app/com.discordapp.Discord:create
   - --filesystem=xdg-download
 

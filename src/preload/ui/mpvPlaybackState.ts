@@ -7,6 +7,7 @@ export type MpvPlaybackEvent =
     | "pause"
     | "seeked"
     | "timeupdate"
+    | "ratechange"
     | "volume"
     | "ended";
 
@@ -17,6 +18,7 @@ export interface MpvPlaybackSnapshot {
     paused: boolean;
     seeking: boolean;
     ended: boolean;
+    speed: number;
     volume: number | null; // 0..100
     muted: boolean | null;
 }
@@ -30,6 +32,7 @@ const state: MpvPlaybackSnapshot = {
     paused: false,
     seeking: false,
     ended: false,
+    speed: 1,
     volume: null,
     muted: null,
 };
@@ -107,6 +110,12 @@ export function setupMpvPlaybackState(): void {
                     } else if (wasSeeking) {
                         wasSeeking = false;
                         emit("seeked");
+                    }
+                } else if (name === "speed") {
+                    const next = Number(data);
+                    if (Number.isFinite(next) && next > 0 && state.speed !== next) {
+                        state.speed = next;
+                        emit("ratechange");
                     }
                 } else if (name === "volume") {
                     const nextVol = Number(data);

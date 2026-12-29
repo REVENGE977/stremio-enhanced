@@ -27,6 +27,7 @@ import { setupMpvPlaybackState } from "./ui/mpvPlaybackState";
 import { installProfileStorageSyncBridge, setupEscExitFullscreenSync } from "./ui/profileSyncBridge";
 import { setupTransparencyBridge } from "./ui/transparencyBridge";
 import { setupPauseOnMinimize } from "./ui/pauseOnMinimize";
+import { setupMediaSession } from "./ui/mediaSession";
 import { createHtml5MpvAdapter } from "./ui/html5MpvAdapter";
 import { setupVideoBridge, ensureBridgeVideo, exposePipBridge } from "./ui/videoBridge";
 import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/chapterMarkers";
@@ -160,6 +161,7 @@ window.addEventListener("load", () => {
         VolumePersistency.initMpv();
         setupTransparencyBridge();
         setupVideoBridge();
+        setupMediaSession();
         setupPluginPlayerApi();
         setupChapterMarkers();
         setupShaderControls();
