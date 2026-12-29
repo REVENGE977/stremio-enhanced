@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const distDir = path.resolve(__dirname, "../../dist");
-const { isNewerVersion, isPreviewVersion } = require(path.join(distDir, "utils/version.js"));
+const { isNewerVersion, isPreviewVersion, shouldIncludePreviewUpdates } = require(path.join(distDir, "utils/version.js"));
 const install = require(path.join(distDir, "utils/updateInstall.js"));
 const { downloadVerified, parseSha256Digest, fileMatches } = require(path.join(distDir, "utils/updateDownload.js"));
 const { UpdateManager } = require(path.join(distDir, "core/UpdateManager.js"));
@@ -68,6 +68,15 @@ test("isPreviewVersion only matches versions with a suffix", () => {
     assert.equal(isPreviewVersion("1.3.3-preview.3"), true);
     assert.equal(isPreviewVersion("v1.3.2-preview"), true);
     assert.equal(isPreviewVersion("1.3.3"), false);
+});
+
+test("shouldIncludePreviewUpdates defaults to true on unset preview builds and respects explicit choices", () => {
+    assert.equal(shouldIncludePreviewUpdates(null, "1.3.2"), false);
+    assert.equal(shouldIncludePreviewUpdates(null, "1.3.3-preview.3"), true);
+    assert.equal(shouldIncludePreviewUpdates("true", "1.3.2"), true);
+    assert.equal(shouldIncludePreviewUpdates("true", "1.3.3"), true);
+    assert.equal(shouldIncludePreviewUpdates("false", "1.3.3-preview.3"), false);
+    assert.equal(shouldIncludePreviewUpdates("false", "1.3.2"), false);
 });
 
 test("detectInstallType tells every package apart", () => {
@@ -544,6 +553,149 @@ test("a release without a file for this system is reported as such", async (t) =
     assert.equal(check.hasUpdate, true);
     assert.equal(check.hasAsset, false);
     assert.match((await h.manager.download()).error, /no download for your system yet/);
+});
+
+test("includePreviews fetches the releases list, skips drafts, prefers prerelease tags, and picks the highest semver", async () => {
+    const seenUrls = [];
+    const releases = [
+        { name: "v9.9.9-draft.1", tag_name: "v9.9.9-draft.1", draft: true, prerelease: true, assets: [] },
+        { name: "Unversioned", tag_name: "nightly", draft: false, prerelease: true, assets: [] },
+        { name: "v1.3.3 Preview 3", tag_name: "v1.3.3-preview.3", draft: false, prerelease: true, html_url: "https://x/p3", assets: [] },
+        { name: "v1.3.3 Preview 4", tag_name: "v1.3.3-preview.4", draft: false, prerelease: true, html_url: "https://x/p4", assets: [] },
+        { name: "v1.3.2", tag_name: "v20261225181539", draft: false, prerelease: false, html_url: "https://x/132", assets: [] },
+    ];
+    const fetchImpl = async (url) => {
+        seenUrls.push(url);
+        if (url.includes("/releases?")) return Response.json(releases);
+        if (url.endsWith("/releases/latest")) return Response.json(releases[4]);
+        return new Response("1.3.2");
+    };
+
+    const preview = await Updater.fetchLatestClientRelease(fetchImpl, { includePreviews: true });
+    assert.equal(preview.version, "1.3.3-preview.4");
+    assert.equal(preview.isPrerelease, true);
+    assert.equal(preview.releaseUrl, "https://x/p4");
+    assert.ok(seenUrls[0].includes("/releases?per_page="));
+
+    const stable = await Updater.fetchLatestClientRelease(fetchImpl, { includePreviews: false });
+    assert.equal(stable.version, "1.3.2");
+    assert.equal(stable.isPrerelease, false);
+    assert.ok(seenUrls[1].endsWith("/releases/latest"));
+
+    // Once stable 1.3.3 ships, it beats 1.3.3-preview.4 even with previews enabled
+    releases.push({ name: "v1.3.3", tag_name: "v1.3.3", draft: false, prerelease: false, html_url: "https://x/133", assets: [] });
+    const graduated = await Updater.fetchLatestClientRelease(fetchImpl, { includePreviews: true });
+    assert.equal(graduated.version, "1.3.3");
+    assert.equal(graduated.isPrerelease, false);
+});
+
+test("UpdateManager handles preview opt-in, channel switches, fallback downloads, and preview cleanup", async (t) => {
+    const body = Buffer.from("preview-installer");
+    const previewAsset = {
+        name: "Stremio.Enhanced.Setup.1.3.3-preview.4-x64.exe",
+        browser_download_url: "https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.3-preview.4/Stremio.Enhanced.Setup.1.3.3-preview.4-x64.exe",
+        size: body.length,
+        digest: `sha256:${sha256(body)}`,
+    };
+    const stableRelease = { name: "v1.3.2", tag_name: "v20261225181539", prerelease: false, html_url: "https://x/132", assets: [] };
+    const previewRelease = {
+        name: "v1.3.3 Preview 4",
+        tag_name: "v1.3.3-preview.4",
+        prerelease: true,
+        html_url: "https://x/p4",
+        assets: [previewAsset],
+    };
+
+    const fetchImpl = async (url) => {
+        if (url.includes("/releases?")) return Response.json([previewRelease, stableRelease]);
+        if (url.endsWith("/releases/latest")) return Response.json(stableRelease);
+        return new Response(body);
+    };
+
+    // Stable user opts in, downloads preview, then switches back to stable before installing
+    const h = createHarness(t, { currentVersion: "1.3.2", fetchImpl });
+    assert.equal((await h.manager.check({ includePreviews: false })).hasUpdate, false);
+
+    const previewCheck = await h.manager.check({ includePreviews: true });
+    assert.equal(previewCheck.hasUpdate, true);
+    assert.equal(previewCheck.hasAsset, true);
+    assert.equal(previewCheck.release.version, "1.3.3-preview.4");
+
+    assert.equal((await h.manager.download()).status, "ready");
+    assert.equal(h.manager.getState().version, "1.3.3-preview.4");
+
+    // Switching back to stable clears the staged preview update
+    const stableCheck = await h.manager.check({ includePreviews: false });
+    assert.equal(stableCheck.hasUpdate, false);
+    assert.equal(h.manager.getState().status, "idle");
+    assert.equal(h.manager.getState().version, null);
+    assert.equal(h.manager.getState().hasFile, false);
+
+    // Preview user on preview.3 updates to preview.4; graduating to 1.3.3 cleans up preview.4 folder
+    const previewUser = createHarness(t, { dir: h.dir, currentVersion: "1.3.3-preview.3", fetchImpl });
+    assert.equal((await previewUser.manager.check({ includePreviews: true })).hasUpdate, true);
+    assert.equal((await previewUser.manager.download()).status, "ready");
+    await previewUser.manager.install();
+    assert.equal(previewUser.of("quit").length, 1);
+
+    const graduated = createHarness(t, { dir: h.dir, currentVersion: "1.3.3", fetchImpl });
+    await graduated.manager.init();
+    assert.equal(graduated.manager.getState().status, "idle");
+    assert.deepEqual(fs.readdirSync(path.join(h.dir, "updates")), []);
+
+    // Fallback check followed by download() still respects includePreviews: true
+    let apiUp = false;
+    const fallbackHarness = createHarness(t, {
+        currentVersion: "1.3.2",
+        fetchImpl: async (url) => {
+            if (url.includes("/raw/main/version")) return new Response("1.3.2");
+            if (!apiUp) return new Response("", { status: 500 });
+            if (url.includes("/releases?")) return Response.json([previewRelease, stableRelease]);
+            if (url.endsWith("/releases/latest")) return Response.json(stableRelease);
+            return new Response(body);
+        },
+    });
+    assert.equal((await fallbackHarness.manager.check({ includePreviews: true })).release.version, "1.3.2");
+    apiUp = true;
+    const dl = await fallbackHarness.manager.download();
+    assert.equal(dl.status, "ready");
+    assert.equal(dl.version, "1.3.3-preview.4");
+});
+
+test("UpdateManager ignores stale out-of-order check results when toggling channels", async (t) => {
+    const body = Buffer.from("installer");
+    const previewAsset = {
+        name: "Stremio.Enhanced.Setup.1.3.3-preview.4-x64.exe",
+        browser_download_url: "https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.3-preview.4/Stremio.Enhanced.Setup.1.3.3-preview.4-x64.exe",
+        size: body.length,
+        digest: `sha256:${sha256(body)}`,
+    };
+    let releaseSlowPreview;
+    const slowPreview = new Promise((r) => { releaseSlowPreview = r; });
+    const h = createHarness(t, {
+        currentVersion: "1.3.2",
+        fetchImpl: async (url) => {
+            if (url.includes("/releases?")) {
+                await slowPreview;
+                return Response.json([{ name: "v1.3.3-preview.4", tag_name: "v1.3.3-preview.4", prerelease: true, assets: [previewAsset] }]);
+            }
+            if (url.endsWith("/releases/latest")) {
+                return Response.json({ name: "v1.3.2", tag_name: "v1.3.2", prerelease: false, assets: [] });
+            }
+            return new Response(body);
+        },
+    });
+
+    const first = h.manager.check({ includePreviews: true });
+    const second = h.manager.check({ includePreviews: false });
+    assert.equal((await second).release.version, "1.3.2");
+    releaseSlowPreview();
+    await first;
+
+    // The cached release must still be the newer stable check (1.3.2), not the stale preview
+    const dl = await h.manager.download();
+    assert.equal(dl.status, "error");
+    assert.match(dl.error, /isn't published yet/);
 });
 
 test("a server.js of unknown version prompts once per server version, not on every launch", async (t) => {

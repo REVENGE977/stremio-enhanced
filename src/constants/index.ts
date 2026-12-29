@@ -66,6 +66,7 @@ export const STORAGE_KEYS = {
     DISCORD_RPC: 'discordrichpresence',
     CHECK_UPDATES_ON_STARTUP: 'checkForUpdatesOnStartup',
     AUTO_DOWNLOAD_UPDATES: 'autoDownloadUpdates',
+    INCLUDE_PREVIEW_UPDATES: 'includePreviewUpdates',
     SKIPPED_CLIENT_VERSION: 'skippedClientVersion',
     AUTOKILL_SERVICE: 'autokillService',
     EXTERNAL_PLAYER: 'externalPlayer',
@@ -182,7 +183,9 @@ export const URLS = {
     REGISTRY: 'https://raw.githubusercontent.com/REVENGE977/stremio-enhanced-registry/refs/heads/main/registry.json',
     VERSION_CHECK: 'https://github.com/REVENGE977/stremio-enhanced/raw/main/version',
     RELEASES_API: 'https://api.github.com/repos/REVENGE977/stremio-enhanced/releases/latest',
+    RELEASES_LIST_API: 'https://api.github.com/repos/REVENGE977/stremio-enhanced/releases?per_page=20',
     RELEASES_PAGE: 'https://github.com/REVENGE977/stremio-enhanced/releases/latest',
+    RELEASES_ALL_PAGE: 'https://github.com/REVENGE977/stremio-enhanced/releases',
     STREMIO_SERVICE_GITHUB_API: "https://api.github.com/repos/Stremio/stremio-service/releases/latest",
     STREMIO_SERVICE_DOWNLOAD_PAGE: "https://www.stremio.com/download-service"
 } as const;

@@ -6,7 +6,7 @@ import { updatesAPI } from "../../api/updates";
 import { CLASSES, STORAGE_KEYS, URLS } from "../../../constants";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
-import { isPreviewVersion } from "../../../utils/version";
+import { isPreviewVersion, shouldIncludePreviewUpdates } from "../../../utils/version";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
 import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 
@@ -15,8 +15,18 @@ const logger = getLogger("UpdatesSettings");
 let clientUpdateCheckInProgress = false;
 let updateModalOpen = false;
 let latestRelease: LatestClientRelease | null = null;
+let latestReleaseChannel: boolean | null = null;
+let latestFetchSeq = 0;
 let updateState: UpdateState | null = null;
 let stateListenerBound = false;
+
+function isPreviewUpdatesEnabled(): boolean {
+    if (process.env.FLATPAK_ID) return false;
+    return shouldIncludePreviewUpdates(
+        localStorage.getItem(STORAGE_KEYS.INCLUDE_PREVIEW_UPDATES),
+        Updater.getCurrentVersion()
+    );
+}
 
 function bindUpdateState(): void {
     if (stateListenerBound) return;
@@ -30,10 +40,15 @@ function bindUpdateState(): void {
 /** Ask the main process for the latest release. Throws with a message that can be shown to the user. */
 async function fetchLatest(): Promise<UpdateCheckResult> {
     bindUpdateState();
-    const response = await updatesAPI.check();
+    const seq = ++latestFetchSeq;
+    const includePreviews = isPreviewUpdatesEnabled();
+    const response = await updatesAPI.check({ includePreviews });
     if (!response.ok) throw new Error(response.error);
-    latestRelease = response.result.release;
-    updateState = await updatesAPI.getState();
+    if (seq === latestFetchSeq) {
+        latestRelease = response.result.release;
+        latestReleaseChannel = includePreviews;
+        updateState = await updatesAPI.getState();
+    }
     return response.result;
 }
 
@@ -132,19 +147,32 @@ function renderClientVersionInfo(root: ParentNode = document): void {
     }
 
     const hasUpdate = Helpers.isNewerVersion(latest.version, currentVer);
-    const summary = getStateSummary(updateState);
-    const badge = hasUpdate
-        ? `<span style="color: #fcc419; font-weight: 600;">● Update available: v${escapeHtml(latest.version)}${summary ? ` (${escapeHtml(summary)})` : ""}</span>`
-        : isPreviewVersion(currentVer)
-            ? `<span style="color: #a78bfa;">● Preview build (latest stable: v${escapeHtml(latest.version)})</span>`
-            : `<span style="color: #51cf66;">● Up to date (v${escapeHtml(latest.version)})</span>`;
+    const summary = !updateState?.version || updateState.version === latest.version ? getStateSummary(updateState) : "";
+    const latestIsPreview = Boolean(latest.isPrerelease) || isPreviewVersion(latest.version);
+    const currentIsPreview = isPreviewVersion(currentVer);
+
+    let badge: string;
+    if (hasUpdate) {
+        const updateLabel = latestIsPreview ? "Preview update available" : "Update available";
+        badge = `<span style="color: #fcc419; font-weight: 600;">● ${updateLabel}: v${escapeHtml(latest.version)}${summary ? ` (${escapeHtml(summary)})` : ""}</span>`;
+    } else if (currentIsPreview) {
+        if (latestIsPreview && !Helpers.isNewerVersion(currentVer, latest.version)) {
+            badge = `<span style="color: #a78bfa;">● Up to date on preview (v${escapeHtml(latest.version)})</span>`;
+        } else {
+            const channelLabel = latestIsPreview ? "latest preview" : "latest stable";
+            badge = `<span style="color: #a78bfa;">● Preview build (${channelLabel}: v${escapeHtml(latest.version)})</span>`;
+        }
+    } else {
+        badge = `<span style="color: #51cf66;">● Up to date (v${escapeHtml(latest.version)})</span>`;
+    }
     clientVersionInfo.innerHTML = `<span style="color: #ddd; font-weight: 600;">Installed Version:</span> v${escapeHtml(currentVer)} &bull; ${badge}`;
 
     if (patchNotesContainer) {
         if (latest.body && latest.body.trim()) {
             const releaseTitle = latest.releaseName || `Release v${latest.version}`;
+            const notesHeading = latestIsPreview ? "Latest Preview Release Notes" : "Latest Release Notes";
             patchNotesContainer.innerHTML = `
-                <div style="font-weight:700;font-size:0.94rem;color:#fff;margin-bottom:8px;">Latest Release Notes &mdash; ${escapeHtml(releaseTitle)}</div>
+                <div style="font-weight:700;font-size:0.94rem;color:#fff;margin-bottom:8px;">${notesHeading} &mdash; ${escapeHtml(releaseTitle)}</div>
                 ${renderPatchNotesMarkdown(latest.body)}
             `;
             patchNotesContainer.style.display = "block";
@@ -155,7 +183,8 @@ function renderClientVersionInfo(root: ParentNode = document): void {
 }
 
 export async function showPatchNotesModal(release?: LatestClientRelease | null): Promise<void> {
-    let target = release || latestRelease;
+    const channelMatches = latestReleaseChannel === isPreviewUpdatesEnabled();
+    let target = release || (channelMatches ? latestRelease : null);
     if (!target) {
         try {
             target = (await fetchLatest()).release;
@@ -167,6 +196,7 @@ export async function showPatchNotesModal(release?: LatestClientRelease | null):
 
     renderClientVersionInfo();
 
+    const targetIsPreview = Boolean(target.isPrerelease) || isPreviewVersion(target.version);
     const dateLine = target.publishedAt
         ? `Published ${new Date(target.publishedAt).toLocaleDateString()}`
         : "";
@@ -174,6 +204,7 @@ export async function showPatchNotesModal(release?: LatestClientRelease | null):
     const html = `
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;">
             <span style="padding:3px 9px;border-radius:999px;background:rgba(123,91,245,0.28);color:#dcd4ff;font-weight:700;font-size:0.82rem;">v${escapeHtml(target.version)}</span>
+            ${targetIsPreview ? `<span style="padding:3px 8px;border-radius:999px;background:rgba(252,196,25,0.18);color:#fcc419;font-weight:700;font-size:0.76rem;text-transform:uppercase;letter-spacing:0.04em;">Preview</span>` : ""}
             ${dateLine ? `<span style="font-size:0.82rem;color:rgba(255,255,255,0.6);">${escapeHtml(dateLine)}</span>` : ""}
         </div>
         <div style="padding:12px 14px;border-radius:8px;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.08);">
@@ -259,12 +290,17 @@ async function showUpdateModal(remote: LatestClientRelease, canDownload: boolean
     try {
         const state = await updatesAPI.getState();
         const statusId = "enhanced-update-status";
+        const remoteIsPreview = Boolean(remote.isPrerelease) || isPreviewVersion(remote.version);
+        const introText = remoteIsPreview
+            ? "A new preview build of <strong>Stremio Enhanced</strong> is available!"
+            : "A new version of <strong>Stremio Enhanced</strong> is available!";
+        const latestLabel = remoteIsPreview ? "Latest preview:" : "Latest:";
         const detailsHtml = `
-            <div style="margin-bottom:10px;color:#e4e4e7;">A new version of <strong>Stremio Enhanced</strong> is available!</div>
+            <div style="margin-bottom:10px;color:#e4e4e7;">${introText}</div>
             <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:0.88rem;padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.05);margin-bottom:12px;">
                 <div style="color:rgba(255,255,255,0.6);">Installed:</div>
                 <div>v${escapeHtml(Updater.getCurrentVersion())}</div>
-                <div style="color:rgba(255,255,255,0.6);">Latest:</div>
+                <div style="color:rgba(255,255,255,0.6);">${latestLabel}</div>
                 <div style="color:#a78bfa;font-weight:700;">v${escapeHtml(remote.version)}</div>
             </div>
             <div id="${statusId}" role="status" style="margin-bottom:12px;" hidden></div>
@@ -284,7 +320,8 @@ async function showUpdateModal(remote: LatestClientRelease, canDownload: boolean
                 await getPrimaryAction(await updatesAPI.getState()).run?.();
             },
         };
-        const choicePromise = showRichAlert("info", "Client Update Available", detailsHtml, [
+        const modalTitle = remoteIsPreview ? "Preview Update Available" : "Client Update Available";
+        const choicePromise = showRichAlert("info", modalTitle, detailsHtml, [
             ...(canDownload ? [downloadButton] : []),
             { label: "Open Release Page", primary: !canDownload },
             { label: "Skip This Version", primary: false },
@@ -315,6 +352,9 @@ async function downloadInBackground(remote: LatestClientRelease): Promise<void> 
     try {
         const state = await updatesAPI.download();
         if (updateModalOpen) return;
+        const remoteIsPreview = Boolean(remote.isPrerelease) || isPreviewVersion(remote.version);
+        if (remoteIsPreview && !isPreviewUpdatesEnabled()) return;
+        if (latestRelease && latestRelease.version !== remote.version) return;
         if (state.status === "error") {
             showToast("client-update-error", "Update Download Failed", state.error || "The download failed.", "fail");
         } else if (state.status === "ready") {
@@ -364,10 +404,17 @@ export async function checkClientUpdate(isManual = false): Promise<boolean> {
 
         if (!hasUpdate) {
             if (isManual) {
+                const onPreview = isPreviewVersion(currentVersion);
+                const remoteIsPreview = Boolean(remote.isPrerelease) || isPreviewVersion(remote.version);
+                const message = onPreview && !remoteIsPreview
+                    ? `You are running a preview build (v${currentVersion}). Latest stable is v${remote.version}.`
+                    : onPreview
+                        ? `You are running the latest preview (v${currentVersion}).`
+                        : `You are running the latest version (v${currentVersion}).`;
                 showToast(
                     "client-up-to-date",
                     "Client Up to Date",
-                    `You are running the latest version (v${currentVersion}).`,
+                    message,
                     "info"
                 );
             }
@@ -429,14 +476,15 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
     const viewPatchNotesBtn = createButton({
         id: "viewpatchnotesBtn",
         label: "View Patch Notes",
-        onClick: () => { void showPatchNotesModal(latestRelease); },
+        onClick: () => { void showPatchNotesModal(); },
     });
     const openClientReleasesBtn = createButton({
         id: "openclientreleasesBtn",
         label: "View Releases",
         title: "View Releases on GitHub",
         onClick: () => {
-            const url = latestRelease?.releaseUrl || URLS.RELEASES_PAGE;
+            const releaseForChannel = latestReleaseChannel === isPreviewUpdatesEnabled() ? latestRelease : null;
+            const url = releaseForChannel?.releaseUrl || (isPreviewUpdatesEnabled() ? URLS.RELEASES_ALL_PAGE : URLS.RELEASES_PAGE);
             openExternalUrl(url);
         },
     });
@@ -482,12 +530,48 @@ export function buildUpdatesCategoryContent(category: HTMLElement): void {
         },
     });
 
+    const { row: previewUpdatesOption } = createToggleOption({
+        id: "includePreviewUpdates",
+        label: "Receive preview builds",
+        description: "Include pre-release builds when checking for updates so you can try new features early (may contain bugs). Turning this off returns you to stable releases once the next full release is out.",
+        checked: isPreviewUpdatesEnabled(),
+        // Flatpak updates come from Flathub
+        hidden: Boolean(process.env.FLATPAK_ID),
+        onChange: (isChecked) => {
+            logger.info(`Receive preview builds toggled ${isChecked ? "ON" : "OFF"}`);
+            localStorage.setItem(STORAGE_KEYS.INCLUDE_PREVIEW_UPDATES, isChecked ? "true" : "false");
+            latestRelease = null;
+            latestReleaseChannel = null;
+            renderClientVersionInfo();
+            const pending = fetchLatest();
+            const seq = latestFetchSeq;
+            pending
+                .then(async ({ release: remote, hasUpdate, hasAsset }) => {
+                    if (seq !== latestFetchSeq) return;
+                    renderClientVersionInfo();
+                    if (isChecked && hasUpdate && isPreviewUpdatesEnabled() && !location.hash.startsWith("#/player")) {
+                        const canDownload = updateState?.mode === "restart" || updateState?.mode === "reveal";
+                        await showUpdateModal(remote, canDownload && hasAsset);
+                    }
+                })
+                .catch((err) => {
+                    logger.warn(`Could not refresh release info after toggling preview builds: ${(err as Error).message}`);
+                });
+        },
+    });
+
     category.appendChild(optionRow);
     category.appendChild(clientVersionInfo);
     category.appendChild(patchNotesContainer);
     category.appendChild(startupOption);
     category.appendChild(autoDownloadOption);
+    category.appendChild(previewUpdatesOption);
 
+    const previewEnabled = isPreviewUpdatesEnabled();
+    if (latestRelease && latestReleaseChannel !== previewEnabled) {
+        latestRelease = null;
+        latestReleaseChannel = null;
+    }
     renderClientVersionInfo(category);
     if (!latestRelease) {
         fetchLatest().then(() => renderClientVersionInfo()).catch((err) => {

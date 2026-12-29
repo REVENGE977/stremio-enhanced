@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, renameSync, statSync } from "fs";
 import { join } from "path";
 import { IPC_CHANNELS } from "../constants";
 import Updater from "../core/Updater";
-import { UpdateCheckResult, UpdateManager } from "../core/UpdateManager";
+import { UpdateCheckOptions, UpdateCheckResult, UpdateManager } from "../core/UpdateManager";
 import { getLogger } from "../utils/logger";
 import { detectInstallType, getRelaunchArgs, RunCommand, spawnDetached } from "../utils/updateInstall";
 import { trayController } from "./trayController";
@@ -73,10 +73,10 @@ export const updateController = {
         });
         const ready = manager.init().catch((err) => logger.warn(`Update cleanup failed: ${(err as Error).message}`));
 
-        ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, async (): Promise<UpdateCheckResponse> => {
+        ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, async (_event, options?: UpdateCheckOptions): Promise<UpdateCheckResponse> => {
             await ready;
             try {
-                return { ok: true, result: await manager.check() };
+                return { ok: true, result: await manager.check({ includePreviews: Boolean(options?.includePreviews) }) };
             } catch (err) {
                 return { ok: false, error: (err as Error).message };
             }

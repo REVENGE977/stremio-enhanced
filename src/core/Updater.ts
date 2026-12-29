@@ -3,6 +3,7 @@ import { getLogger } from "../utils/logger";
 import { join } from "path";
 import { URLS } from "../constants";
 import type { FetchLike } from "../utils/updateDownload";
+import { isNewerVersion, isPreviewVersion } from "../utils/version";
 
 export interface GitHubReleaseAsset {
     name: string;
@@ -19,7 +20,12 @@ export interface LatestClientRelease {
     releaseName?: string;
     publishedAt?: string;
     body?: string;
+    isPrerelease?: boolean;
     assets?: GitHubReleaseAsset[];
+}
+
+export interface ReleaseFetchOptions {
+    includePreviews?: boolean;
 }
 
 class Updater {
@@ -76,15 +82,18 @@ class Updater {
      * before the release is published, so it must never override what the API says is available.
      * Throws with a message that can be shown to the user when neither source works.
      */
-    public static async fetchLatestClientRelease(fetchImpl: FetchLike = fetch): Promise<LatestClientRelease> {
+    public static async fetchLatestClientRelease(
+        fetchImpl: FetchLike = fetch,
+        options: ReleaseFetchOptions = {}
+    ): Promise<LatestClientRelease> {
         let release: LatestClientRelease;
         try {
-            release = await this.fetchPublishedRelease(fetchImpl);
+            release = await this.fetchPublishedRelease(fetchImpl, options);
         } catch (error) {
             this.logger.warn(`Failed to fetch latest release from API: ${(error as Error).message}`);
             const version = await this.fetchVersionFile(fetchImpl);
             if (!version) throw error;
-            release = { version, releaseUrl: URLS.RELEASES_PAGE };
+            release = { version, releaseUrl: URLS.RELEASES_PAGE, isPrerelease: isPreviewVersion(version) };
         }
 
         this.logger.info(`Latest version available: v${release.version}`);
@@ -92,8 +101,13 @@ class Updater {
     }
 
     /** Fetch the latest release from the GitHub API, with no fallback. */
-    public static async fetchPublishedRelease(fetchImpl: FetchLike = fetch): Promise<LatestClientRelease> {
-        const response = await fetchImpl(URLS.RELEASES_API, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    public static async fetchPublishedRelease(
+        fetchImpl: FetchLike = fetch,
+        options: ReleaseFetchOptions = {}
+    ): Promise<LatestClientRelease> {
+        const includePreviews = Boolean(options.includePreviews);
+        const url = includePreviews ? URLS.RELEASES_LIST_API : URLS.RELEASES_API;
+        const response = await fetchImpl(url, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
         if (!response.ok) {
             const limited = response.status === 429 ||
                 (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
@@ -105,21 +119,48 @@ class Updater {
         }
 
         const data = await response.json();
-        const version = data && !data.draft
-            ? this.extractVersionToken(typeof data.name === "string" ? data.name : null) ||
-              this.extractVersionToken(typeof data.tag_name === "string" ? data.tag_name : null)
-            : null;
-        if (!version) throw new Error("GitHub returned a release without a version number.");
+        if (includePreviews) {
+            if (!Array.isArray(data)) {
+                throw new Error("GitHub returned an unexpected releases response.");
+            }
+            let best: LatestClientRelease | null = null;
+            for (const item of data) {
+                const parsed = this.parseRelease(item, URLS.RELEASES_ALL_PAGE);
+                if (!parsed) continue;
+                if (!best || isNewerVersion(parsed.version, best.version)) {
+                    best = parsed;
+                }
+            }
+            if (!best) throw new Error("GitHub returned no releases with a version number.");
+            return best;
+        }
+
+        const release = this.parseRelease(data, URLS.RELEASES_PAGE);
+        if (!release) throw new Error("GitHub returned a release without a version number.");
+        return release;
+    }
+
+    private static parseRelease(data: unknown, fallbackUrl: string): LatestClientRelease | null {
+        if (!data || typeof data !== "object") return null;
+        const raw = data as Record<string, unknown>;
+        if (raw.draft) return null;
+
+        const fromName = this.extractVersionToken(typeof raw.name === "string" ? raw.name : null);
+        const fromTag = this.extractVersionToken(typeof raw.tag_name === "string" ? raw.tag_name : null);
+        // Pre-release titles can omit the "-preview.N" suffix, while the tag is validated by CI.
+        const version = raw.prerelease ? (fromTag || fromName) : (fromName || fromTag);
+        if (!version) return null;
 
         return {
             version,
             releaseUrl:
-                typeof data.html_url === "string" && data.html_url.trim() ? data.html_url.trim() : URLS.RELEASES_PAGE,
-            tagName: typeof data.tag_name === "string" ? data.tag_name : undefined,
-            releaseName: typeof data.name === "string" ? data.name : undefined,
-            publishedAt: typeof data.published_at === "string" ? data.published_at : undefined,
-            body: typeof data.body === "string" ? data.body : undefined,
-            assets: Array.isArray(data.assets) ? data.assets : undefined,
+                typeof raw.html_url === "string" && raw.html_url.trim() ? raw.html_url.trim() : fallbackUrl,
+            tagName: typeof raw.tag_name === "string" ? raw.tag_name : undefined,
+            releaseName: typeof raw.name === "string" ? raw.name : undefined,
+            publishedAt: typeof raw.published_at === "string" ? raw.published_at : undefined,
+            body: typeof raw.body === "string" ? raw.body : undefined,
+            isPrerelease: Boolean(raw.prerelease) || isPreviewVersion(version),
+            assets: Array.isArray(raw.assets) ? (raw.assets as GitHubReleaseAsset[]) : undefined,
         };
     }
 

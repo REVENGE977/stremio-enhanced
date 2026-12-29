@@ -3,7 +3,9 @@ import { CLASSES, FILE_EXTENSIONS, IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY, STORAG
 import { type ExternalPlayer } from "../../../interfaces/ExternalPlayerTypes";
 import { isVideoPlayer } from "../../../interfaces/PlayerEnhancements";
 import DiscordPresence from "../../../core/DiscordPresence";
+import Updater from "../../../core/Updater";
 import Helpers from "../../../utils/Helpers";
+import { shouldIncludePreviewUpdates } from "../../../utils/version";
 import { getLogger } from "../../../utils/logger";
 import { discordTracker } from "../discordTracker";
 import { getTransparencyStatus, setTransparencyStatusCache } from "../titleBar";
@@ -26,6 +28,7 @@ const BACKUP_STORAGE_KEYS: readonly string[] = [
     STORAGE_KEYS.DISCORD_RPC,
     STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP,
     STORAGE_KEYS.AUTO_DOWNLOAD_UPDATES,
+    STORAGE_KEYS.INCLUDE_PREVIEW_UPDATES,
     STORAGE_KEYS.AUTOKILL_SERVICE,
     STORAGE_KEYS.EXTERNAL_PLAYER,
     STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH,
@@ -192,6 +195,12 @@ function applyImportedPayload(
 
     syncToggleElement("closeToTray", localStorage.getItem(STORAGE_KEYS.CLOSE_TO_TRAY) !== "false");
     syncToggleElement("autokillService", localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
+    syncToggleElement("checkForUpdatesOnStartup", localStorage.getItem(STORAGE_KEYS.CHECK_UPDATES_ON_STARTUP) === "true");
+    syncToggleElement("autoDownloadUpdates", localStorage.getItem(STORAGE_KEYS.AUTO_DOWNLOAD_UPDATES) === "true");
+    syncToggleElement(
+        "includePreviewUpdates",
+        shouldIncludePreviewUpdates(localStorage.getItem(STORAGE_KEYS.INCLUDE_PREVIEW_UPDATES), Updater.getCurrentVersion())
+    );
     if (typeof importedAppSettings?.transparency === "boolean") {
         syncToggleElement("enableTransparentThemes", importedAppSettings.transparency);
     }

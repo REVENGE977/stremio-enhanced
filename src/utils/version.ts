@@ -53,3 +53,14 @@ export function isNewerVersion(version1: string, version2: string): boolean {
 export function isPreviewVersion(version: string): boolean {
     return parseVersion(version).prerelease.length > 0;
 }
+
+/**
+ * Resolve whether preview updates should be included.
+ * When unset, preview installs default to true so manual preview testers receive newer previews
+ * and the final stable release, while stable installs default to false.
+ */
+export function shouldIncludePreviewUpdates(storedValue: string | null, currentVersion: string): boolean {
+    if (storedValue === "true") return true;
+    if (storedValue === "false") return false;
+    return isPreviewVersion(currentVersion);
+}

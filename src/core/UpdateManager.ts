@@ -1,7 +1,7 @@
 import { existsSync } from "fs";
 import { chmod, copyFile, mkdir, readFile, readdir, rm, rmdir, writeFile } from "fs/promises";
 import { basename, dirname, join } from "path";
-import Updater, { GitHubReleaseAsset, LatestClientRelease } from "./Updater";
+import Updater, { GitHubReleaseAsset, LatestClientRelease, ReleaseFetchOptions } from "./Updater";
 import { downloadVerified, ExpectedFile, FetchLike, fileMatches, parseSha256Digest } from "../utils/updateDownload";
 import {
     cleanMacLeftovers,
@@ -31,6 +31,8 @@ export interface UpdateState {
     /** True when a verified download exists that the user can open and install by hand. */
     hasFile: boolean;
 }
+
+export type UpdateCheckOptions = ReleaseFetchOptions;
 
 export interface UpdateCheckResult {
     release: LatestClientRelease;
@@ -81,6 +83,8 @@ function describeError(err: unknown): string {
 export class UpdateManager {
     private state: UpdateState;
     private release: LatestClientRelease | null = null;
+    private includePreviews = false;
+    private checkSeq = 0;
     private downloaded: DownloadedUpdate | null = null;
     private activeDownload: Promise<UpdateState> | null = null;
 
@@ -140,14 +144,23 @@ export class UpdateManager {
         if (bundlePath) await cleanMacLeftovers(bundlePath).catch(() => {});
     }
 
-    public async check(): Promise<UpdateCheckResult> {
-        const release = await Updater.fetchLatestClientRelease(this.deps.fetchImpl);
-        this.release = release;
+    public async check(options: UpdateCheckOptions = {}): Promise<UpdateCheckResult> {
+        const seq = ++this.checkSeq;
+        const includePreviews = Boolean(options.includePreviews);
+        if (includePreviews !== this.includePreviews) {
+            this.includePreviews = includePreviews;
+            this.release = null;
+        }
+        const release = await Updater.fetchLatestClientRelease(this.deps.fetchImpl, { includePreviews });
 
-        const busy = this.state.status === "downloading" || this.state.status === "installing";
-        if (!busy && this.state.version && this.state.version !== release.version) {
-            this.downloaded = null;
-            this.setState({ status: "idle", version: null, received: 0, total: 0, error: null });
+        if (seq === this.checkSeq) {
+            this.release = release;
+
+            const busy = this.state.status === "downloading" || this.state.status === "installing";
+            if (!busy && this.state.version && this.state.version !== release.version) {
+                this.downloaded = null;
+                this.setState({ status: "idle", version: null, received: 0, total: 0, error: null });
+            }
         }
 
         return {
@@ -177,7 +190,9 @@ export class UpdateManager {
                 throw new Error("This copy of the app can't update itself. Get the new version from the release page.");
             }
 
-            const release = this.release?.assets ? this.release : await Updater.fetchPublishedRelease(fetchImpl);
+            const release = this.release?.assets
+                ? this.release
+                : await Updater.fetchPublishedRelease(fetchImpl, { includePreviews: this.includePreviews });
             this.release = release;
             if (!isNewerVersion(release.version, currentVersion)) {
                 throw new Error("The new release isn't published yet. Try again later.");
