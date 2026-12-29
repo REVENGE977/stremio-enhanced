@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../constants';
 import { getLogger } from '../utils/logger';
 import { isWindowFullscreen, setWindowFullscreen } from '../utils/WindowFullscreen';
 import { hideWindow } from '../utils/WindowHide';
+import { isOnScreenWayland, isWayland, reopenWaylandWindow } from '../utils/WaylandWindow';
 
 const logger = getLogger('TrayController');
 
@@ -152,10 +153,31 @@ export const trayController = {
                 }
             };
 
+            let waylandToggleRunning = false;
+            const toggleWaylandWindow = async (win: BrowserWindow) => {
+                if (waylandToggleRunning) return;
+                waylandToggleRunning = true;
+                try {
+                    const onScreen = !win.isMinimized() && await isOnScreenWayland(win);
+                    if (win.isDestroyed() || isQuitting) return;
+                    if (!onScreen) {
+                        reopenWaylandWindow(win);
+                    } else if (closeToTrayEnabled) {
+                        hideToTray(win);
+                    } else {
+                        showWindow();
+                    }
+                } finally {
+                    waylandToggleRunning = false;
+                }
+            };
+
             const toggleWindow = () => {
                 const win = getMainWindow();
                 if (win && !win.isDestroyed()) {
-                    if (closeToTrayEnabled && win.isVisible() && !win.isMinimized()) {
+                    if (isWayland() && (win.isVisible() || win.isMinimized())) {
+                        toggleWaylandWindow(win).catch((err) => logger.error(`Failed to toggle window: ${err}`));
+                    } else if (closeToTrayEnabled && win.isVisible() && !win.isMinimized()) {
                         hideToTray(win);
                     } else {
                         showWindow();

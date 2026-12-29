@@ -358,6 +358,7 @@ test("Issue #157: clicking system tray icon toggles between hiding to tray and s
         app: {
             getAppPath: () => tempDir,
             quit: () => {},
+            commandLine: { getSwitchValue: () => "x11" },
         },
         BrowserWindow: function () {},
         ipcMain: { handle: () => {}, on: () => {} },
