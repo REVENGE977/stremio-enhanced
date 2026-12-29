@@ -112,17 +112,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '23.x'
+
       - name: Set preview version
         if: needs.configure.outputs.preview_version != ''
         shell: bash
         env:
           PREVIEW_VERSION: ${{ needs.configure.outputs.preview_version }}
-        run: printf '%s' "$PREVIEW_VERSION" > version
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '23.x'
+        run: |
+          set -euo pipefail
+          # The app reads the version file. electron-builder names the packages after package.json.
+          printf '%s' "$PREVIEW_VERSION" > version
+          npm pkg set version="$PREVIEW_VERSION"
 
       - name: Install Python to fix node-gyp issues
         uses: actions/setup-python@v7
@@ -436,17 +440,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '23.x'
+
       - name: Set preview version
         if: needs.configure.outputs.preview_version != ''
         shell: bash
         env:
           PREVIEW_VERSION: ${{ needs.configure.outputs.preview_version }}
-        run: printf '%s' "$PREVIEW_VERSION" > version
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '23.x'
+        run: |
+          set -euo pipefail
+          # The app reads the version file. electron-builder names the packages after package.json.
+          printf '%s' "$PREVIEW_VERSION" > version
+          npm pkg set version="$PREVIEW_VERSION"
 
       - name: Set up Python
         uses: actions/setup-python@v7

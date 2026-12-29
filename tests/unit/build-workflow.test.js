@@ -113,11 +113,31 @@ test("build.yml writes the preview version into every build, before anything is 
         const job = jobs[jobName];
         assert.equal(job.needs, "configure", `${jobName} needs the configure outputs`);
         const index = job.steps.findIndex((step) => step.name === "Set preview version");
-        assert.equal(index, 1, `${jobName} should set the version right after checkout`);
+        assert.equal(index, 2, `${jobName} should set the version right after checkout and Node.js setup`);
         const step = job.steps[index];
         assert.equal(step.if, "needs.configure.outputs.preview_version != ''");
         assert.equal(step.env.PREVIEW_VERSION, "${{ needs.configure.outputs.preview_version }}");
-        assert.match(step.run, /> version$/);
+    }
+});
+
+test("build.yml sets the preview version in the version file and package.json", (t) => {
+    const { jobs } = loadWorkflow();
+    for (const jobName of ["build", "flatpak"]) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stremio-set-version-test-"));
+        t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+        const original = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+        fs.copyFileSync(path.join(repoRoot, "package.json"), path.join(dir, "package.json"));
+
+        const script = jobs[jobName].steps.find((step) => step.name === "Set preview version").run;
+        const result = spawnSync("bash", ["-c", script], {
+            cwd: dir,
+            env: { ...process.env, PREVIEW_VERSION: "1.3.3-preview.4" },
+            encoding: "utf8",
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(fs.readFileSync(path.join(dir, "version"), "utf8"), "1.3.3-preview.4");
+        const updated = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+        assert.deepEqual(updated, { ...original, version: "1.3.3-preview.4" });
     }
 });
 
