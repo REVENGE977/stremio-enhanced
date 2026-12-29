@@ -434,3 +434,49 @@ Change in preview 5:
 - Fixed high CPU usage on the Board page caused by the Spotlight banner's progress bar animation. Spotlight also pauses now when you scroll past it or the app isn't focused.
 
 **Note:** Preview 4 can't find newer previews, so you'll need to download this one manually. After that, new previews will show up in the app.
+
+## v1.3.3-preview.6
+- Added **Night Mode** and **Dialogue Boost** audio modes under Player settings to balance loud/quiet scenes or make speech clearer during playback (press `Ctrl+Shift+N` to cycle modes).
+- Added **Auto-Preload Next Episode** under Player settings to automatically prepare the next episode in the background, with options to either auto-clean temporary preloads or keep episodes downloaded, plus cache controls.
+- Added **One-Click Subtitle Sync** (`Ctrl+Shift+S` or from the player Subtitles menu) to pick the line you just heard and instantly sync subtitle timing.
+- Added **Custom Subtitle Font** selection under Player settings with a searchable system font picker, plus an optional toggle to apply your chosen font to styled ASS/SSA subtitles without losing their colors, positioning, or effects.
+- Added a finer **Interface Zoom** slider (5% steps with a Reset button) under General Settings alongside `Ctrl`/`Cmd` + `+`/`-`/`0` zoom shortcuts, fixed Stremio's built-in interface scale slider, and fixed video sizing when zoomed (#157).
+- Fixed Stremio's **Pause on minimize** setting not pausing playback when the window is minimized (#157).
+- Changed streaming server optimization to be on-demand via a new **Optimize Server Settings** button in Streaming Server settings instead of automatically overwriting your server settings on startup (#157).
+- Clicking the system tray icon while the app is open now hides it to the tray when **Close to system tray** is enabled (and restores/focuses it when hidden, minimized, or when **Close to system tray** is disabled), with a matching tray menu option (#157).
+- Fixed Windows video rendering and hardware acceleration issues.
+- Unified app notifications with Stremio's native notifications and improved UI compatibility with future Stremio Web updates.
+- Improved playback tracking for Discord Rich Presence, saved volume, chapters, thumbnail previews, and external player subtitles.
+- Added Linux Flatpak downloads (x64 and ARM64) and clearer Windows installer and portable download names.
+
+Change in preview 2:
+- Fixed an issue where embedded mpv would show users with AMD GPUs on Linux a black screen.
+
+Change in preview 3:
+- Fixed an issue where plugins that call `StremioEnhancedAPI.mpv.observe('path', ...)` were hitting an infinite IPC loop, causing high CPU usage and broken/empty player timeline.
+
+Change in preview 4:
+- Added **in-app updates**. Stremio Enhanced can now download and install new versions, then reopen by itself on Windows (installer), macOS, and Linux (AppImage). The Windows portable version saves the new file next to the current one. Other Linux versions are still updated the way they were before.
+- Added an optional **Download updates automatically** setting under Client Updates. It's off by default, and you still choose when to install.
+- Added a **Video Player** option under Player settings to switch from embedded MPV to the HTML5 player if playback is slow on your PC. HTML5 plays fewer formats and turns off most other Player settings (requires restart).
+- Added embedded subtitle and audio track selection for the HTML5 player.
+- Added **Custom Subtitle Font** and **Pause When Minimized** support for the HTML5 player.
+- Plugins that control the player now also work with the HTML5 player, except for features that need embedded MPV.
+- Videos paused by **Pause when minimized** now resume when you come back to the app. If you paused the video yourself, it stays paused. On Linux with Wayland, this works with the app's own minimize button and the tray, but not when you minimize with a keyboard shortcut or the dock.
+- Preview builds now show their own version number under Client Updates.
+- Update errors now tell you what went wrong and let you retry.
+- Fixed missing version info on the Client Updates page.
+- Fixed the app asking about a streaming server update on every launch when it couldn't tell which version you have.
+- Fixed the player reporting a slightly outdated position when paused (#161).
+- Fixed videos pausing on macOS when another window covered the app or you switched Spaces while **Pause when minimized** was on.
+- Fixed having to click **Show / Hide** in the tray twice to bring back a minimized window on Linux with Wayland.
+
+Change in preview 5:
+- Added a **Receive preview builds** setting under Client Updates to get new previews through in-app updates. It's on by default if you're already using a preview build and off otherwise. If you turn it off while on a preview, you'll stay on that build until the next full release is out. Not available on Flatpak.
+- Fixed high CPU usage on the Board page caused by the Spotlight banner's progress bar animation. Spotlight also pauses now when you scroll past it or the app isn't focused.
+
+Change in preview 6:
+- Added support for **media keys and headphone buttons** (including AirPods) with the embedded MPV player, so you can play and pause even when the app is in the background (#163).
+- What you're watching now shows up in your system's media controls, such as Now Playing on macOS and the media popup on Windows and Linux. You can play, pause, and seek from there, or skip to the next episode when there is one.
+
+**Note:** If you're on preview 4 or older, you'll need to download this one manually. Preview 5 can update from inside the app.
