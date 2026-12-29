@@ -380,10 +380,15 @@ Change in preview 3:
 Change in preview 4:
 - Added **in-app updates**. Stremio Enhanced can now download and install new versions, then reopen by itself on Windows (installer), macOS, and Linux (AppImage). The Windows portable version saves the new file next to the current one. Other Linux versions are still updated the way they were before.
 - Added an optional **Download updates automatically** setting under Client Updates. It's off by default, and you still choose when to install.
-- Added a **Video Player** option under Player settings to switch from embedded MPV to the HTML5 player if playback is slow on your PC. HTML5 plays fewer formats and turns off the other Player settings (requires restart).
+- Added a **Video Player** option under Player settings to switch from embedded MPV to the HTML5 player if playback is slow on your PC. HTML5 plays fewer formats and turns off most other Player settings (requires restart).
 - Added embedded subtitle and audio track selection for the HTML5 player.
+- Added **Custom Subtitle Font** and **Pause When Minimized** support for the HTML5 player.
+- Plugins that control the player now also work with the HTML5 player, except for features that need embedded MPV.
+- Videos paused by **Pause when minimized** now resume when you come back to the app. If you paused the video yourself, it stays paused. On Linux with Wayland, this works with the app's own minimize button and the tray, but not when you minimize with a keyboard shortcut or the dock.
 - Preview builds now show their own version number under Client Updates. You'll be offered the full release when it's out, but not newer previews.
 - Update errors now tell you what went wrong and let you retry.
 - Fixed missing version info on the Client Updates page.
 - Fixed the app asking about a streaming server update on every launch when it couldn't tell which version you have.
 - Fixed the player reporting a slightly outdated position when paused (#161).
+- Fixed videos pausing on macOS when another window covered the app or you switched Spaces while **Pause when minimized** was on.
+- Fixed having to click **Show / Hide** in the tray twice to bring back a minimized window on Linux with Wayland.
