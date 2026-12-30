@@ -154,6 +154,7 @@
 		"electron-winstaller@5.4.0": true,
 		"github:REVENGE977/electron-libmpv#7397ab16a991cb0b88394f72c417edaa0aee8df4": true,
 		"github:REVENGE977/electron-libmpv#c86035bbd9252bd0f98e079bf372bbd16ccf3262": true,
-		"@kmamal/sdl@0.11.13": true
+		"@kmamal/sdl@0.11.13": true,
+		"github:REVENGE977/electron-libmpv#a7f92e62074e2cf6601225a3277c356cf38e8969": true
 	}
 }
