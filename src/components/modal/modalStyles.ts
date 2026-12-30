@@ -172,6 +172,12 @@ export const MODAL_STYLES = `
     background-color: rgba(255, 255, 255, 0.17);
     color: #fff;
 }
+.enhanced-rich-html ul,
+.enhanced-rich-html ol,
+.enhanced-rich-html li { overflow: visible; }
+.enhanced-rich-html ul { list-style: disc outside; }
+.enhanced-rich-html ol { list-style: decimal outside; }
+.enhanced-rich-html li { display: list-item; list-style: inherit; }
 .enhanced-modal-body .enhanced-markdown {
     font-size: 0.93rem;
     line-height: 1.6;
