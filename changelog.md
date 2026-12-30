@@ -536,9 +536,24 @@ This version was previewed as v1.3.3.
 - If you already use a custom download folder, external player path, or `mpv.conf`, the app will ask you to confirm it once.
 - External players can't be started from a network path like `\\server\share` anymore.
 
-## Unreleased
+## v1.5.0-preview.1
+This preview changes how the app starts and plays videos, so feedback is very welcome, especially from **macOS**, **Linux**, and **HDR** users.
 
 ### New
 - The Windows installer now lets you **choose where to install the app**, and whether to install it just for you or for everyone on the PC. In-app updates keep the folder you picked.
 - Stremio's **Caching drive** setting now shows up under Settings > Streaming on Windows and macOS, so you can keep the streaming cache in any folder or on another drive. It needs the embedded MPV player and a recent version of the streaming server. When you change the folder, the server clears the old cache.
 - Added a **Preload Location** setting for **Auto-Preload Next Episode** under Player settings, so preloaded episodes can be saved in another folder or on another drive. Episodes you've already preloaded stay where they are and still play.
+- Added an **Amount to Preload** setting for **Auto-Preload Next Episode**. You can preload about 30 seconds, 2 minutes, or 5 minutes instead of the full episode, which uses less data and disk space. The rest loads while you watch. If you already had preloading turned on, it still preloads full episodes until you change it.
+- If your streaming server still has Stremio's low torrent speed limit, the app offers once to raise it.
+
+### Changed
+- The app window now opens right away, while the player and streaming server start in the background.
+- The app uses fewer resources when it's hidden in the tray, and frees video memory after you stop watching.
+- Video shaders are saved between launches, so they don't have to be prepared again every time.
+- The Windows installer is about 20% smaller.
+
+### Fixed
+- Closing the streaming server setup instructions with the X no longer opens the download page.
+
+### Good to know
+- If you run the new Windows installer over an older version, the app moves to a new folder. You may need to pin it to the taskbar again. In-app updates don't move it.
