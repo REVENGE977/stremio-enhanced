@@ -131,6 +131,8 @@ export interface LocalPlaybackMatch {
 
 interface PendingJobMeta {
     videoId: string;
+    /** The episode that was playing when this was started. */
+    startedByVideoId: string | null;
     meta: DownloadMeta;
     mode: AutoPreloadMode;
     sourceUrl: string | null;
@@ -264,6 +266,7 @@ class PreloadController {
     }
 
     public onDownloadsRestored(): void {
+        this.stopAbandonedPreloads(null); // from before the app was closed
         this.cleanupStaleCache();
     }
 
@@ -521,7 +524,10 @@ class PreloadController {
 
     public updateActiveContext(ctx: ActiveEpisodeContextPayload | null): void {
         this.activeContext = ctx;
-        if (!ctx?.metaId) return;
+        if (!ctx?.metaId) {
+            if (!ctx || ctx.videoId) this.stopAbandonedPreloads(ctx?.videoId ?? null);
+            return;
+        }
 
         // Remember original addon/stream origin per series so Episode 1 -> 2 -> 3 -> 4 chains
         // smoothly even after Episode 2 plays from a local preloaded file.
@@ -548,6 +554,16 @@ class PreloadController {
 
         if (ctx.videoId && this.activeLocalPlayback?.videoId !== ctx.videoId) {
             this.handleStartedRemotePlaybackForVideo(ctx.videoId, null);
+        }
+        if (ctx.videoId) this.stopAbandonedPreloads(ctx.videoId);
+    }
+
+    /** Stops preloads for the episode after one that isn't playing anymore, because the user left it or plays another. */
+    private stopAbandonedPreloads(playingVideoId: string | null): void {
+        for (const job of downloadController.getActivePreloadJobs()) {
+            if (playingVideoId && this.pendingJobs.get(job.id)?.startedByVideoId === playingVideoId) continue;
+            logger.info(`Stopping the preload of ${job.videoId || job.id}: the episode before it isn't playing anymore`);
+            downloadController.cancelJob(job.id);
         }
     }
 
@@ -604,9 +620,7 @@ class PreloadController {
 
         // 2. Check Preload-only cache entries (when auto-preload is enabled)
         if (this.prefs.enabled) {
-            const matchedEntry =
-                this.findMatchingPreloadEntry(requestedUrl, torrentFromUrl, candidateVideoIds) ??
-                this.takeOverRunningPreload(requestedUrl, torrentFromUrl, candidateVideoIds);
+            const matchedEntry = this.findMatchingPreloadEntry(requestedUrl, torrentFromUrl, candidateVideoIds);
             if (matchedEntry && existsSync(matchedEntry.path)) {
                 const localUrl = this.getEntryUrl(matchedEntry, requestedUrl, torrentFromUrl);
                 if (localUrl) {
@@ -669,35 +683,6 @@ class PreloadController {
             sourceUrls,
             onSourceFailed: () => this.partialFailureListener?.(videoId),
         }, basename(path).replace(/\.(?:head|part)$/, ''));
-    }
-
-    /** If the requested episode is still being preloaded, stops that and returns what's there so far to start with. */
-    private takeOverRunningPreload(
-        requestedUrl: string,
-        requestedTorrent: { infoHash: string; fileIdx: number } | null,
-        candidateVideoIds: readonly string[]
-    ): PreloadCacheEntry | null {
-        const job = downloadController.getActivePreloadJobs().find((candidate) =>
-            candidate.sourceUrl === requestedUrl ||
-            (requestedTorrent &&
-                candidate.infoHash === requestedTorrent.infoHash &&
-                candidate.fileIdx === requestedTorrent.fileIdx) ||
-            (candidate.videoId &&
-                candidateVideoIds.includes(candidate.videoId) &&
-                !this.shouldBypassVideoIdFallback(candidate.videoId))
-        );
-        const meta = job && (this.pendingJobs.get(job.id)?.meta ?? job.meta);
-        const videoId = job && (job.videoId ?? meta?.videoId);
-        if (!job || !meta || !videoId || !job.sourceUrl) return null;
-
-        const parts = downloadController.takeOverPreload(job.id);
-        if (!parts) return null;
-        logger.info(`Playing ${videoId} from the ${Math.round(parts.headBytes / 1048576)} MiB preloaded so far`);
-        return this.addCacheEntry(videoId, meta, parts.headPath, parts, {
-            sourceUrl: job.sourceUrl,
-            infoHash: job.infoHash ?? null,
-            fileIdx: job.fileIdx ?? null,
-        });
     }
 
     /** Adds a preloaded episode, replacing an earlier preload of the same one. */
@@ -853,11 +838,8 @@ class PreloadController {
     }
 
     /**
-     * When the user manually skips into an episode that is still actively preloading:
-     * - In "preload" mode: cancel the background preload immediately so Stremio gets full bandwidth
-     *   and status resets to idle until the next episode's trigger point is reached.
-     * - In "keep" mode: keep downloading in the normal Downloads queue (still respecting buffering
-     *   backoff), but clear the player's next-episode status so it waits cleanly for the episode after.
+     * When the user goes on to an episode that is still preloading, stops that, so Stremio loads the episode
+     * as usual and gets the full bandwidth.
      */
     private handleStartedRemotePlaybackForVideo(videoId: string | null, remoteUrl: string | null): void {
         const torrentFromUrl = remoteUrl ? extractTorrentFromServerUrl(remoteUrl) : null;
@@ -895,13 +877,9 @@ class PreloadController {
                 sourceLabel: jobMeta?.sourceLabel ?? null,
             };
 
-            if (job.preloadMode === 'preload') {
-                logger.info(`Cancelling in-progress preload for ${job.videoId || job.id} (${pct}% preloaded) because playback switched directly to it`);
-                this.updateStatus(partialPayload);
-                downloadController.cancelJob(job.id);
-            } else {
-                this.updateStatus(partialPayload);
-            }
+            logger.info(`Cancelling in-progress preload for ${job.videoId || job.id} (${pct}% preloaded) because playback switched directly to it`);
+            this.updateStatus(partialPayload);
+            downloadController.cancelJob(job.id);
         }
 
         // Also notify if the user jumped into an episode while stream resolution was still in progress (0%)
@@ -1461,12 +1439,9 @@ class PreloadController {
             }
 
             if (
-                this.prefs.mode === 'preload' &&
-                (
-                    !this.activeContext ||
-                    this.isCurrentlyPlayingVideo(nextVideoId) ||
-                    (req.currentVideoId && this.activeContext.videoId && this.activeContext.videoId !== req.currentVideoId)
-                )
+                !this.activeContext ||
+                this.isCurrentlyPlayingVideo(nextVideoId) ||
+                (req.currentVideoId && this.activeContext.videoId && this.activeContext.videoId !== req.currentVideoId)
             ) {
                 logger.info(`Skipping preload for ${nextVideoId}: playback context changed while resolving`);
                 this.updateStatus({
@@ -1501,6 +1476,7 @@ class PreloadController {
 
             this.pendingJobs.set(jobId, {
                 videoId: nextVideoId,
+                startedByVideoId: req.currentVideoId || null,
                 meta,
                 mode: this.prefs.mode,
                 sourceUrl: resolved.sourceUrl,

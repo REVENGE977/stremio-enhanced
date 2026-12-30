@@ -294,9 +294,8 @@ test("Partial preload: the rest of a torrent comes from the link Stremio asked f
     assert.deepEqual([...new Set(source.requests.map((request) => request.url))], [`/${infoHash}/0?tr=tracker`]);
 });
 
-test("Partial preload: starting the episode early plays what's there so far", async (t) => {
-    const data = createMp4(60 * MB, MB);
-    const source = await startSource(t, data);
+test("Partial preload: starting the episode before it's ready streams it as usual", async (t) => {
+    const source = await startSource(t, createMp4(60 * MB, MB));
     source.bytesPerTick = 256 * 1024;
     const env = loadControllers(t);
     for (const amount of ["full", "seconds:300"]) {
@@ -304,33 +303,12 @@ test("Partial preload: starting the episode early plays what's there so far", as
         await preloadEpisode(env, `${source.url}/${amount}.mp4`, { amount });
         await waitFor(() => env.downloads.getActivePreloadJobs()[0]?.received > 6 * MB, "some progress");
 
-        source.bytesPerTick = 0;
         env.preload.setLoadHintVideoId("tt1:1:2");
-        const match = env.preload.resolveLocalPlaybackForLoadfile(`${source.url}/${amount}.mp4`);
-        assert.equal(match?.isPartial, true);
-        env.preload.onLocalPlaybackStarted(match);
-        await waitFor(() => env.downloads.getActivePreloadJobs().length === 0, "the download to stop");
-
-        source.requests.length = 0;
-        assert.ok((await fetchBytes(match.localUrl)).body.equals(data));
-        assert.ok(source.requests[0].start >= 4 * MB, "the downloaded part isn't fetched again");
-        source.bytesPerTick = 256 * 1024;
-        env.preload.markVideoWatched("tt1:1:2");
-        env.preload.onPlaybackStopped();
+        assert.equal(env.preload.resolveLocalPlaybackForLoadfile(`${source.url}/${amount}.mp4`), null);
+        env.preload.onPlaybackSwitchedToRemote(`${source.url}/${amount}.mp4`);
+        await waitFor(() => env.downloads.getActivePreloadJobs().length === 0, "the preload to stop");
         await waitFor(() => cacheFiles(env).length === 0, "the cleanup");
     }
-});
-
-test("Partial preload: with too little downloaded, the episode is streamed as usual", async (t) => {
-    const source = await startSource(t, createMp4(60 * MB, MB));
-    source.bytesPerTick = 1024;
-    const env = loadControllers(t);
-    await preloadEpisode(env, `${source.url}/slow.mp4`);
-    await waitFor(() => env.downloads.getActivePreloadJobs()[0]?.received > 0, "some progress");
-    env.preload.setLoadHintVideoId("tt1:1:2");
-    assert.equal(env.preload.resolveLocalPlaybackForLoadfile(`${source.url}/slow.mp4`), null);
-    env.preload.onPlaybackSwitchedToRemote(`${source.url}/slow.mp4`);
-    await waitFor(() => env.downloads.getActivePreloadJobs().length === 0 && cacheFiles(env).length === 0, "the cancellation");
 });
 
 test("Partial preload: continues where it left off when the source drops the connection", async (t) => {

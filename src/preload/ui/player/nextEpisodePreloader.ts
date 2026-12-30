@@ -531,9 +531,7 @@ function handleStatusUpdate(status: PreloadStatusPayload): void {
         const pct = typeof status.progress === 'number' && Number.isFinite(status.progress)
             ? Math.max(0, Math.min(99, Math.round(status.progress)))
             : 0;
-        const text = status.mode === 'keep'
-            ? `${epLabel} was ${pct}% preloaded — streaming (finishing in Downloads)`
-            : `${epLabel} was ${pct}% preloaded — streaming directly`;
+        const text = `${epLabel} was ${pct}% preloaded — streaming directly`;
         showPreloadToast('Next Episode Preload', text, 'info', 4000);
         return;
     }

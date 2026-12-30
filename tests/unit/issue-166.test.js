@@ -375,3 +375,57 @@ test("Auto-preload doesn't mistake another version of the next episode for the o
     await until(async () => (await library.listAll()).length === 2, "the kept episode");
     assert.deepEqual(fs.readFileSync(item.path), env.content(1), "the user's version isn't replaced");
 });
+
+test("Auto-preload stops when the user leaves the episode or plays another one", async (t) => {
+    const env = await setup(t);
+    let { downloads, library, preload } = env.load();
+    preload.init(env.root);
+    t.after(() => { env.release(); preload.destroy(); library.stop(); });
+    await library.serverUrl();
+    env.gate.open = false;
+    const id = (n) => `tt5:1:${n}`;
+    const play = (n) => preload.updateActiveContext(n && { metaId: "tt5", type: "series", videoId: id(n), seriesName: "Show" });
+    const state = (n) => downloads.getJobById(`preload:${id(n)}`)?.state;
+    const watchHalf = async (n) => {
+        play(n);
+        const result = await preload.triggerPreloadNext({
+            metaId: "tt5", type: "series", seriesName: "Show", currentVideoId: id(n), currentSeason: 1, currentEpisode: n,
+            nextVideo: { id: id(n + 1), season: 1, episode: n + 1 }, nextStreams: [{ url: `${env.url}/${n + 1}.mp4`, name: "S" }],
+        });
+        assert.equal(result.started, true);
+        await until(() => state(n + 1) === "progressing", `the preload of episode ${n + 1}`);
+    };
+    const cancelled = (n) => until(() => state(n) === "cancelled", `the preload of episode ${n} to stop`);
+    // Something the user downloads isn't affected
+    const own = env.request("9.mp4");
+    downloads.enqueueRequests([own]);
+
+    for (const mode of ["preload", "keep"]) {
+        preload.setPrefs({ enabled: true, mode, amount: "full" });
+        await watchHalf(4);
+        play(4);
+        assert.equal(state(5), "progressing", "still the same episode");
+        play(null);
+        await cancelled(5);
+
+        await watchHalf(4);
+        play(6);
+        await cancelled(5);
+        await watchHalf(6);
+        play(7);
+        await cancelled(7); // the user went on to it before it was ready, so Stremio loads it as usual
+    }
+    const parts = fs.readdirSync(env.root, { recursive: true }).filter((file) => file.endsWith(".part"));
+    assert.deepEqual(parts.map((file) => path.basename(file)), ["Movie.mp4.part"]);
+
+    // The app is closed during a preload
+    await watchHalf(4);
+    preload.destroy();
+    library.stop();
+    ({ downloads, library, preload } = env.load());
+    preload.init(env.root);
+    downloads.initIPC();
+    preload.onDownloadsRestored();
+    await cancelled(5);
+    assert.notEqual(downloads.getJobById(own.id).state, "cancelled");
+});

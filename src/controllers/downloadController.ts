@@ -5,7 +5,7 @@ import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { getLogger } from "../utils/logger";
 import { IPC_CHANNELS } from "../constants";
-import type { DownloadedParts, DownloadJob, DownloadMeta, DownloadProgress, DownloadRequest, DownloadState } from "../interfaces/Downloads";
+import type { DownloadJob, DownloadMeta, DownloadProgress, DownloadRequest, DownloadState } from "../interfaces/Downloads";
 import DownloadLibrary from "../utils/DownloadLibrary";
 import { computePartialPreloadBytes } from "../utils/NextEpisodeMatcher";
 import { parseTotalSize } from "../utils/PartialMedia";
@@ -20,8 +20,6 @@ import { countUpTo, downloadTail } from "./downloads/downloadTransfer";
 const logger = getLogger("DownloadController");
 
 const PROGRESS_INTERVAL_MS = 500;
-// With less than this, playing from the network right away is about as fast.
-const MIN_PLAYABLE_PART_BYTES = 4 * 1024 * 1024;
 const CONCURRENCY = 2;
 const DEFAULT_PRELOAD_FREE_HEADROOM_BYTES = 1_500 * 1024 * 1024;
 const MAX_PRELOAD_NON_RANGE_RESTARTS = 3;
@@ -33,8 +31,6 @@ const NON_MEDIA_CONTENT_TYPE_RE = /^(?:text\/(?:html|plain|xml)|application\/(?:
 const jobs = new Map<string, DownloadJob>();
 const controllers = new Map<string, AbortController>();
 const pausingIds = new Set<string>();
-// Jobs that are stopped because the player uses what they downloaded so far, so that has to stay on disk.
-const takenOverIds = new Set<string>();
 const jobUpdateListeners = new Set<(progress: DownloadProgress) => void>();
 let preloadPaused = false;
 let shouldRestorePreloadOnlyJobs = true;
@@ -330,9 +326,7 @@ async function run(job: DownloadJob): Promise<void> {
         setState(job, "completed");
     } catch (err) {
         if (controller.signal.aborted) {
-            if (takenOverIds.delete(job.id)) {
-                setState(job, "cancelled");
-            } else if (pausingIds.delete(job.id)) {
+            if (pausingIds.delete(job.id)) {
                 if (job.userPaused || (job.isPreload && preloadPaused)) {
                     // Keep partial `.part` file intact so Range resume picks up cleanly after buffering clears.
                     logger.info(`Paused download ${job.id} at ${job.received} bytes`);
@@ -474,30 +468,6 @@ function cancel(id: string): boolean {
     return true;
 }
 
-/**
- * Stops a preload that's still running and returns what it downloaded so far, for the player to start with.
- * Returns null, and changes nothing, if that isn't enough or if the rest can't be loaded separately.
- */
-function takeOverPreload(id: string): DownloadedParts | null {
-    const job = jobs.get(id);
-    if (!job || !isPreloadOnlyJob(job) || !ACTIVE_OR_PAUSED.includes(job.state)) return null;
-    if (!job.target || !job.fullSize || !job.canSeek) return null;
-    const headPath = `${job.target}.part`;
-    let headBytes = 0;
-    try { headBytes = statSync(headPath).size; } catch { /* not started yet */ }
-    if (headBytes < MIN_PLAYABLE_PART_BYTES) return null;
-
-    const controller = controllers.get(id);
-    if (controller) {
-        pausingIds.delete(id);
-        takenOverIds.add(id);
-        controller.abort();
-    } else {
-        setState(job, "cancelled");
-    }
-    return { fullSize: job.fullSize, headPath, headBytes, tailPath: null, tailStart: null };
-}
-
 function pausePreloadDownloads(): void {
     preloadPaused = true;
     for (const job of jobs.values()) {
@@ -569,7 +539,6 @@ export const downloadController = {
     pauseJob: pause,
     resumeJob: resume,
     removeFailedJob: removeFailed,
-    takeOverPreload,
     pausePreloadDownloads,
     resumePreloadDownloads,
     cancelPreloadJobs,
