@@ -554,6 +554,4 @@ This preview changes how the app starts and plays videos, so feedback is very we
 
 ### Fixed
 - Closing the streaming server setup instructions with the X no longer opens the download page.
-
-### Good to know
-- If you run the new Windows installer over an older version, the app moves to a new folder. You may need to pin it to the taskbar again. In-app updates don't move it.
+- Running the Windows installer again now brings back a missing Start Menu shortcut.
