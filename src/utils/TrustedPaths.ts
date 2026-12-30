@@ -9,6 +9,7 @@ const MAX_PATH_LENGTH = 1024;
 interface TrustedPathsFile {
     downloadFolders: string[];
     playerPaths: Record<string, string>;
+    mpvConfigPath: string | null;
 }
 
 /** Windows network (`\\server\share`) and device (`\\?\`, `\\.\`) paths. */
@@ -46,7 +47,7 @@ class TrustedPaths {
 
     private static load(): TrustedPathsFile {
         if (this.data) return this.data;
-        const data: TrustedPathsFile = { downloadFolders: [], playerPaths: Object.create(null) };
+        const data: TrustedPathsFile = { downloadFolders: [], playerPaths: Object.create(null), mpvConfigPath: null };
         try {
             if (existsSync(this.file)) {
                 const parsed = JSON.parse(readFileSync(this.file, "utf8"));
@@ -56,6 +57,7 @@ class TrustedPaths {
                 for (const [player, path] of Object.entries(parsed?.playerPaths ?? {})) {
                     if (typeof path === "string") data.playerPaths[player] = path;
                 }
+                if (typeof parsed?.mpvConfigPath === "string") data.mpvConfigPath = parsed.mpvConfigPath;
             }
         } catch (err) {
             logger.warn(`Could not read trusted paths: ${err}`);
@@ -90,6 +92,16 @@ class TrustedPaths {
         const { playerPaths } = this.load();
         if (path) playerPaths[player] = path;
         else delete playerPaths[player];
+        this.save();
+    }
+
+    public static isMpvConfigTrusted(path: string): boolean {
+        const { mpvConfigPath } = this.load();
+        return mpvConfigPath !== null && relative(mpvConfigPath, resolve(path)) === "";
+    }
+
+    public static setMpvConfigPath(path: string | null): void {
+        this.load().mpvConfigPath = path && resolve(path);
         this.save();
     }
 }
