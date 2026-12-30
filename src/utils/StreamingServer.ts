@@ -855,6 +855,7 @@ class StreamingServer {
         const child = fork(this.serverScriptPath, [], {
             stdio: ["ignore", "pipe", "pipe", "ipc"],
             env: serverEnv,
+            execArgv: [...process.execArgv, "--require", join(__dirname, "serverDrivePathFix.js")],
         });
         this.serverProcess = child;
 

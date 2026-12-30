@@ -115,3 +115,25 @@ test("the cache folder picker refuses other servers and a second dialog, and rec
     await pick({ requestId: 4, serverUrl: SERVER_URL });
     assert.equal(picker.calls.length, 2);
 });
+
+test("the streaming server can use a whole drive as the cache folder", { skip: process.platform !== "win32" }, () => {
+    const { execFileSync } = require("node:child_process");
+    const fix = path.resolve(__dirname, "../../dist/utils/serverDrivePathFix.js");
+    // The same calls server.js makes on the cache folder
+    const script = `
+        const { promises: fs } = require("fs");
+        const path = require("path");
+        (async () => {
+            const [root, folder] = JSON.parse(process.argv[1]);
+            const ns = path.toNamespacedPath;
+            const resolved = await fs.realpath(ns(root));
+            const isDirectory = (await fs.stat(ns(resolved))).isDirectory();
+            console.log(JSON.stringify([resolved, isDirectory, ns(folder), path.relative(ns(root), ns(root))]));
+        })();
+    `;
+    const root = path.parse(process.cwd()).root;
+    const folder = os.tmpdir();
+    const args = ["--require", fix, "-e", script, JSON.stringify([root, folder])];
+    const out = JSON.parse(execFileSync(process.execPath, args, { encoding: "utf8" }));
+    assert.deepEqual(out, [root, true, path.toNamespacedPath(folder), ""]);
+});
