@@ -47,6 +47,9 @@ const logger = getLogger('MpvPlayerController');
 
 const TRANSPORT_NAME = 'transport';
 const SHELL_PROTOCOL_VERSION = '5.0.27';
+const LOCAL_SERVER_URL = 'http://127.0.0.1:11470/';
+// Stremio Web and server.js only support choosing a cache folder on these platforms.
+const SUPPORTS_CACHE_DIRECTORY_PICKER = process.platform === 'win32' || process.platform === 'darwin';
 
 // Matches Qt::WindowState bitflags expected by Stremio Web's `win-state-changed` event.
 // Stremio Web (`useShell.ts`) specifically checks `data.state === 9` (MINIMIZED | ACTIVE)
@@ -359,6 +362,7 @@ class MpvPlayerController {
     private pendingMediaUrl: string | null = null;
     private powerSaveBlockerId: number | null = null;
     private pendingDeeplink: string | null = null;
+    private cacheDirectoryPickerOpen = false;
     private windowHooksAttached = false;
     private userDataPath = '';
     private thumbnailPreviewEnabled = true;
@@ -2217,6 +2221,42 @@ class MpvPlayerController {
         });
     }
 
+    /** Stremio Web saves the chosen folder through the streaming server, which also checks it. */
+    private async pickCacheDirectory(request: any): Promise<void> {
+        if (!SUPPORTS_CACHE_DIRECTORY_PICKER || typeof request?.requestId !== 'number') return;
+
+        const reply = (path: string | null, error: string | null) =>
+            this.sendShellEvent('cache-directory-selected', { requestId: request.requestId, path, error });
+
+        if (request.serverUrl !== LOCAL_SERVER_URL) {
+            reply(null, 'The folder picker is only available for the local streaming server.');
+            return;
+        }
+        if (this.cacheDirectoryPickerOpen) {
+            reply(null, 'A folder picker is already open.');
+            return;
+        }
+
+        this.cacheDirectoryPickerOpen = true;
+        try {
+            const current = request.directory;
+            const options: Electron.OpenDialogOptions = {
+                title: 'Choose Cache Folder',
+                properties: ['openDirectory', 'createDirectory'],
+                ...(typeof current === 'string' && isAbsolute(current) && existsSync(current) ? { defaultPath: current } : {}),
+            };
+            const result = mainWindow && !mainWindow.isDestroyed()
+                ? await dialog.showOpenDialog(mainWindow, options)
+                : await dialog.showOpenDialog(options);
+            reply(result.canceled ? null : result.filePaths[0] ?? null, null);
+        } catch (err) {
+            logger.error(`Failed to open the cache folder picker: ${err}`);
+            reply(null, 'Could not open the folder picker.');
+        } finally {
+            this.cacheDirectoryPickerOpen = false;
+        }
+    }
+
     private handleShellIpcMessage(rawMessage: unknown): void {
         let msg: any = rawMessage;
         if (typeof rawMessage === 'string') {
@@ -2241,6 +2281,13 @@ class MpvPlayerController {
                             ['', 'shellVersion', '', SHELL_PROTOCOL_VERSION],
                             ['', 'nativeInterfaceScale', '', 'true'],
                             ['', 'nativeAssSubtitles', '', 'true'],
+                            // Both are needed for Stremio Web to show its streaming cache location setting.
+                            ...(SUPPORTS_CACHE_DIRECTORY_PICKER
+                                ? [
+                                    ['', 'cacheDirectoryPicker', '', 'true'],
+                                    ['', 'streamingServerUrl', '', LOCAL_SERVER_URL],
+                                ]
+                                : []),
                         ],
                         signals: [],
                         methods: [['onEvent', '']],
@@ -2275,6 +2322,10 @@ class MpvPlayerController {
             }
             case 'win-set-interface-scale': {
                 interfaceZoom.handleShellInterfaceScale(mainWindow, data?.scale);
+                break;
+            }
+            case 'pick-cache-directory': {
+                void this.pickCacheDirectory(data);
                 break;
             }
             case 'quit': {

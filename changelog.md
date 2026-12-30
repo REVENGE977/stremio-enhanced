@@ -525,3 +525,4 @@ This version was previewed as v1.3.3.
 
 ### New
 - The Windows installer now lets you **choose where to install the app**, and whether to install it just for you or for everyone on the PC. In-app updates keep the folder you picked.
+- Stremio's **Caching drive** setting now shows up under Settings > Streaming on Windows and macOS, so you can keep the streaming cache in any folder or on another drive. It needs the embedded MPV player and a recent version of the streaming server. When you change the folder, the server clears the old cache.
