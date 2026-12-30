@@ -131,6 +131,22 @@ export function checkExternalPlayer(): void {
     launchExternal(externalPlayer as ExternalPlayer);
 }
 
+/** Older versions kept custom player paths in localStorage. Hand them to the main process, which asks the user once. */
+async function migrateLegacyPlayerPath(player: ExternalPlayer): Promise<void> {
+    const storageKey = PLAYER_PATH_STORAGE_KEY[player];
+    const legacyPath = storageKey ? localStorage.getItem(storageKey) : null;
+    if (!legacyPath) return;
+
+    localStorage.removeItem(storageKey);
+    const saved = await externalPlayerAPI.getCustomPlayerPaths();
+    if (saved[player as keyof typeof saved]) return;
+
+    const result = await externalPlayerAPI.setCustomPlayerPath(player, legacyPath);
+    if (result.status === "invalid") {
+        Helpers.createToast("extPlayerPath", "External Player", "Your custom player path can't be used anymore. Set it again in settings.", "fail");
+    }
+}
+
 async function launchExternal(player: ExternalPlayer): Promise<void> {
     isLaunching = true;
     lastLaunchTime = Date.now();
@@ -189,12 +205,11 @@ async function launchExternal(player: ExternalPlayer): Promise<void> {
         discordTracker.lastPlayerState = playerState;
         discordTracker._externalPlayerActive = true;
 
-        const customPath = localStorage.getItem(PLAYER_PATH_STORAGE_KEY[player]);
+        await migrateLegacyPlayerPath(player);
 
         const result = await externalPlayerAPI.launchExternalPlayer(
             player,
             streamUrl,
-            customPath || undefined,
             allSubs,
             startTimeSec
         );

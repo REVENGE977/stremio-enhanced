@@ -16,6 +16,7 @@ import StremioService from "./utils/StremioService";
 import { WindowStateManager } from "./utils/WindowState";
 import { interfaceZoom } from "./utils/InterfaceZoom";
 import { hideWindow } from "./utils/WindowHide";
+import { keepWindowOnStremio } from "./utils/navigationGuard";
 import { configureWindowFullscreen, isWindowFullscreen, setWindowFullscreen } from "./utils/WindowFullscreen";
 import { setupPluginSettingsAPI } from "./controllers/api/SettingsApiController";
 import { setupPluginAlertAPI } from "./controllers/api/AlertApiController";
@@ -235,6 +236,7 @@ async function createWindow() {
     mpvPlayerController.attachWindow(mainWindow);
     subtitleProxyController.installWebRequestHook(mainWindow.webContents.session);
     testBridgeController.attachWindow(mainWindow);
+    keepWindowOnStremio(mainWindow, openExternalUrlOrPlaylist);
     mainWindow.loadURL(URLS.STREMIO_WEB);
 
     mainWindow.webContents.on('did-finish-load', () => {

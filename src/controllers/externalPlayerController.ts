@@ -1,12 +1,13 @@
 import * as net from 'net';
 import * as crypto from 'crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
-import { basename, isAbsolute, join, resolve } from 'path';
+import { basename, join, resolve } from 'path';
 import { execFile, spawn } from 'child_process';
 import { getLogger } from '../utils/logger';
 import { IPC_CHANNELS } from '../constants';
-import { app, ipcMain, BrowserWindow, shell } from 'electron';
-import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer } from '../interfaces/ExternalPlayerTypes';
+import { app, dialog, ipcMain, BrowserWindow, shell } from 'electron';
+import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer, type SetPlayerPathResult } from '../interfaces/ExternalPlayerTypes';
+import TrustedPaths, { isNetworkPath, isPresentablePath } from '../utils/TrustedPaths';
 import {
     buildVlcSubtitleArgs,
     cleanupExternalSubtitlesDir,
@@ -136,8 +137,10 @@ export function isSafeExternalUrl(rawUrl: unknown): rawUrl is string {
 }
 
 function isValidCustomPlayerPath(rawPath: string): boolean {
-    if (!rawPath || /[\0\r\n]/.test(rawPath) || !isAbsolute(rawPath)) return false;
+    if (!isPresentablePath(rawPath)) return false;
     const normalized = resolve(rawPath);
+    // Checked before touching the disk: looking up a network path already contacts its server.
+    if (isNetworkPath(rawPath) || isNetworkPath(normalized)) return false;
     if (!existsSync(normalized)) return false;
     if (process.platform === 'darwin' && normalized.toLowerCase().endsWith('.app')) {
         try {
@@ -186,6 +189,45 @@ export function openExternalUrlOrPlaylist(rawUrl: string): void {
     shell.openExternal(rawUrl).catch((err) => {
         logger.warn(`Failed to open external URL '${rawUrl}': ${err}`);
     });
+}
+
+function isLaunchablePlayer(player: unknown): player is LaunchablePlayer {
+    return player !== 'disabled' && VALID_EXTERNAL_PLAYERS.includes(player as ExternalPlayer);
+}
+
+/** Saves a custom player path once the user confirms it in a native dialog, which page scripts can't answer. */
+async function setCustomPlayerPath(player: unknown, rawPath: unknown, win: BrowserWindow | null): Promise<SetPlayerPathResult> {
+    if (!isLaunchablePlayer(player)) return { status: 'invalid' };
+
+    const cleaned = typeof rawPath === 'string' ? sanitizeCustomPlayerPath(rawPath) : '';
+    if (!cleaned) {
+        TrustedPaths.setPlayerPath(player, null);
+        return { status: 'saved', path: null };
+    }
+    if (!isValidCustomPlayerPath(cleaned)) {
+        logger.warn('Rejected disallowed custom external player path.');
+        return { status: 'invalid' };
+    }
+
+    const path = resolve(cleaned);
+    if (TrustedPaths.getPlayerPath(player) === path) return { status: 'saved', path };
+
+    const options: Electron.MessageBoxOptions = {
+        type: 'question',
+        title: 'External player',
+        message: `Use this program as your external player (${player})?`,
+        detail: `${path}\n\nIt will run whenever you play something in the external player. Only allow this if you chose it yourself.`,
+        buttons: ['Allow', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+    };
+    const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+    if (response !== 0) return { status: 'declined' };
+
+    TrustedPaths.setPlayerPath(player, path);
+    logger.info(`Custom ${player} path set to: ${path}`);
+    return { status: 'saved', path };
 }
 
 function findPlayerPath(player: LaunchablePlayer): string | null {
@@ -481,11 +523,10 @@ export const externalPlayerController = {
                 _,
                 player: string,
                 streamUrl: string,
-                customPath?: string,
                 subtitles?: { url: string; lang: string }[],
                 startTime?: number
             ) => {
-                if (!VALID_EXTERNAL_PLAYERS.includes(player as ExternalPlayer) || player === 'disabled') {
+                if (!isLaunchablePlayer(player)) {
                     logger.error(`Invalid external player: ${player}`);
                     return { success: false, error: `Invalid player: ${player}` };
                 }
@@ -495,13 +536,13 @@ export const externalPlayerController = {
                     return { success: false, error: 'Invalid stream URL protocol.' };
                 }
 
-                const launchPlayer = player as LaunchablePlayer;
-                const cleanedCustomPath = typeof customPath === 'string' ? sanitizeCustomPlayerPath(customPath) : '';
-                if (cleanedCustomPath !== '' && !isValidCustomPlayerPath(cleanedCustomPath)) {
-                    logger.warn(`Rejected disallowed custom external player path: '${String(customPath)}'`);
+                const launchPlayer: LaunchablePlayer = player;
+                const customPath = TrustedPaths.getPlayerPath(launchPlayer);
+                if (customPath && !isValidCustomPlayerPath(customPath)) {
+                    logger.warn(`Rejected disallowed custom external player path: '${customPath}'`);
                     return { success: false, error: 'Invalid custom player executable path. Must be an existing vlc, mpv, or PotPlayer binary.' };
                 }
-                const rawPlayerPath = cleanedCustomPath || findPlayerPath(launchPlayer);
+                const rawPlayerPath = customPath || findPlayerPath(launchPlayer);
                 const playerPath = rawPlayerPath ? resolveExecutablePath(rawPlayerPath) : null;
                 if (!playerPath) {
                     logger.error(`${player} not found at any known path.`);
@@ -710,5 +751,14 @@ export const externalPlayerController = {
             mpv: findPlayerPath('mpv'),
             potplayer: findPlayerPath('potplayer'),
         }));
+
+        ipcMain.handle(IPC_CHANNELS.GET_CUSTOM_PLAYER_PATHS, () => ({
+            vlc: TrustedPaths.getPlayerPath('vlc'),
+            mpv: TrustedPaths.getPlayerPath('mpv'),
+            potplayer: TrustedPaths.getPlayerPath('potplayer'),
+        }));
+
+        ipcMain.handle(IPC_CHANNELS.SET_CUSTOM_PLAYER_PATH, (event, player: unknown, path: unknown) =>
+            setCustomPlayerPath(player, path, BrowserWindow.fromWebContents(event.sender)));
     }
 };
