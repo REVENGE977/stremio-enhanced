@@ -317,7 +317,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         preloadAPI.getCacheInfo().then(({ count, totalBytes, folder, available }) => {
             preloadLocationDesc.textContent = available
                 ? `Preloaded episodes are saved in ${folder}`
-                : `${folder} can't be found, so episodes won't be preloaded. Connect the drive or choose another folder.`;
+                : `${folder} can't be used, so episodes won't be preloaded. Connect its drive, or choose the folder again.`;
             preloadCacheDesc.textContent = count === 0
                 ? "No episodes currently cached (auto-cleaned after watching)."
                 : `${count} ${count === 1 ? "episode" : "episodes"} cached (${formatBytes(totalBytes)}).`;

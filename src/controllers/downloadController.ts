@@ -9,6 +9,7 @@ import { IPC_CHANNELS } from "../constants";
 import DownloadLibrary, { DownloadMeta } from "../utils/DownloadLibrary";
 import { computePartialPreloadBytes } from "../utils/NextEpisodeMatcher";
 import { findTailStart, parseTotalSize } from "../utils/PartialMedia";
+import TrustedPaths, { isInsideOrEqual, isPresentablePath } from "../utils/TrustedPaths";
 
 const logger = getLogger("DownloadController");
 
@@ -91,6 +92,9 @@ const SERVER_RETRY_MS = 3_000;
 const DEFAULT_PRELOAD_FREE_HEADROOM_BYTES = 1_500 * 1024 * 1024;
 const MAX_PRELOAD_NON_RANGE_RESTARTS = 3;
 const VIDEO_EXT = /\.(mkv|mp4|avi|webm|mov|m4v|ts|wmv|flv)$/i;
+// The only extensions a download may be saved with. Never let a page or server pick anything else.
+const MEDIA_EXT = /\.(mkv|mp4|avi|webm|mov|m4v|ts|m2ts|mts|wmv|flv|mpg|mpeg|ogv|3gp|srt|vtt|ass|ssa|sub)$/i;
+const FALLBACK_EXT = ".mkv";
 const NON_MEDIA_CONTENT_TYPE_RE = /^(?:text\/(?:html|plain|xml)|application\/(?:json|xml|xhtml\+xml))/i;
 
 const jobs = new Map<string, DownloadJob>();
@@ -130,11 +134,22 @@ function sanitizeSegment(segment: string): string {
         .slice(0, 180) || "_";
 }
 
-// A folder chosen by the user (absolute and existing) or the default downloads folder.
+function isFolderAllowed(folder: string): boolean {
+    return (
+        isInsideOrEqual(folder, downloadsRoot()) ||
+        isInsideOrEqual(folder, join(app.getPath("userData"), "preload-cache")) ||
+        TrustedPaths.isDownloadFolderTrusted(folder)
+    );
+}
+
+// A folder approved by the user (absolute and existing) or the default downloads folder.
 function baseFolder(folder?: string | null): string {
     if (!folder) return downloadsRoot();
+    if (typeof folder !== "string" || !isAbsolute(folder)) throw new Error(`Download folder not found: ${folder}`);
     const dir = resolve(folder);
-    if (!isAbsolute(folder) || !existsSync(dir) || !statSync(dir).isDirectory()) {
+    // Checked before touching the disk: looking up a network path already contacts its server.
+    if (!isFolderAllowed(dir)) throw new Error(`Download folder not approved: ${folder}`);
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) {
         throw new Error(`Download folder not found: ${folder}`);
     }
     return dir;
@@ -151,20 +166,57 @@ function resolveTarget(relativePath: string, folder?: string | null): string {
     return target;
 }
 
+function withMediaExtension(path: string, ext: string): string {
+    if (MEDIA_EXT.test(ext)) return `${path}${ext}`;
+    return MEDIA_EXT.test(path) ? path : `${path}${FALLBACK_EXT}`;
+}
+
+const refusedFolders = new Set<string>(); // for this session, so a page can't keep asking
+let folderPrompts: Promise<void> = Promise.resolve();
+
+/** Asks the user about custom folders they haven't chosen in the app's own folder dialog. */
+function requestFolderAccess(folders: unknown[], sender: Electron.WebContents): Promise<void> {
+    const ask = async () => {
+        for (const folder of new Set(folders)) {
+            if (!isPresentablePath(folder)) continue;
+            const dir = resolve(folder);
+            if (isFolderAllowed(dir) || refusedFolders.has(dir)) continue;
+            const win = BrowserWindow.fromWebContents(sender);
+            const options: Electron.MessageBoxOptions = {
+                type: "question",
+                title: "Download folder",
+                message: "Allow downloads to be saved in this folder?",
+                detail: `${dir}\n\nOnly allow this if you chose this folder yourself.`,
+                buttons: ["Allow", "Cancel"],
+                defaultId: 1,
+                cancelId: 1,
+                noLink: true,
+            };
+            const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+            if (response === 0) TrustedPaths.trustDownloadFolder(dir);
+            else refusedFolders.add(dir);
+        }
+    };
+    // One at a time, so simultaneous requests for the same folder only ask once
+    const result = folderPrompts.then(ask);
+    folderPrompts = result.catch(() => {});
+    return result;
+}
+
 function extensionFromResponse(res: Response, url: string): string {
     const disposition = res.headers.get("content-disposition") || "";
     const named = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
     if (named) {
         try {
             const ext = extname(decodeURIComponent(named[1]));
-            if (/^\.[a-z0-9]{2,5}$/i.test(ext)) return ext;
+            if (MEDIA_EXT.test(ext)) return ext;
         } catch {
             // Ignore malformed percent-encoding in Content-Disposition
         }
     }
     try {
         const fromUrl = extname(new URL(res.url || url).pathname);
-        if (/^\.[a-z0-9]{2,5}$/i.test(fromUrl)) return fromUrl;
+        if (MEDIA_EXT.test(fromUrl)) return fromUrl;
     } catch {
         // Ignore malformed URL
     }
@@ -359,7 +411,7 @@ async function resolveSource(job: DownloadJob, signal: AbortSignal): Promise<{ u
             VIDEO_EXT.test(f.name) && (best < 0 || f.length > files[best].length) ? i : best, -1);
     }
     if (fileIdx < 0) throw new Error("No video file found in the torrent");
-    const ext = files[fileIdx].name.match(/\.[a-z0-9]{2,4}$/i)?.[0] || "";
+    const ext = files[fileIdx].name.match(MEDIA_EXT)?.[0] || "";
     return { url: `${server}${hash}/${fileIdx}`, ext };
 }
 
@@ -418,12 +470,19 @@ async function run(job: DownloadJob): Promise<void> {
         setState(job, "preparing");
         // Creating the folder again when its drive is missing could fill another drive (e.g. an unmounted path on Linux)
         if (job.isPreload && job.folder) baseFolder(job.folder);
+        // Unfinished downloads saved by older versions may have a target that isn't allowed anymore
+        if (job.target && !MEDIA_EXT.test(job.target)) job.target = null;
+        if (job.target && !isFolderAllowed(dirname(job.target))) {
+            throw new Error(`Download folder not approved: ${job.folder}`);
+        }
         const needsTorrentCreate = Boolean(job.source?.infoHash) && !job.sessionResolved;
         if (!job.url || needsTorrentCreate) {
             const { url, ext } = await resolveSource(job, controller.signal);
             job.url = url;
             job.sessionResolved = true;
-            if (!job.target && ext) job.target = resolveTarget(`${job.relativePath}${ext}`, job.folder);
+            if (!job.target && ext) {
+                job.target = withMediaExtension(resolveTarget(job.relativePath, job.folder), ext);
+            }
             persist();
         }
 
@@ -467,7 +526,7 @@ async function run(job: DownloadJob): Promise<void> {
         }
 
         if (!job.target) {
-            target = `${target}${extensionFromResponse(res, job.url)}`;
+            target = withMediaExtension(target, extensionFromResponse(res, job.url));
             partPath = `${target}.part`;
             job.target = target;
             persist();
@@ -850,7 +909,10 @@ export const downloadController = {
         restore();
         pump();
 
-        ipcMain.handle(IPC_CHANNELS.ENQUEUE_DOWNLOADS, (_, requests: DownloadRequest[]) => enqueue(requests));
+        ipcMain.handle(IPC_CHANNELS.ENQUEUE_DOWNLOADS, async (event, requests: DownloadRequest[]) => {
+            await requestFolderAccess(requests.map(r => r.folder), event.sender);
+            return enqueue(requests);
+        });
         // Running, queued, paused and failed downloads (excluding silent preload-only jobs).
         // Finished ones are reported by the library, which also knows when a file was deleted afterwards.
         ipcMain.handle(IPC_CHANNELS.GET_DOWNLOADS, () =>
@@ -858,7 +920,10 @@ export const downloadController = {
                 .filter(j => !isPreloadOnlyJob(j) && (ACTIVE_OR_PAUSED.includes(j.state) || j.state === "failed"))
                 .map(progressOf));
         ipcMain.handle(IPC_CHANNELS.CANCEL_DOWNLOAD, (_, id: string) => cancel(id));
-        ipcMain.handle(IPC_CHANNELS.RETRY_DOWNLOAD, (_, id: string) => retry(id));
+        ipcMain.handle(IPC_CHANNELS.RETRY_DOWNLOAD, async (event, id: string) => {
+            await requestFolderAccess([jobs.get(id)?.folder], event.sender);
+            return retry(id);
+        });
         ipcMain.handle(IPC_CHANNELS.GET_ALL_DOWNLOADED, () => DownloadLibrary.listAll());
         ipcMain.handle(IPC_CHANNELS.SCAN_IMPORTABLE, (_, folders: (string | null)[]) => scanImportable(folders));
         ipcMain.handle(IPC_CHANNELS.IMPORT_DOWNLOADED, (_, items: { path: string; meta: DownloadMeta }[], folders: (string | null)[]) =>
@@ -883,11 +948,13 @@ export const downloadController = {
             const win = BrowserWindow.fromWebContents(event.sender);
             const options: Electron.OpenDialogOptions = {
                 title: "Choose download folder",
-                defaultPath: current && existsSync(current) ? current : downloadsRoot(),
+                defaultPath: current && isFolderAllowed(current) && existsSync(current) ? current : downloadsRoot(),
                 properties: ["openDirectory", "createDirectory"],
             };
             const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
-            return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+            if (result.canceled || !result.filePaths.length) return null;
+            TrustedPaths.trustDownloadFolder(result.filePaths[0]);
+            return result.filePaths[0];
         });
 
         ipcMain.handle(IPC_CHANNELS.GET_DOWNLOADED, (_, metaId: string) => DownloadLibrary.list(metaId));

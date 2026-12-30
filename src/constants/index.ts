@@ -80,7 +80,10 @@ export const STORAGE_KEYS = {
     CONTROLLER_CONFIG: 'enhanced_controller_config',
 } as const;
 
-/** Maps a player name to its custom-path storage key. */
+/**
+ * Maps a player name to its custom-path key in settings backups. Older versions also kept the paths in
+ * localStorage under these keys; the main process stores them now (see TrustedPaths).
+ */
 export const PLAYER_PATH_STORAGE_KEY: Record<string, string> = {
     vlc: STORAGE_KEYS.EXTERNAL_PLAYER_VLC_PATH,
     mpv: STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH,
@@ -122,6 +125,8 @@ export const IPC_CHANNELS = {
     INTERFACE_ZOOM_CHANGED: 'interface-zoom-changed',
     LAUNCH_EXTERNAL_PLAYER: 'launch-external-player',
     GET_EXTERNAL_PLAYER_PATHS: 'get-external-player-paths',
+    GET_CUSTOM_PLAYER_PATHS: 'get-custom-player-paths',
+    SET_CUSTOM_PLAYER_PATH: 'set-custom-player-path',
     ENQUEUE_DOWNLOADS: 'enqueue-downloads',
     GET_DOWNLOADS: 'get-downloads',
     RETRY_DOWNLOAD: 'retry-download',

@@ -482,7 +482,7 @@ function maybeEvaluateProgress(force = false): void {
         preloadAPI.triggerNext(payload).then((res) => {
             logger.info(`Preload trigger result for ${payload.nextVideo.id}: ${res?.status ?? 'unknown'}`);
             if (res?.status === 'location-unavailable') {
-                showPreloadToast('Next Episode Not Preloaded', "Your preload location can't be found. Is the drive connected?", 'fail', 5000);
+                showPreloadToast('Next Episode Not Preloaded', "Your preload location can't be used. Connect its drive, or choose it again in the settings.", 'fail', 5000);
             }
         }).catch(() => {});
     }
