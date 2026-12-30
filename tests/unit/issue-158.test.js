@@ -414,3 +414,54 @@ test("Pausing sends the last position when the time-pos throttle held it back", 
         h.cleanup();
     }
 });
+
+test("Every seek is reported once, even if mpv finishes it before reporting that it started", async () => {
+    const h = createHarness();
+    try {
+        const event = (type, name, value) => h.controller.handleMpvEvent({ type, name, value });
+        const change = (name, value) => event("property-change", name, value);
+        const seeks = [];
+        h.plugin.player.on("seeked", ({ time }) => seeks.push(time));
+        await h.settle();
+
+        // Starting to play isn't a seek.
+        h.properties["time-pos"] = "0";
+        event("start-file");
+        event("file-loaded");
+        event("playback-restart");
+        change("seeking", "no");
+        change("time-pos", "0");
+        await h.settle();
+        assert.deepEqual(seeks, []);
+
+        // A slow seek
+        change("seeking", "yes");
+        h.properties["time-pos"] = "10";
+        event("playback-restart");
+        change("time-pos", "10");
+        change("seeking", "no");
+        await h.settle();
+        assert.deepEqual(seeks, [10]);
+
+        // A fast one: mpv only sends the final value, or nothing at all.
+        h.toStremio.length = 0;
+        h.properties["time-pos"] = "25";
+        event("playback-restart");
+        change("seeking", "no");
+        change("time-pos", "25");
+        h.properties["time-pos"] = "40";
+        event("playback-restart");
+        await h.settle();
+        assert.deepEqual(seeks, [10, 25, 40]);
+        const seeking = h.toStremio.filter(([, prop]) => prop?.name === "seeking").map(([, prop]) => prop.data);
+        assert.deepEqual(seeking, [true, false, true, false]);
+
+        // The next file starting isn't a seek either.
+        event("start-file");
+        event("playback-restart");
+        await h.settle();
+        assert.equal(seeks.length, 3);
+    } finally {
+        h.cleanup();
+    }
+});
