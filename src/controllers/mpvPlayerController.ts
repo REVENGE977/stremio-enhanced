@@ -395,6 +395,7 @@ class MpvPlayerController {
     private mpvConfigLocation = '';
     private isConfirmingMpvConfig = false;
     private videoPlayer: VideoPlayer = 'mpv';
+    private videoPlayerAtLaunch: VideoPlayer = 'mpv';
     private loadfileHasIndexArg = true;
 
     public isAvailable(): boolean {
@@ -439,6 +440,7 @@ class MpvPlayerController {
     public async init(userDataPath: string): Promise<boolean> {
         this.userDataPath = userDataPath;
         this.loadPlayerPrefs();
+        this.videoPlayerAtLaunch = this.videoPlayer;
         thumbnailController.setEnabled(this.thumbnailPreviewEnabled);
         thumbnailController.setReadyCallback((payload) => {
             if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1039,6 +1041,7 @@ class MpvPlayerController {
         const baseDir = this.userDataPath || app.getPath('userData');
         return {
             videoPlayer: this.videoPlayer,
+            videoPlayerAtLaunch: this.videoPlayerAtLaunch,
             thumbnailPreview: this.thumbnailPreviewEnabled,
             chapterMarkers: this.chapterMarkersEnabled,
             shaderPreset: this.shaderPreset,

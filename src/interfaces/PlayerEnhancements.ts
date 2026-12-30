@@ -76,6 +76,8 @@ export function isVideoPlayer(value: unknown): value is VideoPlayer {
 
 export interface PlayerEnhancementPrefs {
     videoPlayer: VideoPlayer;
+    /** The choice this launch started with. A new choice only takes effect after a restart. */
+    videoPlayerAtLaunch: VideoPlayer;
     thumbnailPreview: boolean;
     chapterMarkers: boolean;
     shaderPreset: string;

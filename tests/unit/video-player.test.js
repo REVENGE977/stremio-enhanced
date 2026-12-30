@@ -72,6 +72,22 @@ test("Video Player: embedded mpv is the default, and is not created when HTML5 i
     }
 });
 
+test("Video Player: a new choice doesn't change which player this launch started with", async () => {
+    for (const [atLaunch, next] of [["html5", "mpv"], ["mpv", "html5"]]) {
+        const h = loadController({ videoPlayer: atLaunch });
+        try {
+            await h.controller.init(h.userData);
+            h.controller.initIPC();
+            h.handlers["mpv-set-video-player"]({}, next);
+            const prefs = h.controller.getPlayerPrefs();
+            assert.equal(prefs.videoPlayer, next);
+            assert.equal(prefs.videoPlayerAtLaunch, atLaunch);
+        } finally {
+            h.cleanup();
+        }
+    }
+});
+
 test("Video Player: the choice is saved, backed up and restored, and invalid values are ignored", async () => {
     const h = loadController({ videoPlayer: "vlc" });
     try {

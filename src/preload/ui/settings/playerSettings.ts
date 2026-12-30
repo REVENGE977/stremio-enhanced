@@ -92,7 +92,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
             videoPlayerSelect.value = prefs.videoPlayer;
             setSubtitleFontState(prefs.subFont ?? null);
-            if (prefs.videoPlayer === "html5") {
+            if (prefs.videoPlayerAtLaunch === "html5") {
                 unavailableRow.replaceWith(createOptionRow({
                     label: "Using the HTML5 Player",
                     description: "Thumbnail preview, chapter markers, audio modes, Stats for Nerds, and GLSL shaders need embedded MPV.",
