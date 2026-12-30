@@ -555,3 +555,22 @@ This preview changes how the app starts and plays videos, so feedback is very we
 ### Fixed
 - Closing the streaming server setup instructions with the X no longer opens the download page.
 - Running the Windows installer again now brings back a missing Start Menu shortcut.
+
+## v1.5.0-preview.2
+
+### New
+- Added a **download manager**. Right-click a stream, or open the options menu in the player, and choose **Download to folder**. It works with torrents, debrid, and direct links, but not with live or segmented (HLS) streams.
+- The new **Downloads** page in the Stremio Enhanced settings shows your downloads with their progress, speed, and time left. You can choose the download folder there, and pause, resume, cancel, retry, play, or delete downloads. Unfinished downloads continue after you restart the app.
+- Streams you're downloading or have downloaded are marked in the stream list. Click the icon of a running download to stop it, and click it again to resume.
+- A stream you've downloaded plays from your disk when you open it. This needs the embedded MPV player.
+- You can download several versions of the same movie or episode, for example in 1080p and 4K.
+
+### Changed
+- If you go to the next episode before **Auto-Preload Next Episode** has finished with it, the episode now loads as usual instead of starting from the part that was preloaded.
+
+### Fixed
+- **Auto-Preload Next Episode** now stops when you leave the episode or play something else. Before, it kept downloading, so opening a few episodes could download the next one for each of them. This also applies to **Keep downloaded**.
+- Importing a backup now shows the imported Player, Controller, and list layout settings right away.
+- The Player settings no longer say that embedded MPV couldn't be loaded after you switch from HTML5 to MPV. The switch only needs a restart.
+- Plugins and media controls no longer miss seeks that finish right away.
+- Fixed missing bullets and numbers in some popups, such as the streaming server setup instructions.
