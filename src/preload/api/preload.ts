@@ -1,6 +1,6 @@
 import { ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../../constants';
-import type { AutoPreloadPrefs, PreloadStatusPayload } from '../../utils/NextEpisodeMatcher';
+import type { AutoPreloadPrefs, PreloadCacheInfo, PreloadStatusPayload } from '../../utils/NextEpisodeMatcher';
 import type { ActiveEpisodeContextPayload, PreloadTriggerPayload } from '../../controllers/preloadController';
 
 export const preloadAPI = {
@@ -13,8 +13,12 @@ export const preloadAPI = {
     getStatus: (): Promise<PreloadStatusPayload> => {
         return ipcRenderer.invoke(IPC_CHANNELS.PRELOAD_GET_STATUS);
     },
-    getCacheInfo: (): Promise<{ count: number; totalBytes: number }> => {
+    getCacheInfo: (): Promise<PreloadCacheInfo> => {
         return ipcRenderer.invoke(IPC_CHANNELS.PRELOAD_GET_CACHE_INFO);
+    },
+    /** prefs is null when nothing was changed: cancelled, or error says why. */
+    chooseLocation: (): Promise<{ prefs: AutoPreloadPrefs | null; error?: string }> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.PRELOAD_CHOOSE_LOCATION);
     },
     clearCache: (): Promise<{ removedCount: number; freedBytes: number }> => {
         return ipcRenderer.invoke(IPC_CHANNELS.PRELOAD_CLEAR_CACHE);

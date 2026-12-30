@@ -6,6 +6,17 @@ export interface AutoPreloadPrefs {
     /** Trigger rule: "percent:<10-95>" or "remaining:<1-60>" (minutes remaining). */
     trigger: string;
     notifyReady: boolean;
+    /** Folder chosen for "preload" mode, or empty for the app's data folder. */
+    location: string;
+}
+
+export interface PreloadCacheInfo {
+    count: number;
+    totalBytes: number;
+    /** Folder new preloads are saved in. */
+    folder: string;
+    /** False when the chosen location is missing, e.g. an unplugged drive. */
+    available: boolean;
 }
 
 export interface PreloadTriggerOption {
@@ -18,6 +29,7 @@ export const DEFAULT_AUTO_PRELOAD_PREFS: AutoPreloadPrefs = {
     mode: 'preload',
     trigger: 'percent:50',
     notifyReady: true,
+    location: '',
 };
 
 export const PRELOAD_TRIGGER_OPTIONS: readonly PreloadTriggerOption[] = [
@@ -117,6 +129,7 @@ export function parseAutoPreloadPrefs(raw: unknown): AutoPreloadPrefs {
         mode: parseAutoPreloadMode(obj.mode),
         trigger: parsePreloadTrigger(obj.trigger),
         notifyReady: obj.notifyReady !== false,
+        location: typeof obj.location === 'string' ? obj.location.trim() : '',
     };
 }
 

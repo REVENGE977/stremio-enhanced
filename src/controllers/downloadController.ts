@@ -352,6 +352,8 @@ async function run(job: DownloadJob): Promise<void> {
 
     try {
         setState(job, "preparing");
+        // Creating the folder again when its drive is missing could fill another drive (e.g. an unmounted path on Linux)
+        if (job.isPreload && job.folder) baseFolder(job.folder);
         const needsTorrentCreate = Boolean(job.source?.infoHash) && !job.sessionResolved;
         if (!job.url || needsTorrentCreate) {
             const { url, ext } = await resolveSource(job, controller.signal);
