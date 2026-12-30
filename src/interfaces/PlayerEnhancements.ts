@@ -89,3 +89,9 @@ export interface PlayerEnhancementPrefs {
     subFontOverrideAss: boolean;
     mpvConfigLocation: string;
 }
+
+export interface SetMpvConfigResult {
+    status: 'saved' | 'declined' | 'invalid';
+    /** The location that is saved now. */
+    location: string;
+}

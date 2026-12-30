@@ -235,17 +235,17 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         </div>
     `;
     const mpvConfigInput = mpvConfigOption.querySelector<HTMLInputElement>("#mpvConfigLocationInput")!;
-    const commitMpvConfigPath = () => {
-        const value = mpvConfigInput.value.trim();
-        mpvConfigInput.value = value;
-        mpvPlayerAPI.setMpvConfigLocation(value).catch(() => {});
-    };
-    mpvConfigInput.addEventListener("change", commitMpvConfigPath);
+    mpvConfigInput.addEventListener("change", async () => {
+        const { status, location } = await mpvPlayerAPI.setMpvConfigLocation(mpvConfigInput.value);
+        mpvConfigInput.value = location;
+        if (status === "invalid") {
+            void Helpers.createToast("mpv-config-error", "File Not Found", "Enter the full path to an existing mpv.conf file, or use Browse.", "fail", 4000);
+        }
+    });
     mpvConfigInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
             e.preventDefault();
-            commitMpvConfigPath();
-            mpvConfigInput.blur();
+            mpvConfigInput.blur(); // Saves it, through the change event
         }
     });
     const mpvConfigBrowseBtn = createButton({
