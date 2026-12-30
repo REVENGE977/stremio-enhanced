@@ -23,21 +23,24 @@ const logger = getLogger("SettingsBuilder");
 
 const LIST_LAYOUT_CATEGORIES = new Set(["themes", "plugins", "marketplace"]);
 
-let listColumns: "1" | "2" = (() => {
+function readListColumns(): "1" | "2" {
     try {
         return localStorage.getItem(STORAGE_KEYS.LIST_COLUMNS) === "1" ? "1" : "2";
     } catch {
         return "2";
     }
-})();
+}
 
-let listWidth: "narrow" | "wide" = (() => {
+function readListWidth(): "narrow" | "wide" {
     try {
         return localStorage.getItem(STORAGE_KEYS.LIST_WIDTH) === "wide" ? "wide" : "narrow";
     } catch {
         return "narrow";
     }
-})();
+}
+
+let listColumns = readListColumns();
+let listWidth = readListWidth();
 
 function syncListLayoutUI(activeCategory?: string): void {
     const page = document.getElementById("enhanced");
@@ -494,6 +497,30 @@ export const settingsBuilder = {
         if (key === "marketplace") {
             settingsBuilder.updateRoute();
         }
+    },
+
+    /**
+     * Rebuild a category that is already on the page, so all of its controls show the saved settings again
+     */
+    rebuildCategory: (key: "player" | "controller"): void => {
+        const category = document.querySelector<HTMLElement>(`#enhanced > [data-category="${key}"]`);
+        if (!category) return;
+
+        category.replaceChildren(...category.querySelectorAll(":scope > .enhanced-category-heading"));
+        if (key === "player") {
+            buildPlayerCategoryContent(category);
+        } else {
+            buildControllerCategoryContent(category);
+        }
+    },
+
+    /**
+     * Show the saved list layout again after it was changed outside of the layout buttons
+     */
+    reloadListLayout: (): void => {
+        listColumns = readListColumns();
+        listWidth = readListWidth();
+        syncListLayoutUI();
     },
 
     /**

@@ -1,7 +1,6 @@
 import { ipcRenderer } from "electron";
 import { CLASSES, FILE_EXTENSIONS, IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY, STORAGE_KEYS } from "../../../constants";
 import { type ExternalPlayer, type PlayerPaths } from "../../../interfaces/ExternalPlayerTypes";
-import { isVideoPlayer } from "../../../interfaces/PlayerEnhancements";
 import DiscordPresence from "../../../core/DiscordPresence";
 import Updater from "../../../core/Updater";
 import Helpers from "../../../utils/Helpers";
@@ -14,10 +13,9 @@ import { externalPlayerAPI } from "../../api/externalPlayer";
 import { alertAPI } from "../../api/alert";
 import { controllerEngine } from "../controller/controllerEngine";
 import { loadControllerConfig } from "../controller/controllerConfig";
-import { setAudioModeState } from "../player/audioControls";
-import { setSubtitleFontState, setSubtitleFontOverrideAssState } from "../player/subtitleFontControl";
 import { setAutoPreloadPrefsState } from "../player/nextEpisodePreloader";
 import { createButton, createSelectOption, createSliderOption, createToggleOption, updateSliderProgress } from "../../../components/ui-controls/uiControls";
+import { settingsBuilder } from "./settingsBuilder";
 
 const logger = getLogger("GeneralSettings");
 let zoomListenerBound = false;
@@ -152,20 +150,6 @@ async function applyImportedPayload(
         if (typeof importedAppSettings.transparency === "boolean") {
             setTransparencyStatusCache(importedAppSettings.transparency);
         }
-        const playerSettings = importedAppSettings.playerSettings as Record<string, unknown> | undefined;
-        if (playerSettings && typeof playerSettings === "object" && playerSettings.audioMode !== undefined) {
-            setAudioModeState(playerSettings.audioMode);
-        }
-        if (playerSettings && typeof playerSettings === "object" && playerSettings.subFont !== undefined) {
-            setSubtitleFontState(typeof playerSettings.subFont === "string" ? playerSettings.subFont : null);
-        }
-        if (playerSettings && typeof playerSettings === "object" && typeof playerSettings.subFontOverrideAss === "boolean") {
-            setSubtitleFontOverrideAssState(playerSettings.subFontOverrideAss);
-        }
-        const videoPlayerSelect = document.getElementById("videoPlayerSelect") as HTMLSelectElement | null;
-        if (videoPlayerSelect && isVideoPlayer(playerSettings?.videoPlayer)) {
-            videoPlayerSelect.value = playerSettings.videoPlayer;
-        }
         if (importedAppSettings.autoPreload && typeof importedAppSettings.autoPreload === "object") {
             setAutoPreloadPrefsState(importedAppSettings.autoPreload);
         }
@@ -235,9 +219,12 @@ async function applyImportedPayload(
         if (input) input.value = customPaths[name] ?? "";
     }
 
+    // The main process has already saved the imported player settings
+    settingsBuilder.rebuildCategory("player");
+    settingsBuilder.reloadListLayout();
     void controllerEngine.updateConfig(loadControllerConfig()).catch(() => {
         // ignore controller reload errors
-    });
+    }).then(() => settingsBuilder.rebuildCategory("controller"));
 }
 
 async function exportEnhancedSetup(): Promise<void> {
