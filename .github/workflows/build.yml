@@ -496,7 +496,7 @@ jobs:
         run: |
           npm run dist
           node ./scripts/bundle-libmpv.js --platform linux --arch ${{ matrix.arch }}
-          npx electron-builder --linux dir --${{ matrix.arch }}
+          npx electron-builder --linux dir --${{ matrix.arch }} --publish never
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

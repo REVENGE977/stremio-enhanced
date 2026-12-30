@@ -166,6 +166,32 @@ test("build.yml takes the preview version from the release tag and rejects unusa
     }
 });
 
+// Without this, electron-builder uploads its own files to the release when the build runs from a tag. For v1.4.1
+// that added the ARM64 installer under a name the updater would have given to x64 PCs.
+test("every electron-builder command leaves publishing to the release job", () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+    const sources = Object.entries(scripts).map(([name, script]) => [`package.json ${name}`, script]);
+    for (const [jobName, job] of Object.entries(loadWorkflow().jobs)) {
+        for (const step of job.steps) {
+            if (step.run) sources.push([`build.yml ${jobName}: ${step.name}`, step.run]);
+        }
+    }
+
+    const commands = sources.flatMap(([source, script]) =>
+        script
+            .split(/&&|\n/)
+            .map((command) => command.trim())
+            .filter((command) => /^(npx )?electron-builder\b/.test(command))
+            .map((command) => ({ source, command }))
+    );
+    for (const prefix of ["package.json build:win:x64", "build.yml flatpak"]) {
+        assert.ok(commands.some(({ source }) => source.startsWith(prefix)), `${prefix} should run electron-builder`);
+    }
+    for (const { source, command } of commands) {
+        assert.match(command, / --publish never(\s|$)/, `${source} should pass --publish never`);
+    }
+});
+
 test("build.yml extracts the latest section from the repository changelog.md", () => {
     const workflow = loadWorkflow();
     const jsCode = extractPrepareReleaseNotesScript(workflow);
