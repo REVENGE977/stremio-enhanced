@@ -94,7 +94,7 @@ export async function offerFasterTorrents(): Promise<void> {
             <ul style="margin:0 0 10px;padding-left:1.3rem;">
                 <li>raise the speed limit and allow up to 200 connections</li>
                 <li>use up to 10 GB of disk space for cached videos (unless you turned caching off)</li>
-                <li>allow 4K hardware transcoding</li>
+                <li>keep up to 4K quality when a video has to be converted, such as for casting</li>
             </ul>
             <p style="margin:0;">Torrents may use more of your connection. You can also do this later in Settings &gt; Enhanced &gt; Server.</p>
         </div>`,
@@ -402,7 +402,7 @@ export function buildServerCategoryContent(category: HTMLElement): void {
     const optimizeDesc = document.createElement("div");
     optimizeDesc.className = "enhanced-option-description";
     optimizeDesc.textContent =
-        "Raises the streaming server's limits: up to 200 torrent connections, a higher download speed, a cache of at least 10 GB, and 4K hardware transcoding. Only changes your settings when you click it, and never shrinks your cache.";
+        "Raises the streaming server's limits: up to 200 torrent connections, a higher download speed, and a cache of at least 10 GB. Also keeps up to 4K quality when a video has to be converted, such as for casting. Only changes your settings when you click it, and never shrinks your cache.";
     const optimizeStatus = document.createElement("div");
     optimizeStatus.id = "torrentLimitsStatus";
     optimizeStatus.className = "enhanced-option-description";
