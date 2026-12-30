@@ -130,7 +130,7 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
 
 ## 📥 Downloads
 
-Choose your operating system below to download the latest release (**v1.3.2**). Not sure which file to pick? Click the **highlighted button** for your platform.
+Choose your operating system below to download the latest release (**v1.4.1**). Not sure which file to pick? Click the **highlighted button** for your platform.
 
 <table>
   <tr>
@@ -141,47 +141,47 @@ Choose your operating system below to download the latest release (**v1.3.2**). 
   <tr>
     <td align="center" valign="top">
       <br>
-      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.Setup.1.3.2-x64.exe">
+      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced.Setup.1.4.1-x64.exe">
         <img src="https://img.shields.io/badge/Download-Installer-7B5BF5?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0yIDJoOS41djkuNUgyem0xMC41IDBIMjJ2OS41aC05LjV6TTIgMTIuNWg5LjVWMjJIMnptMTAuNSAwSDIyVjIyaC05LjV6Ii8%2BPC9zdmc%2B" alt="Download for Windows (64-bit Installer)">
       </a>
       <br>
       <sub><b>Recommended</b> — Windows 10/11 (64-bit)</sub>
       <br><br>
       <sub>
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.1.3.2-x64.exe">Portable (x64)</a> ·
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.Setup.arm64.1.3.2.exe">ARM64 Installer</a> ·
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced.arm64.1.3.2.exe">ARM64 Portable</a>
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced.1.4.1-x64.exe">Portable (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced.Setup.arm64.1.4.1.exe">ARM64 Installer</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced.arm64.1.4.1.exe">ARM64 Portable</a>
       </sub>
       <br><br>
     </td>
     <td align="center" valign="top">
       <br>
-      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2-arm64.dmg">
+      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced-1.4.1-arm64.dmg">
         <img src="https://img.shields.io/badge/Download-Apple_Silicon-7B5BF5?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS (Apple Silicon)">
       </a>
       <br>
       <sub><b>Recommended</b> — M-series Macs</sub>
       <br><br>
       <sub>
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2.dmg">Intel Mac (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced-1.4.1.dmg">Intel Mac (x64)</a> ·
         <a href="#-faq">Gatekeeper help</a>
       </sub>
       <br><br>
     </td>
     <td align="center" valign="top">
       <br>
-      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2.AppImage">
+      <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced-1.4.1.AppImage">
         <img src="https://img.shields.io/badge/Download-AppImage-7B5BF5?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux (x64 AppImage)">
       </a>
       <br>
       <sub><b>Recommended</b> — Most Linux PCs (64-bit)</sub>
       <br><br>
       <sub>
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/Stremio.Enhanced-1.3.2-arm64.AppImage">ARM64 AppImage</a> ·
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-x86_64.flatpak">Flatpak (x64)</a> ·
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-aarch64.flatpak">Flatpak (ARM64)</a> ·
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2.tar.gz">.tar.gz (x64)</a> ·
-        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.3.2/stremio-enhanced-1.3.2-arm64.tar.gz">.tar.gz (ARM64)</a>
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/Stremio.Enhanced-1.4.1-arm64.AppImage">ARM64 AppImage</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/stremio-enhanced-1.4.1-x86_64.flatpak">Flatpak (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/stremio-enhanced-1.4.1-aarch64.flatpak">Flatpak (ARM64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/stremio-enhanced-1.4.1.tar.gz">.tar.gz (x64)</a> ·
+        <a href="https://github.com/REVENGE977/stremio-enhanced/releases/download/v1.4.1/stremio-enhanced-1.4.1-arm64.tar.gz">.tar.gz (ARM64)</a>
       </sub>
       <br><br>
     </td>
