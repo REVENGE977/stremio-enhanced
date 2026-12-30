@@ -281,7 +281,7 @@ export function setupServiceController(userDataPath: string) {
                 const appSettings = parsed.appSettings as Record<string, unknown>;
                 restoredAppSettings = {};
                 if (appSettings.playerSettings) {
-                    mpvPlayerController.applyPlayerPrefsFromBackup(appSettings.playerSettings);
+                    await mpvPlayerController.applyPlayerPrefsFromBackup(appSettings.playerSettings);
                     restoredAppSettings.playerSettings = mpvPlayerController.getPlayerPrefsForBackup();
                 }
                 if (appSettings.autoPreload) {

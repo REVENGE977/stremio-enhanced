@@ -20,7 +20,8 @@ import { thumbnailController } from './thumbnailController';
 import { isSafeExternalUrl, openExternalUrlOrPlaylist } from './externalPlayerController';
 import { subtitleProxyController } from './subtitleProxyController';
 import { preloadController } from './preloadController';
-import { ChapterInfo, isVideoPlayer, PlaybackStats, PlayerEnhancementPrefs, VideoPlayer } from '../interfaces/PlayerEnhancements';
+import TrustedPaths, { isNetworkPath, isPresentablePath } from '../utils/TrustedPaths';
+import { ChapterInfo, isVideoPlayer, PlaybackStats, PlayerEnhancementPrefs, SetMpvConfigResult, VideoPlayer } from '../interfaces/PlayerEnhancements';
 import {
     AUDIO_MODE_FILTER_LABEL,
     AudioMode,
@@ -388,6 +389,7 @@ class MpvPlayerController {
     private initialMpvAssStyleOverrides: string[] = [];
     private assFontOverrideApplied = false;
     private mpvConfigLocation = '';
+    private isConfirmingMpvConfig = false;
     private videoPlayer: VideoPlayer = 'mpv';
     private loadfileHasIndexArg = true;
 
@@ -449,6 +451,7 @@ class MpvPlayerController {
         }
 
         try {
+            await this.confirmSavedMpvConfig();
             const configPath = this.resolveMpvConfigPath();
             const electronGpu = await this.detectElectronActiveGpu();
 
@@ -765,24 +768,86 @@ class MpvPlayerController {
         return trimmed;
     }
 
-    private resolveMpvConfigPath(): string {
-        const isRegularFile = (p: string): boolean => {
-            try {
-                return existsSync(p) && statSync(p).isFile();
-            } catch {
-                return false;
+    private isRegularFile(path: string): boolean {
+        try {
+            return existsSync(path) && statSync(path).isFile();
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Saves a custom mpv.conf once the user confirms it in a native dialog, which page scripts can't answer.
+     * A config can make mpv run scripts, and any script on the page can fill in the setting.
+     */
+    public async setMpvConfigLocation(raw: unknown): Promise<SetMpvConfigResult> {
+        const location = typeof raw === 'string' ? raw.trim() : '';
+        const done = (status: SetMpvConfigResult['status']) => ({ status, location: this.mpvConfigLocation });
+
+        if (location) {
+            const path = this.expandMpvConfigPath(location);
+            if (!isPresentablePath(path)) return done('invalid');
+            if (!TrustedPaths.isMpvConfigTrusted(path)) {
+                // Looking up a network path already contacts its server, so that waits until it's confirmed.
+                const isNetwork = isNetworkPath(path) || isNetworkPath(resolve(path));
+                if (!isNetwork && !this.isRegularFile(path)) return done('invalid');
+                if (!await this.confirmMpvConfig(resolve(path))) return done('declined');
             }
-        };
+        } else {
+            TrustedPaths.setMpvConfigPath(null);
+        }
+        this.mpvConfigLocation = location;
+        this.savePlayerPrefs();
+        return done('saved');
+    }
+
+    private async confirmMpvConfig(path: string): Promise<boolean> {
+        if (this.isConfirmingMpvConfig) return false;
+        this.isConfirmingMpvConfig = true;
+        try {
+            const options: Electron.MessageBoxOptions = {
+                type: 'question',
+                title: 'Custom MPV config',
+                message: 'Use this file as your MPV config?',
+                detail: `${path}\n\nAn MPV config can run scripts on your computer. Only allow this if you chose the file yourself.`,
+                buttons: ['Allow', "Don't Allow"],
+                defaultId: 1,
+                cancelId: 1,
+                noLink: true,
+            };
+            const { response } = mainWindow && !mainWindow.isDestroyed()
+                ? await dialog.showMessageBox(mainWindow, options)
+                : await dialog.showMessageBox(options);
+            if (response !== 0) return false;
+            TrustedPaths.setMpvConfigPath(path);
+            return true;
+        } finally {
+            this.isConfirmingMpvConfig = false;
+        }
+    }
+
+    /** Asks once about a config that was set before the app asked for confirmation. Runs before the page loads. */
+    private async confirmSavedMpvConfig(): Promise<void> {
+        if (!this.mpvConfigLocation) return;
+        const { status } = await this.setMpvConfigLocation(this.mpvConfigLocation);
+        if (status === 'declined') await this.setMpvConfigLocation('');
+    }
+
+    private resolveMpvConfigPath(): string {
         const customPath = this.expandMpvConfigPath(this.mpvConfigLocation);
         if (customPath) {
-            if (isRegularFile(customPath)) {
+            if (!TrustedPaths.isMpvConfigTrusted(customPath)) {
+                logger.warn(`Custom mpv.conf not used, because it's missing or was never confirmed: ${customPath}`);
+                return '';
+            }
+            if (this.isRegularFile(customPath)) {
                 return customPath;
             }
             logger.warn(`Configured custom mpv.conf not found or is not a file: ${customPath}`);
             return '';
         }
         const defaultConfPath = join(this.userDataPath || app.getPath('userData'), 'mpv.conf');
-        return isRegularFile(defaultConfPath) ? defaultConfPath : '';
+        return this.isRegularFile(defaultConfPath) ? defaultConfPath : '';
     }
 
     private loadPlayerPrefs(): void {
@@ -879,7 +944,7 @@ class MpvPlayerController {
         };
     }
 
-    public applyPlayerPrefsFromBackup(raw: unknown): void {
+    public async applyPlayerPrefsFromBackup(raw: unknown): Promise<void> {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
         const parsed = raw as Record<string, unknown>;
         if (typeof parsed.thumbnailPreview === 'boolean') {
@@ -927,14 +992,15 @@ class MpvPlayerController {
         if (parsed.subFont !== undefined || typeof parsed.subFontOverrideAss === 'boolean') {
             this.applySubFont(true);
         }
-        if (typeof parsed.mpvConfigLocation === 'string') {
-            this.mpvConfigLocation = parsed.mpvConfigLocation.trim();
-        }
         // Takes effect on the next launch, like the settings toggle.
         if (isVideoPlayer(parsed.videoPlayer)) {
             this.videoPlayer = parsed.videoPlayer;
         }
         this.savePlayerPrefs();
+        if (typeof parsed.mpvConfigLocation === 'string') {
+            const { status } = await this.setMpvConfigLocation(parsed.mpvConfigLocation);
+            if (status === 'invalid') logger.warn('Skipped the imported mpv.conf location: file not found.');
+        }
     }
 
     public getPlayerPrefs(): PlayerEnhancementPrefs {
@@ -2059,14 +2125,12 @@ class MpvPlayerController {
             return this.videoPlayer;
         });
 
-        ipcMain.handle(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, (_event, location: unknown) => {
-            this.mpvConfigLocation = typeof location === 'string' ? location.trim() : '';
-            this.savePlayerPrefs();
-            return this.mpvConfigLocation;
-        });
+        ipcMain.handle(ENHANCED_API.MPV.SET_MPV_CONFIG_LOCATION, (_event, location: unknown) =>
+            this.setMpvConfigLocation(location));
 
         ipcMain.handle(ENHANCED_API.MPV.BROWSE_MPV_CONFIG_FILE, async () => {
-            const expanded = this.expandMpvConfigPath(this.mpvConfigLocation);
+            const current = this.expandMpvConfigPath(this.mpvConfigLocation);
+            const expanded = TrustedPaths.isMpvConfigTrusted(current) ? current : '';
             const fallbackDir = this.userDataPath || app.getPath('userData');
             const resolvedExpanded = expanded
                 ? (isAbsolute(expanded) ? expanded : resolve(fallbackDir, expanded))
@@ -2091,6 +2155,7 @@ class MpvPlayerController {
                 return null;
             }
             const selected = result.filePaths[0].trim();
+            TrustedPaths.setMpvConfigPath(selected);
             this.mpvConfigLocation = selected;
             this.savePlayerPrefs();
             return this.mpvConfigLocation;

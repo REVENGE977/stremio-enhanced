@@ -9,7 +9,7 @@ const Module = require("node:module");
 const distDir = path.resolve(__dirname, "../../dist");
 const SUBFOLDER = "stremio-enhanced-preload-cache";
 
-async function setup(t) {
+async function setup(t, prepare = () => {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "preload-location-test-"));
     const userData = path.join(root, "userData");
     fs.mkdirSync(userData);
@@ -25,12 +25,12 @@ async function setup(t) {
     Module._load = function (request, ...rest) {
         return request === "electron" ? electronMock : origLoad.call(this, request, ...rest);
     };
-    const mods = ["utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/preloadController.js"]
+    const mods = ["utils/TrustedPaths.js", "utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/preloadController.js"]
         .map((m) => path.join(distDir, m));
     for (const m of mods) delete require.cache[m];
-    const DownloadLibrary = require(mods[0]).default;
-    const { downloadController } = require(mods[1]);
-    const { preloadController } = require(mods[2]);
+    const DownloadLibrary = require(mods[1]).default;
+    const { downloadController } = require(mods[2]);
+    const { preloadController } = require(mods[3]);
 
     const server = http.createServer((_req, res) => {
         res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": 1000 });
@@ -48,6 +48,7 @@ async function setup(t) {
         fs.rmSync(root, { recursive: true, force: true });
     });
 
+    prepare({ root, userData });
     preloadController.init(userData);
     await DownloadLibrary.serverUrl();
     preloadController.setPrefs({ enabled: true, mode: "preload" });
@@ -149,4 +150,43 @@ test("a folder that can't be used is refused, and backups don't bring in a missi
     assert.equal(preloadController.getPrefs().location, chosen);
     preloadController.applyPrefsFromBackup({ enabled: true, location: "" });
     assert.equal(preloadController.getPrefs().location, "");
+});
+
+test("only a folder the user picked in the dialog can be used", async (t) => {
+    const { root, pick, preloadController, downloadController } = await setup(t);
+    const picked = path.join(root, "picked");
+    const other = path.join(root, "other");
+    const network = "\\\\127.0.0.1\\share";
+    fs.mkdirSync(picked);
+    fs.mkdirSync(path.join(other, SUBFOLDER), { recursive: true });
+    await pick(picked);
+
+    for (const location of [other, network, picked + "/../other", "relative"]) {
+        preloadController.setPrefs({ location });
+        assert.equal(preloadController.getPrefs().location, picked, `changing the settings can't choose ${location}`);
+        preloadController.applyPrefsFromBackup({ enabled: true, location });
+        assert.equal(preloadController.getPrefs().location, picked, `a backup can't choose ${location}`);
+    }
+    const [direct] = downloadController.enqueueRequests([
+        { id: "x", name: "x", relativePath: "x", folder: path.join(other, SUBFOLDER), source: { url: "http://127.0.0.1:9/x.mp4" } },
+    ]);
+    assert.equal(direct.success, false);
+});
+
+test("a folder saved by a version without this check has to be picked again", async (t) => {
+    let other;
+    const { pick, preload, preloadController } = await setup(t, ({ root, userData }) => {
+        other = path.join(root, "other");
+        fs.mkdirSync(path.join(other, SUBFOLDER), { recursive: true });
+        fs.writeFileSync(path.join(other, SUBFOLDER, "file.mp4"), "mine");
+        fs.writeFileSync(path.join(userData, "preload-settings.json"), JSON.stringify({ enabled: true, location: other }));
+    });
+    assert.equal(preloadController.getPrefs().location, other);
+    preloadController.onDownloadsRestored();
+    assert.equal(preloadController.getCacheInfo().available, false);
+    assert.deepEqual(await preload(2), { started: false, status: "location-unavailable" });
+    assert.deepEqual(fs.readdirSync(path.join(other, SUBFOLDER)), ["file.mp4"], "nothing is added or cleaned up there");
+
+    await pick(other);
+    assert.equal(preloadController.getCacheInfo().available, true);
 });
