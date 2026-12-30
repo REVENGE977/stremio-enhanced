@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
-import { ENHANCED_API, FILE_EXTENSIONS, IPC_CHANNELS } from "../constants";
+import { ENHANCED_API, FILE_EXTENSIONS, IPC_CHANNELS, TIMEOUTS } from "../constants";
 import logger from "../utils/logger";
 import Properties from '../core/Properties';
 import StreamingServer from '../utils/StreamingServer';
@@ -177,6 +177,13 @@ export function setupServiceController(userDataPath: string) {
             StreamingServer.skipServerVersion(version.trim());
         }
     });
+
+    ipcMain.handle(IPC_CHANNELS.SERVER_WAIT_ONLINE, (_, timeoutMs: unknown) => {
+        const timeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? timeoutMs : 0;
+        return StreamingServer.waitUntilOnline(Math.min(Math.max(timeout, 1000), TIMEOUTS.SERVER_STARTUP_WAIT));
+    });
+
+    ipcMain.handle(IPC_CHANNELS.SERVER_GET_TORRENT_LIMITS, () => StreamingServer.getTorrentLimits());
 
     ipcMain.handle(IPC_CHANNELS.SERVER_OPTIMIZE_SETTINGS, async () => {
         try {

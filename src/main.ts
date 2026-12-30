@@ -9,7 +9,7 @@ import { IPC_CHANNELS, URLS, SERVER_JS_URL } from "./constants";
 import { app } from 'electron';
 if (process.platform === 'linux') app.commandLine.appendSwitch('gtk-version', '3');
 
-import { BrowserWindow, ipcMain, Menu, MenuItemConstructorOptions, shell } from "electron";
+import { BrowserWindow, ipcMain, Menu, MenuItemConstructorOptions, session, shell } from "electron";
 import StreamingServer from "./utils/StreamingServer";
 import Helpers from "./utils/Helpers";
 import StremioService from "./utils/StremioService";
@@ -57,6 +57,9 @@ if (!app.commandLine.hasSwitch("user-data-dir")) {
 const userDataPath = app.getPath('userData');
 
 export let mainWindow: BrowserWindow | null;
+// A stremio:// link that arrived before the page could open it.
+let pendingStremioUrl: string | null = null;
+let isPageLoadStarted = false;
 const gotLock = app.requestSingleInstanceLock();
 const transparencyFlagPath = join(app.getPath("userData"), "transparency");
 const useStremioServiceFlagPath = join(app.getPath("userData"), "use_stremio_service_for_streaming");
@@ -67,8 +70,6 @@ let escExitFullscreenEnabled = true;
 app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,UseChromeOSDirectVideoDecoder');
 app.commandLine.appendSwitch('ignore-connections-limit', 'localhost,127.0.0.1');
 app.commandLine.appendSwitch('proxy-bypass-list', '127.0.0.1,localhost,::1');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('enable-quic');
 app.commandLine.appendSwitch('enable-async-dns');
 
@@ -89,6 +90,12 @@ if (!gotLock) {
         }
     });
 }
+
+// macOS sends the link the app was opened with before 'ready', so this can't wait for the startup below.
+app.on('open-url', (event, url) => {
+    event.preventDefault();
+    handleStremioURL(url);
+});
 
 function handleInterfaceZoomAction(
     target: BrowserWindow | null | undefined,
@@ -188,7 +195,11 @@ function setupMacApplicationMenu(): void {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function createWindow() {
+/**
+ * Creates the main window, runs `beforeLoad`, then loads the page. That way the window is already on screen while
+ * the things the page depends on are still starting.
+ */
+async function createWindow(beforeLoad?: () => Promise<void>) {
     const windowState = new WindowStateManager(() => pipController.isPipActive());
     const bounds = windowState.getBounds();
     // On macOS, native Spaces fullscreen on frameless transparent windows can crash AppKit (#145).
@@ -210,6 +221,7 @@ async function createWindow() {
             allowRunningInsecureContent: false,
             experimentalFeatures: false,
             spellcheck: false,
+            // Playback must continue while minimized. hideWindow() allows throttling while the window is in the tray.
             backgroundThrottling: false
         },
         x: bounds.x,
@@ -235,8 +247,6 @@ async function createWindow() {
     mpvPlayerController.attachWindow(mainWindow);
     subtitleProxyController.installWebRequestHook(mainWindow.webContents.session);
     testBridgeController.attachWindow(mainWindow);
-    mainWindow.loadURL(URLS.STREMIO_WEB);
-
     mainWindow.webContents.on('did-finish-load', () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
             interfaceZoom.applySavedZoomOnLoad(mainWindow);
@@ -305,6 +315,22 @@ async function createWindow() {
             terminateStremioServiceIfEnabled();
         }
     });
+
+    const window = mainWindow;
+    try {
+        await beforeLoad?.();
+    } catch (err) {
+        logger.error(`Startup error: ${err}`);
+    }
+    if (window.isDestroyed()) return;
+    void window.loadURL(URLS.STREMIO_WEB);
+
+    isPageLoadStarted = true;
+    if (pendingStremioUrl) {
+        const url = pendingStremioUrl;
+        pendingStremioUrl = null;
+        handleStremioURL(url);
+    }
 }
 
 // Use Stremio Service for streaming
@@ -313,7 +339,7 @@ async function useStremioService() {
         logger.info("Found installation of Stremio Service.");
         await StremioService.start();
     } else {
-        const result = await Helpers.showAlert(
+        const result = await Helpers.showSetupAlert(
             "warning",
             "Stremio Service not found",
             `Stremio Service is required for streaming features. Do you want to download it now? ${process.platform == "linux" ? "This will install the service via Flatpak (if available)." : ""}`,
@@ -354,63 +380,15 @@ app.on("ready", async () => {
         logger.error("Failed to create necessary directories: " + err);
     }
 
-    if (!process.argv.includes("--no-stremio-server")) {
-        if (!await StremioService.isProcessRunning()) {
-            const platform = process.platform;
-
-            // If the user is on Windows, give the option to either use Stremio Service or server.js
-            if (platform === "win32") {
-                if (existsSync(useStremioServiceFlagPath)) {
-                    await useStremioService();
-                } else if (existsSync(useServerJSFlagPath)) {
-                    await useServerJS();
-                } else {
-                    await chooseStreamingServer();
-                }
-                // For macOS and Linux, just give the instruction to use server.js
-            } else if (platform === "darwin" || platform === "linux") {
-                await useServerJS();
-            }
-        } else {
-            logger.info("Stremio Service is already running.");
-        }
-    } else logger.info("Launching without Stremio streaming server.");
-
-    // Start local subtitle encoding proxy before creating the window or mpv commands.
-    await subtitleProxyController.start();
+    // Open the connections early. The page needs them as soon as the rest is ready.
+    session.defaultSession.preconnect({ url: URLS.STREMIO_WEB, numSockets: 2 });
     interfaceZoom.init(userDataPath);
 
-    // Initialize embedded libmpv & IPC BEFORE creating the BrowserWindow so preload detects ShellVideo immediately.
-    await mpvPlayerController.init(userDataPath);
-    mpvPlayerController.initIPC();
-    preloadController.init(userDataPath);
-    preloadController.initIPC();
-    downloadController.initIPC();
-    preloadController.onDownloadsRestored();
-
-    setupPluginSettingsAPI();
-    setupPluginAlertAPI();
-    setupServiceController(userDataPath);
-    trayController.setup(userDataPath, () => mainWindow, () => createWindow());
-    ipcMain.on(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, (_, enabled: boolean) => {
-        escExitFullscreenEnabled = Boolean(enabled);
+    const serverStarted = startStreamingServer().catch((err) => {
+        logger.error(`Failed to start the streaming server: ${err}`);
     });
-    setupMacApplicationMenu();
-    pipController.initIPC();
-    testBridgeController.start(() => mainWindow, () => escExitFullscreenEnabled);
-    createWindow();
-    if (transparencyEnabled) initWindowControlsIPC();
-    setupWindowTransparency(transparencyFlagPath);
-    gpuController.initIPC(userDataPath);
-    updateController.initIPC(userDataPath);
-    externalPlayerController.initIPC();
-    gamepadController.initIPC(() => mainWindow);
-
-    // macOS: protocol URLs are sent via 'open-url'
-    app.on('open-url', (event, url) => {
-        event.preventDefault();
-        handleStremioURL(url);
-    });
+    await createWindow(initControllers);
+    void serverStarted.then(checkForServerJsUpdate);
 
     if (!process.env.FLATPAK_ID && !app.isDefaultProtocolClient('stremio')) {
         app.setAsDefaultProtocolClient('stremio');
@@ -430,9 +408,73 @@ app.on("ready", async () => {
     });
 });
 
+/**
+ * Sets up everything the page can ask for. It asks whether the embedded player is available as soon as it loads,
+ * and only once, so this has to finish before the page is loaded.
+ */
+async function initControllers(): Promise<void> {
+    await Promise.all([
+        subtitleProxyController.start(),
+        mpvPlayerController.init(userDataPath),
+    ]);
+    if (mainWindow && !mainWindow.isDestroyed()) mpvPlayerController.syncWindowBounds(mainWindow);
+    mpvPlayerController.initIPC();
+    preloadController.init(userDataPath);
+    preloadController.initIPC();
+    downloadController.initIPC();
+    preloadController.onDownloadsRestored();
+
+    setupPluginSettingsAPI();
+    setupPluginAlertAPI();
+    setupServiceController(userDataPath);
+    trayController.setup(userDataPath, () => mainWindow, () => createWindow());
+    ipcMain.on(IPC_CHANNELS.SET_ESC_EXIT_FULLSCREEN, (_, enabled: boolean) => {
+        escExitFullscreenEnabled = Boolean(enabled);
+    });
+    setupMacApplicationMenu();
+    pipController.initIPC();
+    testBridgeController.start(() => mainWindow, () => escExitFullscreenEnabled);
+    if (transparencyEnabled) initWindowControlsIPC();
+    setupWindowTransparency(transparencyFlagPath);
+    gpuController.initIPC(userDataPath);
+    updateController.initIPC(userDataPath);
+    externalPlayerController.initIPC();
+    gamepadController.initIPC(() => mainWindow);
+}
+
+async function startStreamingServer() {
+    if (process.argv.includes("--no-stremio-server")) {
+        logger.info("Launching without Stremio streaming server.");
+        return;
+    }
+
+    const [isPortOpen, isServiceRunning] = await Promise.all([
+        StreamingServer.isPortOpen(),
+        StremioService.isProcessRunning(),
+    ]);
+    if (isPortOpen || isServiceRunning) {
+        logger.info("A streaming server is already running.");
+        return;
+    }
+
+    // If the user is on Windows, give the option to either use Stremio Service or server.js
+    if (process.platform === "win32") {
+        if (existsSync(useStremioServiceFlagPath)) {
+            await useStremioService();
+        } else if (existsSync(useServerJSFlagPath)) {
+            await useServerJS();
+        } else {
+            await chooseStreamingServer();
+        }
+        // For macOS and Linux, just give the instruction to use server.js
+    } else if (process.platform === "darwin" || process.platform === "linux") {
+        await useServerJS();
+    }
+}
+
 // Handle the choice of streaming server on Windows. This is only used for Windows. macOS and Linux will always use server.js to avoid problems.
 async function chooseStreamingServer() {
-    const result = await Helpers.showAlert(
+    const result = await Helpers.showSetupAlert(
         "info",
         "Stremio Streaming Server",
         "Stremio Enhanced requires a Stremio Streaming Server for playback to function properly. You can either use the Stremio Service or set up a local streaming server manually.\nThis is a one-time setup. The option you choose will be saved for future app launches.\n\n" +
@@ -455,37 +497,45 @@ async function chooseStreamingServer() {
     }
 }
 
-async function useServerJS() {
-    // Check for server.js updates from Cargo.toml first
-    const updateRequested = await StreamingServer.checkServerJsUpdate();
-    if (updateRequested) {
-        const serverDir = StreamingServer.getStreamingServerDir();
-        const downloadUrl = StreamingServer.latestServerJsUrl || SERVER_JS_URL;
-        let finishedUpdatePrompt = false;
-        while (!finishedUpdatePrompt) {
-            const result = await Helpers.showAlert(
-                "info",
-                "Update Streaming Server",
-                `To update the streaming server, download the new server.js and replace the existing file:\n\n` +
-                `1. Download server.js from:\n${downloadUrl}\n\n` +
-                `2. Right click the page, select "Save As", and save it as "server.js".\n\n` +
-                `3. Replace the file in:\n${serverDir}\n\n` +
-                `Click "Done" once replaced, or "Skip for now" to continue with your current server.js.`,
-                ["Open Folder", "Download", "Done", "Skip for now"]
-            );
-            if (result === 0) {
-                StreamingServer.openStreamingServerDir();
-            } else if (result === 1) {
-                shell.openExternal(downloadUrl);
-            } else if (result === 2) {
-                finishedUpdatePrompt = true;
-            } else {
-                // User skipped replacing server.js; keep existing version.txt
-                StreamingServer.prepareServerUpdate("");
-                finishedUpdatePrompt = true;
-            }
+/** Checks GitHub for a newer server.js, if the app runs one itself. Starting the installed one never waits for this. */
+async function checkForServerJsUpdate() {
+    if (!StreamingServer.isManagedProcessRunning()) return;
+    if (!await StreamingServer.checkServerJsUpdate()) return;
+
+    const serverDir = StreamingServer.getStreamingServerDir();
+    const downloadUrl = StreamingServer.latestServerJsUrl || SERVER_JS_URL;
+    while (true) {
+        const result = await Helpers.showSetupAlert(
+            "info",
+            "Update Streaming Server",
+            `To update the streaming server, download the new server.js and replace the existing file:\n\n` +
+            `1. Download server.js from:\n${downloadUrl}\n\n` +
+            `2. Right click the page, select "Save As", and save it as "server.js".\n\n` +
+            `3. Replace the file in:\n${serverDir}\n\n` +
+            `Click "Done" once replaced, or "Skip for now" to continue with your current server.js.`,
+            ["Open Folder", "Download", "Done", "Skip for now"],
+            3 // Closing it skips the update
+        );
+        if (result === 0) {
+            StreamingServer.openStreamingServerDir();
+        } else if (result === 1) {
+            shell.openExternal(downloadUrl);
+        } else if (result === 2) {
+            // Restart it, so it runs the new file
+            StreamingServer.start();
+            mainWindow?.webContents.send(IPC_CHANNELS.SERVER_RESTARTED);
+            return;
+        } else {
+            // User skipped replacing server.js; keep existing version.txt
+            StreamingServer.prepareServerUpdate("");
+            return;
         }
     }
+}
+
+async function useServerJS() {
+    // Finds the version to download. With server.js in place, updates are checked for after startup instead.
+    if (!StreamingServer.serverJsExists()) await StreamingServer.checkServerJsUpdate();
 
     // First, try to ensure streaming server files are available
     logger.info("Checking for streaming server files...");
@@ -502,7 +552,7 @@ async function useServerJS() {
 
         let serverJsFound = false;
         while (!serverJsFound) {
-            const result = await Helpers.showAlert(
+            const result = await Helpers.showSetupAlert(
                 "info",
                 "Streaming Server Setup Required",
                 `To enable video playback, you need to download the Stremio streaming server file (server.js).\n\n` +
@@ -510,7 +560,8 @@ async function useServerJS() {
                 `2. Right click the page and select "Save As" and save it as "server.js".\n\n` +
                 `3. Place it in:\n${serverDir}\n\n` +
                 `Click "Open Folder" to open the destination folder, or "Download" to open the download link in your browser. Click "Close" when you have placed the file in the correct location and FFmpeg will be downloaded automatically if needed.`,
-                ["Open Folder", "Download", "Close"]
+                ["Open Folder", "Download", "Close"],
+                2 // Closing it is the same as "Close"
             );
 
             if (result === 0) {
@@ -524,15 +575,15 @@ async function useServerJS() {
                     const retryStatus = await StreamingServer.ensureStreamingServerFiles();
                     if (retryStatus === "ready") {
                         logger.info("Launching local streaming server.");
-                        await Helpers.showAlert("info", "Streaming Server Setup Complete", "The streaming server has been set up successfully and will now start. You may need to reload the streaming server from the settings.", ["OK"]);
+                        await Helpers.showSetupAlert("info", "Streaming Server Setup Complete", "The streaming server has been set up successfully and will now start. You may need to reload the streaming server from the settings.", ["OK"]);
                         StreamingServer.start();
                     } else {
                         logger.info("FFmpeg not available after server.js setup. Falling back to Stremio Service...");
-                        await Helpers.showAlert("error", "Failed to download FFmpeg", "Failed to automatically download FFmpeg. FFmpeg is required for the streaming server to function properly. The app will now use Stremio Service for streaming instead for this instance.", ["OK"]);
+                        await Helpers.showSetupAlert("error", "Failed to download FFmpeg", "Failed to automatically download FFmpeg. FFmpeg is required for the streaming server to function properly. The app will now use Stremio Service for streaming instead for this instance.", ["OK"]);
                         await useStremioService();
                     }
                 } else {
-                    const warnResult = await Helpers.showAlert(
+                    const warnResult = await Helpers.showSetupAlert(
                         "warning",
                         "File Not Found",
                         `server.js was not found in:\n${serverDir}\n\nPlease download the file and place it in the correct location. Do you want to try again or fallback to Stremio Service?`,
@@ -659,6 +710,10 @@ app.on('browser-window-created', (_, window) => {
 function handleStremioURL(url: string) {
     try {
         console.log('Received stremio:// URL:', url);
+        if (!isPageLoadStarted) {
+            pendingStremioUrl = url;
+            return;
+        }
 
         if (mainWindow && url.endsWith("/manifest.json")) {
             mainWindow.loadURL(URLS.STREMIO_WEB_ADD_ADDON + encodeURIComponent(url));

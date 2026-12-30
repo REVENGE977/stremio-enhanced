@@ -93,7 +93,7 @@ class StremioService {
             }
         } catch (err) {
             this.logger.error(`Automated download/install failed: ${(err as Error).message}. Opening manual download page.`);
-            Helpers.showAlert("error", "Failed to download and install Stremio Service automatically.", "Please download and install it manually from here: " + URLS.STREMIO_SERVICE_DOWNLOAD_PAGE, ["Close"]);
+            Helpers.showSetupAlert("error", "Failed to download and install Stremio Service automatically.", "Please download and install it manually from here: " + URLS.STREMIO_SERVICE_DOWNLOAD_PAGE, ["Close"]);
             shell.openExternal(URLS.STREMIO_SERVICE_DOWNLOAD_PAGE).catch((e) => {
                 this.logger.error("Failed to open download page: " + (e as Error).message);
             });

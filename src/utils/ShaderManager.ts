@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'fs
 import { basename, join } from 'path';
 import https from 'https';
 import http from 'http';
-import * as unzipper from 'unzipper';
 import { getLogger } from './logger';
 import { ShaderPresetUiData } from '../interfaces/PlayerEnhancements';
 
@@ -338,6 +337,8 @@ function downloadBuffer(url: string, timeoutMs = 60000, redirectsLeft = 6): Prom
 async function downloadAnime4kArchive(shadersDir: string): Promise<void> {
     logger.info(`Downloading Anime4K shader pack from ${ANIME4K_RELEASE_ZIP_URL}`);
     const zipBytes = await downloadBuffer(ANIME4K_RELEASE_ZIP_URL, 120000);
+    // Slow to load, so only loaded when shaders are actually downloaded.
+    const unzipper = await import('unzipper');
     const directory = await unzipper.Open.buffer(zipBytes);
     let installed = 0;
 

@@ -11,10 +11,11 @@ import { alertAPI } from './api/alert';
 import { settingsAPI } from './api/settings';
 
 // controllers
-import { initializeUserSettings, reloadServer, applyUserTheme, loadEnabledPlugins } from "./setup/initialization";
+import { initializeUserSettings, connectServerOnStartup, reloadServer, applyUserTheme, loadEnabledPlugins } from "./setup/initialization";
 import { addTitleBar, getTransparencyStatus } from "./ui/titleBar";
 import { checkSettings } from "./ui/settings/settingsInjector";
 import { checkClientUpdate } from "./ui/settings/updatesSettings";
+import { offerFasterTorrents } from "./ui/settings/serverSettings";
 import { checkExternalPlayer, initExternalPlayerSync } from "./ui/externalPlayerInterceptor";
 import { applyThemeAPI } from "./api/applyTheme";
 import { mpvPlayerAPI } from "./api/mpvPlayer";
@@ -153,7 +154,10 @@ window.addEventListener("load", () => {
     setupControllerBadges();
     setupEscExitFullscreenSync();
     ipcRenderer.send(IPC_CHANNELS.SET_AUTOKILL_SERVICE, localStorage.getItem(STORAGE_KEYS.AUTOKILL_SERVICE) !== "false");
-    reloadServer();
+    connectServerOnStartup()
+        .then(offerFasterTorrents)
+        .catch((err) => console.error("Failed to connect to the streaming server:", err));
+    ipcRenderer.on(IPC_CHANNELS.SERVER_RESTARTED, () => void reloadServer());
     applyUserTheme();
     setupPauseOnMinimize(embeddedMpvActive);
 

@@ -32,7 +32,11 @@ function setupWayland() {
         },
         restore: () => { appMinimized = false; },
         focus: () => {},
-        webContents: { executeJavaScript: () => pageReply() },
+        webContents: {
+            executeJavaScript: () => pageReply(),
+            getURL: () => "https://web.stremio.com/#/",
+            setBackgroundThrottling: () => {},
+        },
     });
     class MockTray extends EventEmitter {
         setToolTip() {}

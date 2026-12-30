@@ -1,26 +1,30 @@
-import { createLogger, format, transports } from 'winston';
+type LogLevel = 'info' | 'warn' | 'error';
 
-const Logger = createLogger({
-    format: format.combine(
-        format(info => {
-            info.level = info.level.toUpperCase();
-            return info;
-        })(),
-        format.colorize(),
-        format.printf((info) => {
-            const className = (info.className == undefined ? '' : "[ " + info.className + " ] ") || '';
-            return `${info.level}: ${className}${info.message}`;
-        })
-    ),
-    transports: [new transports.Console()]
+const LEVEL_COLORS: Record<LogLevel, string> = {
+    info: '\x1b[32m',
+    warn: '\x1b[33m',
+    error: '\x1b[31m',
+};
+const COLOR_RESET = '\x1b[39m';
+
+// A small logger instead of a library: it's loaded by the main process and again by every page load, so
+// it has to cost nothing to import.
+function write(level: LogLevel, message: unknown, className?: string): void {
+    const prefix = className === undefined || className === '' ? '' : `[ ${className} ] `;
+    const line = `${LEVEL_COLORS[level]}${level.toUpperCase()}${COLOR_RESET}: ${prefix}${message}`;
+    if (process.type === 'renderer' || !process.stdout) {
+        console.log(line);
+    } else {
+        process.stdout.write(`${line}\n`);
+    }
+}
+
+export const getLogger = (className?: string) => ({
+    info: (message: unknown): void => write('info', message, className),
+    warn: (message: unknown): void => write('warn', message, className),
+    error: (message: unknown): void => write('error', message, className),
 });
 
-export const getLogger = (className: string) => {
-    return {
-        info: (message: string) => Logger.info({ message, className }),
-        error: (message: string) => Logger.error({ message, className }),
-        warn: (message: string) => Logger.warn({ message, className })
-    };
-};
+const logger = getLogger();
 
-export default Logger;
+export default logger;

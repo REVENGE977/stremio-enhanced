@@ -4,17 +4,26 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const https = require('https');
 const { execFileSync, spawnSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUTPUT_BASE = path.join(ROOT_DIR, 'resources', 'libmpv');
+// The exact Windows builds to bundle, so a release only gets a different mpv when this file changes.
+const LOCK_PATH = path.join(__dirname, 'windows-libs-lock.json');
+const ASSET_PATTERNS = {
+	// Prefer standard x86_64 build (not -v3-) for maximum CPU compatibility
+	libmpv: { x64: /^mpv-dev-x86_64-(?!v3-).+\.7z$/i, arm64: /^mpv-dev-aarch64-.+\.7z$/i },
+	angle: { x64: /^angle-x64-.+\.zip$/i, arm64: /^angle-arm64-.+\.zip$/i },
+};
 
 function parseArgs(argv) {
 	const args = {
 		platform: null,
 		arch: null,
 		force: false,
+		updateLock: false,
 	};
 	for (let i = 2; i < argv.length; i++) {
 		const arg = argv[i];
@@ -28,6 +37,8 @@ function parseArgs(argv) {
 			args.arch = arg.slice('--arch='.length);
 		} else if (arg === '--force' || arg === '-f') {
 			args.force = true;
+		} else if (arg === '--update-lock') {
+			args.updateLock = true;
 		}
 	}
 
@@ -186,6 +197,73 @@ function extractArchive(archivePath, outDir) {
 	);
 }
 
+function readLock() {
+	return JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
+}
+
+function sha256(filePath) {
+	return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+/** Downloads the locked build of `library` into `destDir`, and makes sure it's exactly that one. */
+async function downloadLocked(library, arch, destDir) {
+	const lock = readLock();
+	const { repo, tag, assets } = lock[library];
+	const asset = assets[arch];
+	if (!asset) throw new Error(`Unsupported Windows architecture for ${library}: ${arch}`);
+
+	const archivePath = path.join(destDir, asset.name);
+	// zhongfly/mpv-winbuild deletes its releases after about a month, so there has to be a copy elsewhere.
+	const sources = [
+		`https://github.com/${repo}/releases/download/${tag}/${asset.name}`,
+		`https://github.com/${lock.mirror.repo}/releases/download/${lock.mirror.tag}/${asset.name}`,
+	];
+	const errors = [];
+	for (const url of sources) {
+		try {
+			log(`Downloading ${url}...`);
+			await downloadFile(url, archivePath);
+			const actual = sha256(archivePath);
+			if (actual !== asset.sha256) throw new Error(`SHA-256 is ${actual}, expected ${asset.sha256}`);
+			return archivePath;
+		} catch (err) {
+			errors.push(err.message);
+		}
+	}
+	throw new Error(
+		`Could not download ${asset.name}:\n  ${errors.join('\n  ')}\n` +
+		`Upload it to the "${lock.mirror.tag}" release of ${lock.mirror.repo}, ` +
+		'or switch to the latest builds with "npm run update:windows-libs".'
+	);
+}
+
+/** Points the lock file at the latest builds. */
+async function updateLock() {
+	const lock = readLock();
+	for (const [library, patterns] of Object.entries(ASSET_PATTERNS)) {
+		const { repo } = lock[library];
+		const release = await httpsGetJson(`https://api.github.com/repos/${repo}/releases/latest`);
+		const assets = {};
+		for (const [arch, pattern] of Object.entries(patterns)) {
+			const asset = (release.assets || []).find((a) => pattern.test(a.name));
+			const digest = /^sha256:([0-9a-f]{64})$/.exec(asset?.digest || '');
+			if (!digest) throw new Error(`No ${arch} build with a SHA-256 in ${repo} ${release.tag_name}`);
+			assets[arch] = { name: asset.name, sha256: digest[1] };
+		}
+		lock[library] = { repo, tag: release.tag_name, assets };
+		log(`${library}: ${release.tag_name}`);
+	}
+	fs.writeFileSync(LOCK_PATH, `${JSON.stringify(lock, null, '\t')}\n`);
+
+	const { repo, tag } = lock.mirror;
+	log(`Updated ${LOCK_PATH}. Test the app with these builds, then upload these files to the "${tag}" release of ${repo}:`);
+	for (const library of Object.keys(ASSET_PATTERNS)) {
+		for (const asset of Object.values(lock[library].assets)) {
+			log(`  https://github.com/${lock[library].repo}/releases/download/${lock[library].tag}/${asset.name}`);
+		}
+	}
+}
+
 async function bundleWindowsAngle(outDir, arch, force) {
 	const outEgl = path.join(outDir, 'libEGL.dll');
 	const outGles = path.join(outDir, 'libGLESv2.dll');
@@ -212,36 +290,20 @@ async function bundleWindowsAngle(outDir, arch, force) {
 		}
 	}
 
-	if (arch !== 'x64' && arch !== 'arm64') {
-		throw new Error(`Unsupported Windows architecture for ANGLE: ${arch}`);
-	}
-
-	log(`Fetching latest mmozeiko/build-angle release for Windows (${arch})...`);
-	const release = await httpsGetJson('https://api.github.com/repos/mmozeiko/build-angle/releases/latest');
-	const assets = Array.isArray(release.assets) ? release.assets : [];
-
-	const pattern = new RegExp(`^angle-${arch}-.+\\.zip$`, 'i');
-	const asset = assets.find((a) => pattern.test(a.name));
-	if (!asset) {
-		const names = assets.map((a) => a.name).join(', ');
-		throw new Error(`Could not find matching ANGLE .zip asset for win-${arch}. Available: ${names}`);
-	}
-
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stremio-angle-win-'));
 	try {
-		const archivePath = path.join(tmpDir, asset.name);
-		log(`Downloading ${asset.name} (${(asset.size / (1024 * 1024)).toFixed(1)} MB)...`);
-		await downloadFile(asset.browser_download_url, archivePath);
+		const archivePath = await downloadLocked('angle', arch, tmpDir);
+		const archiveName = path.basename(archivePath);
 
 		const extractDir = path.join(tmpDir, 'extracted');
 		ensureDir(extractDir);
-		log(`Extracting ${asset.name}...`);
+		log(`Extracting ${archiveName}...`);
 		extractArchive(archivePath, extractDir);
 
 		const eglPath = findFileRecursive(extractDir, (name) => /^libEGL\.dll$/i.test(name));
 		const glesPath = findFileRecursive(extractDir, (name) => /^libGLESv2\.dll$/i.test(name));
 		if (!eglPath || !glesPath) {
-			throw new Error(`libEGL.dll or libGLESv2.dll was not found inside ${asset.name}`);
+			throw new Error(`libEGL.dll or libGLESv2.dll was not found inside ${archiveName}`);
 		}
 
 		ensureDir(outDir);
@@ -273,40 +335,19 @@ async function bundleWindows(arch, force) {
 		fs.copyFileSync(process.env.ELECTRON_LIBMPV_PATH, outDll);
 		log(`Copied libmpv-2.dll from ELECTRON_LIBMPV_PATH to ${outDll}`);
 	} else {
-		log(`Fetching latest zhongfly/mpv-winbuild release for Windows (${arch})...`);
-		const release = await httpsGetJson('https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest');
-		const assets = Array.isArray(release.assets) ? release.assets : [];
-
-		let pattern;
-		if (arch === 'x64') {
-			// Prefer standard x86_64 build (not -v3-) for maximum CPU compatibility
-			pattern = /^mpv-dev-x86_64-(?!v3-).+\.7z$/i;
-		} else if (arch === 'arm64') {
-			pattern = /^mpv-dev-aarch64-.+\.7z$/i;
-		} else {
-			throw new Error(`Unsupported Windows architecture for libmpv: ${arch}`);
-		}
-
-		const asset = assets.find((a) => pattern.test(a.name));
-		if (!asset) {
-			const names = assets.map((a) => a.name).join(', ');
-			throw new Error(`Could not find matching mpv-dev .7z asset for win-${arch}. Available: ${names}`);
-		}
-
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stremio-libmpv-win-'));
 		try {
-			const archivePath = path.join(tmpDir, asset.name);
-			log(`Downloading ${asset.name} (${(asset.size / (1024 * 1024)).toFixed(1)} MB)...`);
-			await downloadFile(asset.browser_download_url, archivePath);
+			const archivePath = await downloadLocked('libmpv', arch, tmpDir);
+			const archiveName = path.basename(archivePath);
 
 			const extractDir = path.join(tmpDir, 'extracted');
 			ensureDir(extractDir);
-			log(`Extracting ${asset.name}...`);
+			log(`Extracting ${archiveName}...`);
 			extractArchive(archivePath, extractDir);
 
 			const dllPath = findFileRecursive(extractDir, (name) => /^(lib)?mpv-2\.dll$/i.test(name));
 			if (!dllPath) {
-				throw new Error(`libmpv-2.dll was not found inside ${asset.name}`);
+				throw new Error(`libmpv-2.dll was not found inside ${archiveName}`);
 			}
 
 			fs.copyFileSync(dllPath, outDll);
@@ -733,7 +774,8 @@ function bundleLinux(arch, force) {
 }
 
 async function main() {
-	const { platform, arch, force } = parseArgs(process.argv);
+	const { platform, arch, force, updateLock: shouldUpdateLock } = parseArgs(process.argv);
+	if (shouldUpdateLock) return updateLock();
 	log(`Target: ${platform}-${arch}`);
 
 	if (platform === 'win' || platform === 'win32') {

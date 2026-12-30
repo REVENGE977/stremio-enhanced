@@ -1,4 +1,4 @@
-import { dialog, webFrame } from "electron";
+import { BrowserWindow, dialog, webFrame } from "electron";
 import logger from "./logger";
 import { TIMEOUTS } from "../constants";
 import { isNewerVersion } from "./version";
@@ -11,17 +11,36 @@ class Helpers {
         message: string,
         buttons: string[]
     ): Promise<number> {
-        const options: Electron.MessageBoxOptions = {
+        return this.showMessageBox({
             type: alertType,
             title,
             message,
             buttons,
             cancelId: buttons.length > 1 ? 1 : 0,
-        };
+        });
+    }
 
+    /**
+     * Shows an alert about setting up the streaming server. It's attached to the main window, so it can't get lost
+     * behind it, and the window can't be used until it's answered. `closeButton` is the button that closing the
+     * alert counts as.
+     */
+    public static async showSetupAlert(
+        alertType: "info" | "warning" | "error" | "question" | "none",
+        title: string,
+        message: string,
+        buttons: string[],
+        closeButton = buttons.length > 1 ? 1 : 0
+    ): Promise<number> {
+        // An alert attached to a hidden or minimized window might not be visible either.
+        const window = BrowserWindow.getAllWindows().find((win) => win.isVisible() && !win.isMinimized());
+        return this.showMessageBox({ type: alertType, title, message, buttons, cancelId: closeButton }, window);
+    }
+
+    private static async showMessageBox(options: Electron.MessageBoxOptions, window?: BrowserWindow): Promise<number> {
         try {
-            const response = await dialog.showMessageBox(options);
-            return response.response;
+            const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+            return response;
         } catch (error) {
             logger.error("Error displaying alert: " + (error as Error).message);
             return -1;

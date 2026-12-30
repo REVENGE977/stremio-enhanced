@@ -50,7 +50,7 @@ async function setup(t) {
 
     preloadController.init(userData);
     await DownloadLibrary.serverUrl();
-    preloadController.setPrefs({ enabled: true, mode: "preload" });
+    preloadController.setPrefs({ enabled: true, mode: "preload", amount: "full" });
 
     const pick = (folder) => {
         picker.result = folder ? { canceled: false, filePaths: [folder] } : { canceled: true, filePaths: [] };

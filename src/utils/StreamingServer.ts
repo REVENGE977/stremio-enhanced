@@ -1,11 +1,11 @@
 import { fork, execFileSync, ChildProcess } from "child_process";
-import * as unzipper from "unzipper";
 import { createWriteStream, existsSync, mkdirSync, chmodSync, unlinkSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync } from "fs";
 import { join } from "path";
 import { getLogger } from "./logger";
 import Properties from "../core/Properties";
 import http from "http";
 import https from "https";
+import { connect } from "net";
 import { homedir } from "os";
 import { shell } from "electron";
 import { FFMPEG_URLS, MACOS_FFPROBE_URLS } from "../constants";
@@ -30,7 +30,17 @@ export interface OptimizeServerSettingsResult {
     error?: string;
 }
 
+export interface TorrentLimits {
+    /** Bytes per second. */
+    downloadLimit: number;
+    maxConnections: number;
+    /** Whether the download limit is low enough to slow down high-quality streams. */
+    isLimited: boolean;
+}
+
 const OPTIMIZED_MIN_CACHE_BYTES = 10737418240; // 10 GB
+// Stremio's default profile allows 3.5 MB/s, its "fast" one 37.5 MB/s.
+const SLOW_TORRENT_LIMIT_BYTES = 20 * 1024 * 1024;
 
 export function buildOptimizedServerPatch(settings: Record<string, any> = {}): Record<string, any> {
     let targetCache: number | null = OPTIMIZED_MIN_CACHE_BYTES;
@@ -122,6 +132,49 @@ class StreamingServer {
 
     public static isManagedProcessRunning(): boolean {
         return this.serverProcess !== null && !this.serverProcess.killed;
+    }
+
+    /** Quick check for anything listening on the streaming server's port. */
+    public static isPortOpen(timeoutMs = 300): Promise<boolean> {
+        return new Promise((resolve) => {
+            const socket = connect({ host: "127.0.0.1", port: 11470 });
+            const finish = (open: boolean) => {
+                socket.destroy();
+                resolve(open);
+            };
+            socket.setTimeout(timeoutMs, () => finish(false));
+            socket.once("connect", () => finish(true));
+            socket.once("error", () => finish(false));
+        });
+    }
+
+    /** Waits until the streaming server answers. Resolves to false if it doesn't within `timeoutMs`. */
+    public static async waitUntilOnline(timeoutMs: number): Promise<boolean> {
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < timeoutMs) {
+            if (await this.isPortOpen() && await this.isOnline()) return true;
+            // It normally starts within seconds. After that, the user is probably still setting it up.
+            const delay = Date.now() - startedAt < 15_000 ? 200 : 1000;
+            await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+        return false;
+    }
+
+    /** The running server's torrent limits, or null if it can't be reached. */
+    public static async getTorrentLimits(
+        settingsEndpoint = "http://127.0.0.1:11470/settings"
+    ): Promise<TorrentLimits | null> {
+        const live = await this.requestLocalServerSettings(settingsEndpoint, "GET");
+        const values = live.ok ? live.data?.values : null;
+        if (!values || typeof values !== "object") return null;
+        const downloadLimit = Number(values.btDownloadSpeedHardLimit);
+        const maxConnections = Number(values.btMaxConnections);
+        if (!Number.isFinite(downloadLimit) || !Number.isFinite(maxConnections)) return null;
+        return {
+            downloadLimit,
+            maxConnections,
+            isLimited: downloadLimit > 0 && downloadLimit < SLOW_TORRENT_LIMIT_BYTES,
+        };
     }
 
     public static async isOnline(): Promise<boolean> {
@@ -396,6 +449,8 @@ class StreamingServer {
                 return existsSync(ffmpegPath) && existsSync(ffprobePath);
             } else if (process.platform === "win32") {
                 const { createReadStream } = require('fs');
+                // Slow to load, so only loaded when FFmpeg is actually downloaded.
+                const unzipper = await import("unzipper");
                 await new Promise<void>((resolve, reject) => {
                     const readStream = createReadStream(archivePath);
                     readStream.on('error', reject);
@@ -604,7 +659,7 @@ class StreamingServer {
                     ? `The app can't tell which version of the Stremio local server (server.js) you have. The latest is ${latestVersion}. Do you want to see how to update it yourself?`
                     : `A new version of the Stremio local server (${latestVersion}) is available. Do you want to see how to update it yourself?`;
 
-            const response = await Helpers.showAlert(
+            const response = await Helpers.showSetupAlert(
                 "question",
                 "Server Update",
                 promptMessage,

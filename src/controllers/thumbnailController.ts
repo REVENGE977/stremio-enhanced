@@ -150,6 +150,8 @@ function encodeFrameToPng(
  */
 class ThumbnailController {
     private mpv: MPV | null = null;
+    // Engines of earlier streams that still have to be stopped. Their events must be ignored.
+    private retiredEngines = new Set<MPV>();
     private enabled = true;
     private currentUrl: string | null = null;
     private loadedUrl: string | null = null;
@@ -199,8 +201,29 @@ class ThumbnailController {
 
         // Tear down any existing thumbnail helper on stream change/stop so it never competes
         // with primary 4K playback; it will lazily start only if the user hovers the seek bar.
-        if (this.mpv) {
-            this.resetState(true);
+        // Stopping it blocks for a moment, so do that after the player got its load or stop command.
+        const engine = this.mpv;
+        if (engine) {
+            this.mpv = null;
+            this.resetState(false);
+            this.retiredEngines.add(engine);
+            setImmediate(() => this.destroyRetiredEngines());
+        }
+    }
+
+    private destroyRetiredEngines(): void {
+        for (const engine of this.retiredEngines) {
+            this.destroyEngine(engine);
+        }
+        this.retiredEngines.clear();
+    }
+
+    private destroyEngine(engine: MPV): void {
+        try {
+            engine.command('stop');
+            engine.destroy();
+        } catch {
+            // Ignore destroy errors
         }
     }
 
@@ -239,19 +262,26 @@ class ThumbnailController {
     public destroy(): void {
         this.currentUrl = null;
         this.resetState(true);
+        this.destroyRetiredEngines();
     }
 
     private ensureEngine(): boolean {
         if (this.mpv) return true;
         try {
             const libmpvPath = resolveBundledLibmpvPath();
-            this.mpv = new MPV({
+            const engine = new MPV({
                 libmpvPath,
                 width: this.currentRenderW,
                 height: this.currentRenderH,
-                onEvent: (event) => this.handleEvent(event),
-                onFrame: (frame) => this.handleFrame(frame),
+                onEvent: (event) => {
+                    if (this.mpv === engine) this.handleEvent(event);
+                },
+                onFrame: (frame) => {
+                    if (this.mpv === engine) this.handleFrame(frame);
+                    else engine.releaseFrame(frame.slotId, frame.generation);
+                },
             });
+            this.mpv = engine;
 
             const res = this.mpv.initialize({
                 width: this.currentRenderW,
@@ -582,12 +612,7 @@ class ThumbnailController {
             this.cache.clear();
         }
         if (destroyEngine && this.mpv) {
-            try {
-                this.mpv.command('stop');
-                this.mpv.destroy();
-            } catch {
-                // Ignore destroy errors
-            }
+            this.destroyEngine(this.mpv);
             this.mpv = null;
         }
     }

@@ -218,6 +218,8 @@ test("Pause on minimize: the main process reports hidden state for minimize, tra
     let visible = true;
     const win = Object.assign(new EventEmitter(), {
         webContents: Object.assign(new EventEmitter(), {
+            getURL: () => "https://web.stremio.com/#/",
+            setBackgroundThrottling: () => {},
             send: (channel, value) => {
                 if (channel === WINDOW_HIDDEN_CHANGED) hiddenStates.push(value);
             },
@@ -288,6 +290,8 @@ function setupMac() {
     const shellEvents = [];
     const win = Object.assign(new EventEmitter(), {
         webContents: Object.assign(new EventEmitter(), {
+            getURL: () => "https://web.stremio.com/#/",
+            setBackgroundThrottling: () => {},
             send: (channel, value) => {
                 if (channel === WINDOW_HIDDEN_CHANGED) hiddenStates.push(value);
                 if (channel === SHELL_IPC_TO_RENDERER) shellEvents.push(JSON.parse(value).args);

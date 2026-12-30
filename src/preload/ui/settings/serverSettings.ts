@@ -5,7 +5,7 @@ import { getLogger } from "../../../utils/logger";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
 import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 import { reloadServer } from "../../setup/initialization";
-import type { OptimizeServerSettingsResult, StreamingServerStatus } from "../../../utils/StreamingServer";
+import type { OptimizeServerSettingsResult, StreamingServerStatus, TorrentLimits } from "../../../utils/StreamingServer";
 
 const logger = getLogger("ServerSettings");
 
@@ -41,6 +41,66 @@ async function fetchLatestServerVersion(): Promise<{ version: string; downloadUr
 
 async function optimizeStreamingServerSettings(): Promise<OptimizeServerSettingsResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.SERVER_OPTIMIZE_SETTINGS) as Promise<OptimizeServerSettingsResult>;
+}
+
+async function getTorrentLimits(): Promise<TorrentLimits | null> {
+    return ipcRenderer.invoke(IPC_CHANNELS.SERVER_GET_TORRENT_LIMITS).catch(() => null) as Promise<TorrentLimits | null>;
+}
+
+function describeTorrentLimits({ downloadLimit, maxConnections }: TorrentLimits): string {
+    return `${Math.round(downloadLimit / 1048576 * 10) / 10} MB/s and ${maxConnections} connections`;
+}
+
+/** Applies the faster streaming server settings and reports the result in a toast. */
+async function applyFasterServerSettings(): Promise<void> {
+    try {
+        const res = await optimizeStreamingServerSettings();
+        if (!res?.ok) throw new Error(res?.error || "Could not change the streaming server settings.");
+        if (res.liveApplied) void reloadServer();
+        showToast(
+            "server-optimized",
+            "Faster Streaming Settings Applied",
+            res.liveApplied
+                ? "The streaming server is now using them."
+                : "They'll take effect the next time the streaming server starts.",
+            "success"
+        );
+    } catch (err) {
+        showToast(
+            "server-optimize-err",
+            "Could Not Apply Settings",
+            (err as Error).message || "Could not change the streaming server settings.",
+            "fail"
+        );
+    }
+}
+
+/**
+ * Offers the faster torrent settings once, to users whose streaming server still has Stremio's low default limit.
+ * Nothing changes unless they accept.
+ */
+export async function offerFasterTorrents(): Promise<void> {
+    if (localStorage.getItem(STORAGE_KEYS.FASTER_TORRENTS_OFFERED) === "true") return;
+    const limits = await getTorrentLimits();
+    if (!limits?.isLimited || location.hash.startsWith("#/player")) return;
+
+    localStorage.setItem(STORAGE_KEYS.FASTER_TORRENTS_OFFERED, "true");
+    const choice = await showRichAlert(
+        "info",
+        "Speed Up Torrent Streams?",
+        `<div style="color:#e4e4e7;line-height:1.5;">
+            <p style="margin:0 0 10px;">Your streaming server limits torrents to <strong>${Helpers.escapeHtml(describeTorrentLimits(limits))}</strong>. High-quality streams can need more than that.</p>
+            <p style="margin:0 0 6px;">The faster settings:</p>
+            <ul style="margin:0 0 10px;padding-left:1.3rem;">
+                <li>raise the speed limit and allow up to 200 connections</li>
+                <li>use up to 10 GB of disk space for cached videos (unless you turned caching off)</li>
+                <li>allow 4K hardware transcoding</li>
+            </ul>
+            <p style="margin:0;">Torrents may use more of your connection. You can also do this later in Settings &gt; Enhanced &gt; Server.</p>
+        </div>`,
+        ["Speed Up", "Not Now"]
+    );
+    if (choice === 0) await applyFasterServerSettings();
 }
 
 async function showMissingServerInstructions(
@@ -82,7 +142,7 @@ async function showMissingServerInstructions(
             if (freshStatus.exists && (isUpdate || !freshStatus.running)) {
                 const started = await startStreamingServer();
                 if (started.ok) {
-                    reloadServer();
+                    void reloadServer();
                     showToast(
                         "server-started",
                         isUpdate ? "Streaming Server Updated" : "Streaming Server Started",
@@ -93,7 +153,7 @@ async function showMissingServerInstructions(
                 }
             }
             if (freshStatus.running) {
-                reloadServer();
+                void reloadServer();
                 showToast("server-connected", "Streaming Server Connected", "Local streaming server is online.", "success");
                 return true;
             }
@@ -145,7 +205,7 @@ export async function checkServerJsUpdateAndSetup(isManual = false): Promise<voi
         if (!status.running && status.exists) {
             const started = await startStreamingServer();
             if (started.ok) {
-                reloadServer();
+                void reloadServer();
             }
         }
 
@@ -299,7 +359,7 @@ export function buildServerCategoryContent(category: HTMLElement): void {
     serverActionBtn.addEventListener("click", async () => {
         if (!currentStatus) return;
         if (currentStatus.running) {
-            reloadServer();
+            void reloadServer();
             showToast("server-reloaded", "Streaming Server Reloaded", "Reconnected to the local streaming server.", "info");
             return;
         }
@@ -308,7 +368,7 @@ export function buildServerCategoryContent(category: HTMLElement): void {
         serverActionBtn.textContent = "Starting...";
         const res = await startStreamingServer();
         if (res.ok) {
-            reloadServer();
+            void reloadServer();
             showToast("server-started", "Streaming Server Started", "Local streaming server is starting.", "success");
             await new Promise((r) => setTimeout(r, 400));
         } else {
@@ -338,59 +398,46 @@ export function buildServerCategoryContent(category: HTMLElement): void {
     optimizeHeading.className = "enhanced-option-heading";
     const optimizeLabel = document.createElement("div");
     optimizeLabel.className = "enhanced-option-label";
-    optimizeLabel.textContent = "Optimize Server Settings";
+    optimizeLabel.textContent = "Faster Torrent Streams";
     const optimizeDesc = document.createElement("div");
     optimizeDesc.className = "enhanced-option-description";
     optimizeDesc.textContent =
-        "Applies high-performance streaming server defaults (200 max BitTorrent connections, higher download speed limits, 10 GB minimum cache size, and 4K hardware transcoding) for faster stream loading. Only runs when clicked and will not overwrite your cache size or other server settings on restart.";
+        "Raises the streaming server's limits: up to 200 torrent connections, a higher download speed, a cache of at least 10 GB, and 4K hardware transcoding. Only changes your settings when you click it, and never shrinks your cache.";
+    const optimizeStatus = document.createElement("div");
+    optimizeStatus.id = "torrentLimitsStatus";
+    optimizeStatus.className = "enhanced-option-description";
+    optimizeStatus.hidden = true;
     optimizeHeading.appendChild(optimizeLabel);
     optimizeHeading.appendChild(optimizeDesc);
+    optimizeHeading.appendChild(optimizeStatus);
+
+    const refreshTorrentLimits = async () => {
+        const limits = await getTorrentLimits();
+        optimizeStatus.hidden = !limits;
+        if (!limits) return;
+        optimizeStatus.textContent = limits.isLimited
+            ? `Torrents are currently limited to ${describeTorrentLimits(limits)}.`
+            : "You're already using faster limits.";
+        optimizeStatus.style.color = limits.isLimited ? "#fcc419" : "#51cf66";
+    };
+    void refreshTorrentLimits();
 
     const optimizeContent = document.createElement("div");
     optimizeContent.className = CLASSES.CONTENT;
 
     const optimizeServerBtn = createButton({
         id: "optimizeserversettingsBtn",
-        label: "Optimize Server Settings",
-        title: "Apply high-performance streaming server settings",
+        label: "Use Faster Settings",
+        title: "Raise the streaming server's torrent limits",
     });
 
     optimizeServerBtn.addEventListener("click", async () => {
         optimizeServerBtn.style.pointerEvents = "none";
-        optimizeServerBtn.textContent = "Optimizing...";
-        try {
-            const res = await optimizeStreamingServerSettings();
-            if (res?.ok) {
-                if (res.liveApplied) {
-                    reloadServer();
-                }
-                showToast(
-                    "server-optimized",
-                    "Server Settings Optimized",
-                    res.liveApplied
-                        ? "High-performance streaming server settings have been applied."
-                        : "High-performance streaming server settings saved. They will take effect the next time the streaming server starts.",
-                    "success"
-                );
-            } else {
-                showToast(
-                    "server-optimize-err",
-                    "Optimization Failed",
-                    res?.error || "Could not optimize streaming server settings.",
-                    "fail"
-                );
-            }
-        } catch (err) {
-            showToast(
-                "server-optimize-err",
-                "Optimization Failed",
-                (err as Error).message || "Could not optimize streaming server settings.",
-                "fail"
-            );
-        } finally {
-            optimizeServerBtn.style.pointerEvents = "";
-            optimizeServerBtn.textContent = "Optimize Server Settings";
-        }
+        optimizeServerBtn.textContent = "Applying...";
+        await applyFasterServerSettings();
+        optimizeServerBtn.style.pointerEvents = "";
+        optimizeServerBtn.textContent = "Use Faster Settings";
+        void refreshTorrentLimits();
     });
 
     optimizeContent.appendChild(optimizeServerBtn);

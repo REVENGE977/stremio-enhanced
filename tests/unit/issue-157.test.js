@@ -181,6 +181,8 @@ test("Issue #157: mpvPlayerController advertises nativeInterfaceScale, handles w
         setZoomFactor: (factor) => {
             zoomCalls.push(factor);
         },
+        getURL: () => "https://web.stremio.com/#/",
+        setBackgroundThrottling: () => {},
     });
 
     const mockWin = Object.assign(new EventEmitter(), {
@@ -342,6 +344,7 @@ test("Issue #157: clicking system tray icon toggles between hiding to tray and s
         show: () => { visible = true; actions.push("show"); },
         restore: () => { minimized = false; actions.push("restore"); },
         focus: () => { actions.push("focus"); },
+        webContents: { getURL: () => "https://web.stremio.com/#/", setBackgroundThrottling: () => {} },
     });
 
     class MockTray extends EventEmitter {

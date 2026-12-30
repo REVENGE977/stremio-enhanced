@@ -1,8 +1,14 @@
-import { Client as DiscordClient, StatusDisplayType } from '@xhayper/discord-rpc';
-import { getLogger } from '../utils/logger';
-import { ActivityType } from 'discord-api-types/v10';
+import type { Client as DiscordClient, StatusDisplayType } from '@xhayper/discord-rpc';
+import type { ActivityType } from 'discord-api-types/v10';
 import type { SetActivity } from '@xhayper/discord-rpc/dist/structures/ClientUser';
+import { getLogger } from '../utils/logger';
 import { DISCORD } from '../constants';
+
+// The Discord libraries are slow to load and this file is loaded with every page, so they're only required
+// once Discord RPC connects. Importing just their types costs nothing, so these values are written out here.
+const ACTIVITY_PLAYING = 0 as ActivityType.Playing;
+const ACTIVITY_WATCHING = 3 as ActivityType.Watching;
+const STATUS_DISPLAY_DETAILS = 2 as StatusDisplayType.DETAILS;
 
 class DiscordPresence {
     private static logger = getLogger("DiscordPresence");
@@ -49,7 +55,8 @@ class DiscordPresence {
         }
 
         try {
-            const client = new DiscordClient({ clientId: DISCORD.CLIENT_ID });
+            const { Client } = require('@xhayper/discord-rpc') as typeof import('@xhayper/discord-rpc');
+            const client = new Client({ clientId: DISCORD.CLIENT_ID });
             this.rpc = client;
             let reconnectScheduled = false;
             const scheduleOnce = () => {
@@ -132,9 +139,9 @@ class DiscordPresence {
             smallImageKey: "play",
             smallImageText: "Playing..",
             instance: false,
-            type: ActivityType.Watching,
+            type: ACTIVITY_WATCHING,
             // Show the title (details) in the member list instead of the app name.
-            statusDisplayType: StatusDisplayType.DETAILS
+            statusDisplayType: STATUS_DISPLAY_DETAILS
         });
     }
 
@@ -147,9 +154,9 @@ class DiscordPresence {
             smallImageKey: "pause",
             smallImageText: "Paused",
             instance: false,
-            type: ActivityType.Watching,
+            type: ACTIVITY_WATCHING,
             // Show the title (details) in the member list instead of the app name.
-            statusDisplayType: StatusDisplayType.DETAILS
+            statusDisplayType: STATUS_DISPLAY_DETAILS
         });
     }
 
@@ -162,7 +169,7 @@ class DiscordPresence {
             smallImageKey: "menuburger",
             smallImageText: "Main Menu",
             instance: false,
-            type: ActivityType.Playing
+            type: ACTIVITY_PLAYING
         });
     }
 
@@ -174,7 +181,7 @@ class DiscordPresence {
             smallImageKey: "menuburger",
             smallImageText: "Main Menu",
             instance: false,
-            type: ActivityType.Playing
+            type: ACTIVITY_PLAYING
         });
     }
 

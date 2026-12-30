@@ -1,8 +1,13 @@
 export type AutoPreloadMode = 'preload' | 'keep';
 
+/** How much of the next episode to preload: about this many seconds, or all of it. */
+export type PreloadAmount = 'seconds:30' | 'seconds:120' | 'seconds:300' | 'full';
+
 export interface AutoPreloadPrefs {
     enabled: boolean;
     mode: AutoPreloadMode;
+    /** Only used by the "preload" mode. "keep" always downloads the whole episode. */
+    amount: PreloadAmount;
     /** Trigger rule: "percent:<10-95>" or "remaining:<1-60>" (minutes remaining). */
     trigger: string;
     notifyReady: boolean;
@@ -27,10 +32,18 @@ export interface PreloadTriggerOption {
 export const DEFAULT_AUTO_PRELOAD_PREFS: AutoPreloadPrefs = {
     enabled: false,
     mode: 'preload',
+    amount: 'seconds:120',
     trigger: 'percent:50',
     notifyReady: true,
     location: '',
 };
+
+export const PRELOAD_AMOUNT_OPTIONS: readonly { id: PreloadAmount; label: string }[] = [
+    { id: 'seconds:30', label: 'Start only (about 30 seconds)' },
+    { id: 'seconds:120', label: 'About 2 minutes' },
+    { id: 'seconds:300', label: 'About 5 minutes' },
+    { id: 'full', label: 'Full episode' },
+] as const;
 
 export const PRELOAD_TRIGGER_OPTIONS: readonly PreloadTriggerOption[] = [
     { id: 'percent:25', label: 'At 25% watched' },
@@ -79,6 +92,8 @@ export interface PreloadStatusPayload {
     progress: number | null; // 0..100
     receivedBytes: number;
     totalBytes: number | null;
+    /** Only the start of the episode is preloaded. */
+    isPartial?: boolean;
     reason?: string | null;
     sourceLabel?: string | null;
 }
@@ -97,6 +112,34 @@ export function parseAutoPreloadMode(raw: unknown): AutoPreloadMode {
         return 'keep';
     }
     return 'preload';
+}
+
+export function parsePreloadAmount(raw: unknown): PreloadAmount | null {
+    return PRELOAD_AMOUNT_OPTIONS.find((option) => option.id === raw)?.id ?? null;
+}
+
+/** How many seconds an amount stands for, or null for the full episode. */
+export function preloadAmountSeconds(amount: PreloadAmount): number | null {
+    return amount === 'full' ? null : Number(amount.slice('seconds:'.length));
+}
+
+const MIN_PARTIAL_PRELOAD_BYTES = 16 * 1024 * 1024;
+const FALLBACK_EPISODE_SECONDS = 45 * 60;
+
+/**
+ * How many bytes hold about `seconds` of a video, or null if that's (nearly) all of it.
+ * `durationSec` is the expected length of the video, if known.
+ */
+export function computePartialPreloadBytes(
+    fullSize: number,
+    seconds: number,
+    durationSec: number | null | undefined
+): number | null {
+    const duration = durationSec && durationSec >= 60 ? durationSec : FALLBACK_EPISODE_SECONDS;
+    // The start can need far more than the average bitrate, so fetch some more than that.
+    const bytes = Math.ceil((fullSize / duration) * seconds * 1.5);
+    const wanted = Math.max(bytes, MIN_PARTIAL_PRELOAD_BYTES);
+    return wanted < fullSize * 0.8 ? wanted : null;
 }
 
 export function parsePreloadTrigger(raw: unknown): string {
@@ -127,6 +170,8 @@ export function parseAutoPreloadPrefs(raw: unknown): AutoPreloadPrefs {
     return {
         enabled: Boolean(obj.enabled),
         mode: parseAutoPreloadMode(obj.mode),
+        // Before this could be chosen, preloading always fetched the full episode. Keep that for whoever uses it.
+        amount: parsePreloadAmount(obj.amount) ?? (obj.enabled ? 'full' : DEFAULT_AUTO_PRELOAD_PREFS.amount),
         trigger: parsePreloadTrigger(obj.trigger),
         notifyReady: obj.notifyReady !== false,
         location: typeof obj.location === 'string' ? obj.location.trim() : '',
