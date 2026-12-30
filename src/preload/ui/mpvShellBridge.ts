@@ -394,7 +394,10 @@ function drawVideoFrameWebGpu(wg: WebGpuState, frame: VideoFrame): void {
     const pass = encoder.beginRenderPass({
         colorAttachments: [{
             view: wg.context.getCurrentTexture().createView(),
-            loadOp: 'dont-care',
+            // WebGPU only accepts 'clear' and 'load'. Anything else throws on every frame. 'load' would keep
+            // the previous frame for nothing, because the video covers the whole canvas.
+            loadOp: 'clear',
+            clearValue: { r: 0, g: 0, b: 0, a: 1 },
             storeOp: 'store',
         }],
     });
