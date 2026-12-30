@@ -35,7 +35,10 @@ function createApp(t) {
     };
     // Refuses to start, so only the config it was given matters
     class MockMpv {
-        constructor(options) { app.config = fs.readFileSync(options.configPath, "utf8"); }
+        constructor({ configPath }) {
+            // Either the config itself, or one that includes it
+            app.config = configPath ? `${configPath}\n${fs.readFileSync(configPath, "utf8")}` : "";
+        }
         initialize() { return { ok: false, error: "test" }; }
         destroy() {}
     }
