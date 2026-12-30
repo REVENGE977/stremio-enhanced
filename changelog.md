@@ -522,13 +522,11 @@ This version was previewed as v1.3.3.
 **Note:** In-app updates start with this version. If you're on v1.3.2 or older, you'll need to install this one the usual way.
 
 ## Update v1.4.1
-This is a small security update. Updating is recommended for everyone.
 
 ### Security
-- Plugins and other scripts on the page now have less access to your computer:
-  - The app window can't be sent to other websites anymore. Links to other sites open in your browser.
-  - Downloads can only be saved as video or subtitle files.
-  - Custom download folders, external player paths, and `mpv.conf` files need your approval before they're used.
+- The app window can't be sent to other websites anymore. Links to other sites open in your browser.
+- Downloads can only be saved as video or subtitle files.
+- Custom download folders, external player paths, and `mpv.conf` files need your approval before they're used.
 
 ### Fixed
 - Fixed HDR videos not being drawn on Windows with HDR displays.
