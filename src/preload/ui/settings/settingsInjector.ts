@@ -16,6 +16,7 @@ import {
     getGeneralIcon,
     getServerIcon,
     getUpdateIcon,
+    getDownloadIcon,
 } from "../../../utils/icons";
 import { modController } from "../mod/modController";
 
@@ -63,6 +64,7 @@ export function checkSettings(): void {
                 { id: "themes", label: "Themes", icon: getThemeIcon(), summary: "Customize the look and feel" },
                 { id: "plugins", label: "Plugins", icon: getPluginIcon(), summary: "Manage installed plugins" },
                 { id: "marketplace", label: "Marketplace", icon: getMarketplaceIcon(), summary: "Browse community themes and plugins" },
+                { id: "downloads", label: "Downloads", icon: getDownloadIcon(), summary: "Download progress, saved videos, and folder" },
                 { id: "player", label: "Player", icon: getPlayerIcon(), summary: "Thumbnails, chapters, shaders, and playback" },
                 { id: "controller", label: "Controller", icon: getControllerIcon(), summary: "Gamepad navigation and bindings" },
                 { id: "general", label: "General", icon: getGeneralIcon(), summary: "App preferences, external player, and backup" },
@@ -72,6 +74,7 @@ export function checkSettings(): void {
             settingsBuilder.addCategory("Themes", "enhanced", getThemeIcon(), "themes");
             settingsBuilder.addCategory("Plugins", "enhanced", getPluginIcon(), "plugins");
             settingsBuilder.addCategory("Community Marketplace", "enhanced", getMarketplaceIcon(), "marketplace");
+            settingsBuilder.addCategory("Downloads", "enhanced", getDownloadIcon(), "downloads");
             settingsBuilder.addCategory("Player", "enhanced", getPlayerIcon(), "player");
             settingsBuilder.addCategory("Controller", "enhanced", getControllerIcon(), "controller");
             settingsBuilder.addCategory("General", "enhanced", getGeneralIcon(), "general");

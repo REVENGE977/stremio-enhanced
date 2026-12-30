@@ -35,6 +35,8 @@ import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/
 import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
 import { setupAudioControls, setAudioModeState } from "./ui/player/audioControls";
 import { setupNextEpisodePreloader } from "./ui/player/nextEpisodePreloader";
+import { setupDownloadMenus } from "./ui/downloads/downloadMenus";
+import { setupDownloadMarks } from "./ui/downloads/downloadMarks";
 import { setupStatsOverlay } from "./ui/player/statsOverlay";
 import { setupThumbnailPreview, setThumbnailPreviewEnabledState } from "./ui/player/thumbnailPreview";
 import { setupSubtitleSizeControl, setSubtitleScaleState, setSubtitleSizeStepState } from "./ui/player/subtitleSizeControl";
@@ -160,6 +162,8 @@ window.addEventListener("load", () => {
     ipcRenderer.on(IPC_CHANNELS.SERVER_RESTARTED, () => void reloadServer());
     applyUserTheme();
     setupPauseOnMinimize(embeddedMpvActive);
+    setupDownloadMenus();
+    setupDownloadMarks();
 
     if (embeddedMpvActive) {
         VolumePersistency.initMpv();

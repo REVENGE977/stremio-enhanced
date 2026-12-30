@@ -161,6 +161,7 @@ function loadControllersWithMockElectron(tempRoot) {
 
     const toClear = [
         path.join(distDir, "utils/DownloadLibrary.js"),
+        ...["Paths", "QueueFile", "Source", "Transfer", "Import"].map((m) => `controllers/downloads/download${m}.js`).map((m) => path.join(distDir, m)),
         path.join(distDir, "controllers/downloadController.js"),
         path.join(distDir, "controllers/preloadController.js"),
     ];

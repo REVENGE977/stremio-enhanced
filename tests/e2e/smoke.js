@@ -37,10 +37,10 @@ async function main() {
                         return { categories, toggles, selects, hasStale: Boolean(staleToggle || staleSelect) };
                     })()`,
                 });
-                return r.result && r.result.categories === 8 ? r.result : null;
+                return r.result && r.result.categories === 9 ? r.result : null;
             }, "Enhanced settings page with 8 categories", 15000);
 
-            assert.equal(info.categories, 8);
+            assert.equal(info.categories, 9);
             assert.ok(info.toggles >= 10, `Expected >=10 toggles, got ${info.toggles}`);
             assert.ok(info.selects >= 5, `Expected >=5 selects, got ${info.selects}`);
             assert.equal(info.hasStale, false, "Found stale Stremio CSS hashes inside #enhanced");

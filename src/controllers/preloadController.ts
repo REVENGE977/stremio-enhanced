@@ -4,9 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSyn
 import { basename, isAbsolute, join } from 'path';
 import { IPC_CHANNELS } from '../constants';
 import { getLogger } from '../utils/logger';
-import DownloadLibrary, { DownloadMeta } from '../utils/DownloadLibrary';
+import type { DownloadedParts, DownloadMeta, DownloadProgress, DownloadRequest, DownloadSource, LibraryItem } from '../interfaces/Downloads';
+import DownloadLibrary from '../utils/DownloadLibrary';
+import { isSameStream } from '../utils/StreamKey';
 import TrustedPaths from '../utils/TrustedPaths';
-import { downloadController, DownloadedParts, DownloadProgress, DownloadRequest, DownloadSource } from './downloadController';
+import { downloadController } from './downloadController';
 import {
     AutoPreloadMode,
     AutoPreloadPrefs,
@@ -176,7 +178,8 @@ class PreloadController {
     private ipcInitialized = false;
     private prefs: AutoPreloadPrefs = { ...DEFAULT_AUTO_PRELOAD_PREFS };
     private cacheEntries: PreloadCacheEntry[] = [];
-    private keepSourceHints = new Map<string, { sourceUrl: string | null; infoHash: string | null; fileIdx: number | null }>();
+    // Next episodes kept by auto-preload in this session. Their stream may have got a new link since then.
+    private keptVideoIds = new Set<string>();
     private seriesOriginMap = new Map<string, SeriesOriginHint>();
     private pendingJobs = new Map<string, PendingJobMeta>();
     private resolvingVideoIds = new Set<string>();
@@ -587,7 +590,19 @@ class PreloadController {
             candidateVideoIds.push(this.activeContext.videoId);
         }
 
-        // 1. Check Preload-only cache entries (when auto-preload is enabled)
+        // 1. The stream the user downloaded. Other streams of the same video are left alone.
+        const downloaded = DownloadLibrary.getByStreamUrlSync(requestedUrl);
+        if (downloaded) {
+            const epCode = formatEpisodeCode(downloaded.season ?? null, downloaded.episode ?? null);
+            return {
+                localUrl: downloaded.playUrl,
+                videoId: downloaded.videoId,
+                isPreloadOnly: false,
+                label: epCode ? `${downloaded.name} ${epCode}` : downloaded.name,
+            };
+        }
+
+        // 2. Check Preload-only cache entries (when auto-preload is enabled)
         if (this.prefs.enabled) {
             const matchedEntry =
                 this.findMatchingPreloadEntry(requestedUrl, torrentFromUrl, candidateVideoIds) ??
@@ -607,34 +622,11 @@ class PreloadController {
             }
         }
 
-        // 2. Check normal Downloads library (covers "Keep downloaded" mode and manually downloaded episodes)
+        // 3. Next episodes that auto-preload kept, also when Stremio picked another link for them
         if (this.prefs.enabled) {
-            // Check by URL/infoHash hint first
-            for (const [videoId, hint] of this.keepSourceHints.entries()) {
-                const urlMatches = Boolean(hint.sourceUrl && hint.sourceUrl === requestedUrl);
-                const torrentMatches = Boolean(
-                    torrentFromUrl &&
-                    hint.infoHash &&
-                    hint.infoHash === torrentFromUrl.infoHash &&
-                    hint.fileIdx === torrentFromUrl.fileIdx
-                );
-                if (urlMatches || torrentMatches) {
-                    const item = DownloadLibrary.getByVideoIdSync(videoId);
-                    if (item) {
-                        const epCode = formatEpisodeCode(item.season, item.episode);
-                        return {
-                            localUrl: item.playUrl,
-                            videoId: item.videoId,
-                            isPreloadOnly: false,
-                            label: epCode ? `${item.name} ${epCode}` : item.name,
-                        };
-                    }
-                }
-            }
-
-            // Check by hinted/active videoId (skip when user explicitly switched streams for this videoId)
+            // Skip when user explicitly switched streams for this videoId
             for (const vid of candidateVideoIds) {
-                if (this.shouldBypassVideoIdFallback(vid)) continue;
+                if (!this.keptVideoIds.has(vid) || this.shouldBypassVideoIdFallback(vid)) continue;
                 const item = DownloadLibrary.getByVideoIdSync(vid);
                 if (item) {
                     const epCode = formatEpisodeCode(item.season, item.episode);
@@ -1062,7 +1054,10 @@ class PreloadController {
     }
 
     private handleDownloadJobUpdate(progress: DownloadProgress): void {
-        if (!progress.isPreload) return;
+        if (!progress.isPreload) {
+            if (progress.state === 'completed' && progress.videoId) this.keptVideoIds.delete(progress.videoId);
+            return;
+        }
         const jobMeta = this.pendingJobs.get(progress.id);
         const resolvedMeta = jobMeta?.meta ?? progress.meta ?? null;
         const videoId = progress.videoId || resolvedMeta?.videoId || null;
@@ -1083,11 +1078,7 @@ class PreloadController {
                 if (this.lastPlayedLocalVideoId === videoId) {
                     this.lastPlayedLocalVideoId = null;
                 }
-                this.keepSourceHints.set(videoId, {
-                    sourceUrl: progress.sourceUrl || jobMeta?.sourceUrl || null,
-                    infoHash: resolvedInfoHash,
-                    fileIdx: resolvedFileIdx,
-                });
+                this.keptVideoIds.add(videoId);
             }
 
             if (progress.preloadMode === 'keep' && videoId && this.isCurrentlyPlayingVideo(videoId)) {
@@ -1290,8 +1281,7 @@ class PreloadController {
             return { started: false, status: 'already-ready' };
         }
 
-        const existingLib = await DownloadLibrary.getByVideoId(nextVideoId);
-        if (existingLib) {
+        const useDownloaded = (item: LibraryItem) => {
             this.updateStatus({
                 state: 'ready',
                 videoId: nextVideoId,
@@ -1302,13 +1292,16 @@ class PreloadController {
                 episodeTitle: req.nextVideo.title ?? null,
                 mode: 'keep',
                 progress: 100,
-                receivedBytes: existingLib.size,
-                totalBytes: existingLib.size,
+                receivedBytes: item.size,
+                totalBytes: item.size,
                 reason: null,
                 sourceLabel: 'Downloads library',
             });
             return { started: false, status: 'already-downloaded' };
-        }
+        };
+        // Other downloads only play for their own stream, which is checked once the next one is known
+        const kept = this.keptVideoIds.has(nextVideoId) ? await DownloadLibrary.getByVideoId(nextVideoId) : null;
+        if (kept) return useDownloaded(kept);
 
         // 2. Deduplicate against active/paused jobs or concurrent resolution
         const existingJob = downloadController.hasActiveJobForVideoId(nextVideoId);
@@ -1440,6 +1433,11 @@ class PreloadController {
                 return { started: false, status: 'disabled' };
             }
 
+            const { source } = resolved;
+            const downloaded = (await DownloadLibrary.listAll()).find((item) =>
+                item.videoId === nextVideoId && item.source && isSameStream(item.source, source));
+            if (downloaded) return useDownloaded(downloaded);
+
             const seconds = this.prefs.mode === 'keep' ? null : preloadAmountSeconds(this.prefs.amount);
             const durationSec = req.currentDurationSec ?? null;
 
@@ -1512,6 +1510,7 @@ class PreloadController {
             });
 
             const downloadReq: DownloadRequest = {
+                keepExisting: this.prefs.mode === 'keep', // the user may have downloaded another version
                 id: jobId,
                 name: displayName,
                 source: resolved.source,

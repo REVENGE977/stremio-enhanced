@@ -79,7 +79,7 @@ function loadControllers(t, userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 
     Module._load = function (request, ...args) {
         return request === "electron" ? electronMock : originalLoad.call(this, request, ...args);
     };
-    const modules = ["utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/preloadController.js"]
+    const modules = ["utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/preloadController.js", ...["Paths", "QueueFile", "Source", "Transfer", "Import"].map((m) => `controllers/downloads/download${m}.js`)]
         .map((file) => path.join(distDir, file));
     modules.forEach((file) => delete require.cache[file]);
     const [library, download, preload] = modules.map((file) => require(file));

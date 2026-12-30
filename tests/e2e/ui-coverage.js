@@ -36,7 +36,7 @@ async function main() {
             await api("POST", "/navigate", { hash: "#/settings/enhanced/player" });
             await waitFor(async () => {
                 const r = await api("POST", "/eval", {
-                    code: `document.querySelectorAll('#enhanced > .enhanced-category').length === 8`,
+                    code: `document.querySelectorAll('#enhanced > .enhanced-category').length === 9`,
                 });
                 return r.result === true;
             }, "initial Enhanced settings mount", 15000);
@@ -52,7 +52,7 @@ async function main() {
                         const pages = document.querySelectorAll('#enhanced').length;
                         const categories = document.querySelectorAll('#enhanced > .enhanced-category').length;
                         const navItems = document.querySelectorAll('[data-enhanced-item]').length;
-                        return pages === 1 && categories === 8 && navItems === 8
+                        return pages === 1 && categories === 9 && navItems === 9
                             ? { pages, categories, navItems }
                             : null;
                     })()`,

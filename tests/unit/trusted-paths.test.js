@@ -11,7 +11,7 @@ const distDir = path.resolve(__dirname, "../../dist");
 const { isStremioWebUrl } = require(path.join(distDir, "utils/stremioOrigin.js"));
 const { keepWindowOnStremio } = require(path.join(distDir, "utils/navigationGuard.js"));
 
-const RELOADED = ["utils/TrustedPaths.js", "utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/externalPlayerController.js"]
+const RELOADED = ["utils/TrustedPaths.js", "utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/externalPlayerController.js", ...["Paths", "QueueFile", "Source", "Transfer", "Import"].map((m) => `controllers/downloads/download${m}.js`)]
     .map((p) => path.join(distDir, p));
 
 function loadControllers(t, { queue } = {}) {

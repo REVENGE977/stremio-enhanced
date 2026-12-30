@@ -104,6 +104,7 @@ export const SETTINGS_STYLES = `
 #enhanced[data-show="themes"] > .enhanced-category:not([data-category="themes"]),
 #enhanced[data-show="plugins"] > .enhanced-category:not([data-category="plugins"]),
 #enhanced[data-show="marketplace"] > .enhanced-category:not([data-category="marketplace"]),
+#enhanced[data-show="downloads"] > .enhanced-category:not([data-category="downloads"]),
 #enhanced[data-show="player"] > .enhanced-category:not([data-category="player"]),
 #enhanced[data-show="controller"] > .enhanced-category:not([data-category="controller"]),
 #enhanced[data-show="general"] > .enhanced-category:not([data-category="general"]),
@@ -183,6 +184,59 @@ export const SETTINGS_STYLES = `
 }
 .enhanced-option-content .button:hover,
 .enhanced-button:hover { background: var(--accent-color, var(--primary-accent-color, #7b5bf5)); }
+
+.enhanced-download {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    padding: 0.9rem 1.1rem;
+    margin-bottom: 0.5rem;
+    border-radius: var(--border-radius, 0.75rem);
+    background: var(--surface-background-color, var(--overlay-color, rgba(255, 255, 255, 0.05)));
+}
+.enhanced-download-info { flex: 1 1 16rem; min-width: 0; }
+.enhanced-download-name {
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+.enhanced-download-version {
+    margin-top: 0.2rem;
+    color: var(--foreground-color-primary, var(--primary-foreground-color, #fff));
+    font-size: 0.85rem;
+    opacity: 0.8;
+    overflow-wrap: anywhere;
+}
+.enhanced-download-status {
+    margin-top: 0.25rem;
+    color: var(--foreground-color-secondary, rgba(255, 255, 255, 0.55));
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.enhanced-download-status.is-error { color: #ff8787; }
+.enhanced-download-bar {
+    height: 0.3rem;
+    margin-top: 0.6rem;
+    border-radius: 1rem;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+}
+.enhanced-download-bar > div {
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent-color, var(--primary-accent-color, #7b5bf5));
+    transition: width 0.4s linear;
+}
+.enhanced-download-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.enhanced-download-actions .enhanced-button.is-confirming { background: #c92a2a; }
+.enhanced-download-empty {
+    padding: 0.4rem 0.2rem;
+    color: var(--foreground-color-secondary, rgba(255, 255, 255, 0.55));
+    font-size: 0.9rem;
+}
 
 .enhanced-link {
     display: block;

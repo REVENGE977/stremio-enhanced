@@ -52,11 +52,12 @@ export const ICONS = {
     GENERAL: "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z",
     SERVER: "M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm-1 5h-2v-2h2v2zm-4 0h-2v-2h2v2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zm-1 5h-2V6h2v2zm-4 0h-2V6h2v2z",
     UPDATE: "M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z",
+    DOWNLOAD: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z",
     MAXIMIZE: "M3,3H21V21H3V3M5,5V19H19V5H5Z",
     RESTORE: "M4,8H8V4H20V16H16V20H4V8M16,8V14H18V6H10V8H16M6,12V18H14V12H6Z",
 } as const;
 
-// Address of the Enhanced settings pages (#/settings/enhanced/themes, /plugins, /marketplace, /player, /controller, /general, /server, /updates)
+// Address of the Enhanced settings pages (#/settings/enhanced/themes, /plugins, /marketplace, /downloads, /player, /controller, /general, /server, /updates)
 export const ENHANCED_ROUTE = '#/settings/enhanced';
 
 // LocalStorage keys
@@ -78,6 +79,7 @@ export const STORAGE_KEYS = {
     LIST_COLUMNS: 'enhanced_list_columns',
     LIST_WIDTH: 'enhanced_list_width',
     CONTROLLER_CONFIG: 'enhanced_controller_config',
+    DOWNLOAD_FOLDER: 'enhanced_download_folder',
 } as const;
 
 /**
@@ -130,6 +132,9 @@ export const IPC_CHANNELS = {
     ENQUEUE_DOWNLOADS: 'enqueue-downloads',
     GET_DOWNLOADS: 'get-downloads',
     RETRY_DOWNLOAD: 'retry-download',
+    PAUSE_DOWNLOAD: 'pause-download',
+    RESUME_DOWNLOAD: 'resume-download',
+    REMOVE_FAILED_DOWNLOAD: 'remove-failed-download',
     GET_ALL_DOWNLOADED: 'get-all-downloaded',
     SCAN_IMPORTABLE: 'scan-importable',
     IMPORT_DOWNLOADED: 'import-downloaded',

@@ -1,7 +1,6 @@
 import { ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../../constants';
-import type { DownloadMeta, LibraryItem } from '../../utils/DownloadLibrary';
-import type { DownloadProgress, DownloadRequest, ImportCandidate } from '../../controllers/downloadController';
+import type { DownloadMeta, DownloadProgress, DownloadRequest, ImportCandidate, LibraryItem } from '../../interfaces/Downloads';
 
 type ProgressCallback = (progress: DownloadProgress) => void;
 
@@ -14,6 +13,15 @@ export const downloadsAPI = {
     },
     retryDownload: (id: string): Promise<boolean> => {
         return ipcRenderer.invoke(IPC_CHANNELS.RETRY_DOWNLOAD, id);
+    },
+    pauseDownload: (id: string): Promise<boolean> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.PAUSE_DOWNLOAD, id);
+    },
+    resumeDownload: (id: string): Promise<boolean> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.RESUME_DOWNLOAD, id);
+    },
+    removeFailedDownload: (id: string): Promise<boolean> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.REMOVE_FAILED_DOWNLOAD, id);
     },
     getAllDownloaded: (): Promise<LibraryItem[]> => {
         return ipcRenderer.invoke(IPC_CHANNELS.GET_ALL_DOWNLOADED);
@@ -30,8 +38,9 @@ export const downloadsAPI = {
     getDownloaded: (metaId: string): Promise<LibraryItem[]> => {
         return ipcRenderer.invoke(IPC_CHANNELS.GET_DOWNLOADED, metaId);
     },
-    deleteDownloaded: (videoId: string): Promise<boolean> => {
-        return ipcRenderer.invoke(IPC_CHANNELS.DELETE_DOWNLOADED, videoId);
+    /** Several versions of a video can be downloaded. Without the token of one, the latest is deleted. */
+    deleteDownloaded: (videoId: string, token?: string | null): Promise<boolean> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.DELETE_DOWNLOADED, videoId, token);
     },
     getLibraryServerUrl: (): Promise<string> => {
         return ipcRenderer.invoke(IPC_CHANNELS.GET_LIBRARY_SERVER_URL);

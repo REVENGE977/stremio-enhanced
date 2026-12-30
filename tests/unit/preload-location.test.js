@@ -25,7 +25,7 @@ async function setup(t, prepare = () => {}) {
     Module._load = function (request, ...rest) {
         return request === "electron" ? electronMock : origLoad.call(this, request, ...rest);
     };
-    const mods = ["utils/TrustedPaths.js", "utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/preloadController.js"]
+    const mods = ["utils/TrustedPaths.js", "utils/DownloadLibrary.js", "controllers/downloadController.js", "controllers/preloadController.js", ...["Paths", "QueueFile", "Source", "Transfer", "Import"].map((m) => `controllers/downloads/download${m}.js`)]
         .map((m) => path.join(distDir, m));
     for (const m of mods) delete require.cache[m];
     const DownloadLibrary = require(mods[1]).default;

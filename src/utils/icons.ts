@@ -41,6 +41,12 @@ export function getServerIcon(): string {
         <path d="${ICONS.SERVER}" style="fill:currentcolor"></path></g></svg>`;
 }
 
+export function getDownloadIcon(): string {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="icon">
+        <g><path fill="none" d="M0 0h24v24H0z"></path>
+        <path d="${ICONS.DOWNLOAD}" style="fill:currentcolor"></path></g></svg>`;
+}
+
 export function getUpdateIcon(): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="icon">
         <g><path fill="none" d="M0 0h24v24H0z"></path>

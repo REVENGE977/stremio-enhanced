@@ -514,6 +514,11 @@ function handleStatusUpdate(status: PreloadStatusPayload): void {
     if (status.state === 'playing-local' && status.videoId) {
         if (notifiedLocalVideoId !== status.videoId) {
             notifiedLocalVideoId = status.videoId;
+            if (status.mode === 'keep') {
+                showPreloadToast('Playing From Your Downloads', 'Using the downloaded file instead of streaming', 'success', 3000);
+                lastOsdStateKey = stateKey;
+                return;
+            }
             const detail = epCode ? `${epCode} — local cache` : 'Playing from local cache';
             showPreloadToast('Preloaded Episode', detail, 'success', 3000);
         }
