@@ -520,3 +520,8 @@ This version was previewed as v1.3.3.
 - Fixed missing version info on the Client Updates page.
 
 **Note:** In-app updates start with this version. If you're on v1.3.2 or older, you'll need to install this one the usual way.
+
+## Unreleased
+
+### New
+- The Windows installer now lets you **choose where to install the app**, and whether to install it just for you or for everyone on the PC. In-app updates keep the folder you picked.

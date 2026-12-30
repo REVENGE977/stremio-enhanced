@@ -102,6 +102,10 @@
 				}
 			]
 		},
+		"nsis": {
+			"oneClick": false,
+			"allowToChangeInstallationDirectory": true
+		},
 		"mac": {
 			"target": "dmg",
 			"icon": "images/icon.icns",
