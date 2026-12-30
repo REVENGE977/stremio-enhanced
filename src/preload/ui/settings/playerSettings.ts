@@ -259,6 +259,43 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
 
     const initialPreload = getAutoPreloadPrefsState();
 
+    const preloadLocationOption = createOptionRow({
+        id: "autoPreloadLocationRow",
+        label: "Preload Location",
+        description: "Checking location...",
+        hidden: !(initialPreload.enabled && initialPreload.mode === "preload"),
+    });
+    const preloadLocationDesc = preloadLocationOption.querySelector<HTMLElement>(".enhanced-option-description")!;
+    preloadLocationDesc.style.overflowWrap = "anywhere";
+    const preloadLocationContent = document.createElement("div");
+    preloadLocationContent.className = CLASSES.CONTENT;
+    preloadLocationContent.style.flexWrap = "wrap";
+    preloadLocationContent.append(
+        createButton({
+            id: "choosePreloadLocationBtn",
+            label: "Change Folder",
+            title: "Choose where preloaded episodes are saved",
+            onClick: async () => {
+                const { prefs, error } = await preloadAPI.chooseLocation();
+                if (error) {
+                    void Helpers.createToast("preload-location-error", "Can't Use This Folder", error, "fail", 4000);
+                }
+                if (prefs) setAutoPreloadPrefsState(prefs);
+                refreshCacheLabel();
+            },
+        }),
+        createButton({
+            id: "resetPreloadLocationBtn",
+            label: "Reset to Default",
+            title: "Save preloaded episodes in the app's data folder",
+            onClick: async () => {
+                await updateAutoPreloadPrefs({ location: "" });
+                refreshCacheLabel();
+            },
+        })
+    );
+    preloadLocationOption.appendChild(preloadLocationContent);
+
     const preloadCacheOption = document.createElement("div");
     preloadCacheOption.id = "autoPreloadCacheRow";
     preloadCacheOption.className = CLASSES.OPTION;
@@ -271,7 +308,10 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
     `;
     const preloadCacheDesc = preloadCacheOption.querySelector<HTMLElement>("#autoPreloadCacheDesc")!;
     const refreshCacheLabel = () => {
-        preloadAPI.getCacheInfo().then(({ count, totalBytes }) => {
+        preloadAPI.getCacheInfo().then(({ count, totalBytes, folder, available }) => {
+            preloadLocationDesc.textContent = available
+                ? `Preloaded episodes are saved in ${folder}`
+                : `${folder} can't be used, so episodes won't be preloaded. Connect its drive, or choose the folder again.`;
             preloadCacheDesc.textContent = count === 0
                 ? "No episodes currently cached (auto-cleaned after watching)."
                 : `${count} ${count === 1 ? "episode" : "episodes"} cached (${formatBytes(totalBytes)}).`;
@@ -364,7 +404,9 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         }).row
     );
 
+    category.appendChild(preloadLocationOption);
     category.appendChild(preloadCacheOption);
+    syncAutoPreloadSettingsUI();
 
     preloadAPI.getPrefs().then((loaded) => {
         setAutoPreloadPrefsState(loaded);

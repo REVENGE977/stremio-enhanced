@@ -404,6 +404,8 @@ async function run(job: DownloadJob): Promise<void> {
 
     try {
         setState(job, "preparing");
+        // Creating the folder again when its drive is missing could fill another drive (e.g. an unmounted path on Linux)
+        if (job.isPreload && job.folder) baseFolder(job.folder);
         // Unfinished downloads saved by older versions may have a target that isn't allowed anymore
         if (job.target && !MEDIA_EXT.test(job.target)) job.target = null;
         if (job.target && !isFolderAllowed(dirname(job.target))) {

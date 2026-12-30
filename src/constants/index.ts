@@ -151,6 +151,7 @@ export const IPC_CHANNELS = {
     PRELOAD_MARK_WATCHED: 'preload-mark-watched',
     PRELOAD_CLEAR_CACHE: 'preload-clear-cache',
     PRELOAD_GET_CACHE_INFO: 'preload-get-cache-info',
+    PRELOAD_CHOOSE_LOCATION: 'preload-choose-location',
     CONTROLLER_SET_ENABLED: 'controller-set-enabled',
     CONTROLLER_GET_CONNECTED: 'controller-get-connected',
     CONTROLLER_EVENT: 'controller-event',

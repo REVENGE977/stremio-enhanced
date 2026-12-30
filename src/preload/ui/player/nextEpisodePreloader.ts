@@ -118,10 +118,13 @@ export function syncAutoPreloadSettingsUI(): void {
         if (row) row.style.display = prefs.enabled ? '' : 'none';
     }
 
-    const cacheRow = document.getElementById('autoPreloadCacheRow');
-    if (cacheRow) {
-        cacheRow.style.display = prefs.enabled && prefs.mode === 'preload' ? '' : 'none';
+    for (const id of ['autoPreloadLocationRow', 'autoPreloadCacheRow']) {
+        const row = document.getElementById(id);
+        if (row) row.style.display = prefs.enabled && prefs.mode === 'preload' ? '' : 'none';
     }
+
+    const resetLocationBtn = document.getElementById('resetPreloadLocationBtn');
+    if (resetLocationBtn) resetLocationBtn.style.display = prefs.location ? '' : 'none';
 }
 
 export function setAutoPreloadPrefsState(raw: unknown): void {
@@ -468,6 +471,9 @@ function maybeEvaluateProgress(force = false): void {
         };
         preloadAPI.triggerNext(payload).then((res) => {
             logger.info(`Preload trigger result for ${payload.nextVideo.id}: ${res?.status ?? 'unknown'}`);
+            if (res?.status === 'location-unavailable') {
+                showPreloadToast('Next Episode Not Preloaded', "Your preload location can't be used. Connect its drive, or choose it again in the settings.", 'fail', 5000);
+            }
         }).catch(() => {});
     }
 }
