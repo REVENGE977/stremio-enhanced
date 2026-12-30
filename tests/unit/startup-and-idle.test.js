@@ -95,3 +95,32 @@ test("The packaged app has what it reads at runtime, and not libmpv twice", () =
     }
     assert.ok(!build.files.some((pattern) => pattern.startsWith("**") || pattern.startsWith("resources")));
 });
+
+test("Setup alerts are attached to the main window, unless it can't be seen", async () => {
+    const calls = [];
+    const win = { visible: true, minimized: false, isVisible: () => win.visible, isMinimized: () => win.minimized };
+    const Helpers = requireWithElectronMock("utils/Helpers.js", {
+        BrowserWindow: { getAllWindows: () => [win] },
+        dialog: { showMessageBox: async (...args) => { calls.push(args); return { response: 2 }; } },
+    }).default;
+    const parentOfLastCall = () => (calls.at(-1).length === 2 ? calls.at(-1)[0] : null);
+
+    assert.equal(await Helpers.showSetupAlert("info", "Setup", "Text", ["Open Folder", "Download", "Close"], 2), 2);
+    assert.equal(parentOfLastCall(), win);
+    assert.equal(calls.at(-1)[1].cancelId, 2, "the X must not count as Download");
+
+    win.minimized = true;
+    await Helpers.showSetupAlert("info", "Setup", "Text", ["Yes", "No"]);
+    assert.equal(parentOfLastCall(), null);
+    assert.equal(calls.at(-1)[0].cancelId, 1);
+
+    win.minimized = false;
+    win.visible = false;
+    await Helpers.showSetupAlert("info", "Setup", "Text", ["OK"]);
+    assert.equal(parentOfLastCall(), null);
+    assert.equal(calls.at(-1)[0].cancelId, 0);
+
+    win.visible = true;
+    await Helpers.showAlert("info", "From a plugin", "Text", ["Yes", "No"]);
+    assert.equal(parentOfLastCall(), null, "other alerts must not lock the window");
+});

@@ -709,6 +709,7 @@ test("a server.js of unknown version prompts once per server version, not on eve
     const electron = {
         app: { getPath: () => configDir },
         shell: {},
+        BrowserWindow: { getAllWindows: () => [] },
         dialog: { showMessageBox: async (options) => { prompts.push(options.message); return { response: 1 }; } },
     };
     const originalLoad = Module._load;

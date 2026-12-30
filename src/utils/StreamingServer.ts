@@ -659,7 +659,7 @@ class StreamingServer {
                     ? `The app can't tell which version of the Stremio local server (server.js) you have. The latest is ${latestVersion}. Do you want to see how to update it yourself?`
                     : `A new version of the Stremio local server (${latestVersion}) is available. Do you want to see how to update it yourself?`;
 
-            const response = await Helpers.showAlert(
+            const response = await Helpers.showSetupAlert(
                 "question",
                 "Server Update",
                 promptMessage,

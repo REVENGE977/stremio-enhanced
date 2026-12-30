@@ -339,7 +339,7 @@ async function useStremioService() {
         logger.info("Found installation of Stremio Service.");
         await StremioService.start();
     } else {
-        const result = await Helpers.showAlert(
+        const result = await Helpers.showSetupAlert(
             "warning",
             "Stremio Service not found",
             `Stremio Service is required for streaming features. Do you want to download it now? ${process.platform == "linux" ? "This will install the service via Flatpak (if available)." : ""}`,
@@ -474,7 +474,7 @@ async function startStreamingServer() {
 
 // Handle the choice of streaming server on Windows. This is only used for Windows. macOS and Linux will always use server.js to avoid problems.
 async function chooseStreamingServer() {
-    const result = await Helpers.showAlert(
+    const result = await Helpers.showSetupAlert(
         "info",
         "Stremio Streaming Server",
         "Stremio Enhanced requires a Stremio Streaming Server for playback to function properly. You can either use the Stremio Service or set up a local streaming server manually.\nThis is a one-time setup. The option you choose will be saved for future app launches.\n\n" +
@@ -505,7 +505,7 @@ async function checkForServerJsUpdate() {
     const serverDir = StreamingServer.getStreamingServerDir();
     const downloadUrl = StreamingServer.latestServerJsUrl || SERVER_JS_URL;
     while (true) {
-        const result = await Helpers.showAlert(
+        const result = await Helpers.showSetupAlert(
             "info",
             "Update Streaming Server",
             `To update the streaming server, download the new server.js and replace the existing file:\n\n` +
@@ -513,7 +513,8 @@ async function checkForServerJsUpdate() {
             `2. Right click the page, select "Save As", and save it as "server.js".\n\n` +
             `3. Replace the file in:\n${serverDir}\n\n` +
             `Click "Done" once replaced, or "Skip for now" to continue with your current server.js.`,
-            ["Open Folder", "Download", "Done", "Skip for now"]
+            ["Open Folder", "Download", "Done", "Skip for now"],
+            3 // Closing it skips the update
         );
         if (result === 0) {
             StreamingServer.openStreamingServerDir();
@@ -551,7 +552,7 @@ async function useServerJS() {
 
         let serverJsFound = false;
         while (!serverJsFound) {
-            const result = await Helpers.showAlert(
+            const result = await Helpers.showSetupAlert(
                 "info",
                 "Streaming Server Setup Required",
                 `To enable video playback, you need to download the Stremio streaming server file (server.js).\n\n` +
@@ -559,7 +560,8 @@ async function useServerJS() {
                 `2. Right click the page and select "Save As" and save it as "server.js".\n\n` +
                 `3. Place it in:\n${serverDir}\n\n` +
                 `Click "Open Folder" to open the destination folder, or "Download" to open the download link in your browser. Click "Close" when you have placed the file in the correct location and FFmpeg will be downloaded automatically if needed.`,
-                ["Open Folder", "Download", "Close"]
+                ["Open Folder", "Download", "Close"],
+                2 // Closing it is the same as "Close"
             );
 
             if (result === 0) {
@@ -573,15 +575,15 @@ async function useServerJS() {
                     const retryStatus = await StreamingServer.ensureStreamingServerFiles();
                     if (retryStatus === "ready") {
                         logger.info("Launching local streaming server.");
-                        await Helpers.showAlert("info", "Streaming Server Setup Complete", "The streaming server has been set up successfully and will now start. You may need to reload the streaming server from the settings.", ["OK"]);
+                        await Helpers.showSetupAlert("info", "Streaming Server Setup Complete", "The streaming server has been set up successfully and will now start. You may need to reload the streaming server from the settings.", ["OK"]);
                         StreamingServer.start();
                     } else {
                         logger.info("FFmpeg not available after server.js setup. Falling back to Stremio Service...");
-                        await Helpers.showAlert("error", "Failed to download FFmpeg", "Failed to automatically download FFmpeg. FFmpeg is required for the streaming server to function properly. The app will now use Stremio Service for streaming instead for this instance.", ["OK"]);
+                        await Helpers.showSetupAlert("error", "Failed to download FFmpeg", "Failed to automatically download FFmpeg. FFmpeg is required for the streaming server to function properly. The app will now use Stremio Service for streaming instead for this instance.", ["OK"]);
                         await useStremioService();
                     }
                 } else {
-                    const warnResult = await Helpers.showAlert(
+                    const warnResult = await Helpers.showSetupAlert(
                         "warning",
                         "File Not Found",
                         `server.js was not found in:\n${serverDir}\n\nPlease download the file and place it in the correct location. Do you want to try again or fallback to Stremio Service?`,
