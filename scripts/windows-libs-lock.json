@@ -1,0 +1,34 @@
+{
+	"mirror": {
+		"repo": "REVENGE977/electron-libmpv",
+		"tag": "windows-libs"
+	},
+	"libmpv": {
+		"repo": "zhongfly/mpv-winbuild",
+		"tag": "2026-12-29-58b912f0c0",
+		"assets": {
+			"x64": {
+				"name": "mpv-dev-x86_64-20261229-git-58b912f0c0.7z",
+				"sha256": "384f8bd47acfa4da96d6c2a0916c96611d1976ad312c915a14b32aaab9810a7a"
+			},
+			"arm64": {
+				"name": "mpv-dev-aarch64-20261229-git-58b912f0c0.7z",
+				"sha256": "7da7253c490ce95e1799ad34cdcee8fa7b3a05edc577348c648ede713125009b"
+			}
+		}
+	},
+	"angle": {
+		"repo": "mmozeiko/build-angle",
+		"tag": "2026-12-27",
+		"assets": {
+			"x64": {
+				"name": "angle-x64-2026-12-27.zip",
+				"sha256": "39cbac3d0001759766b65395ca294207f04548c400eb6a142d1373f823ee7eed"
+			},
+			"arm64": {
+				"name": "angle-arm64-2026-12-27.zip",
+				"sha256": "8b251703939549123be8b063e0727a5fd87e6c3aa1230565a8cc17ae2e4d15e4"
+			}
+		}
+	}
+}

@@ -24,7 +24,13 @@ import {
     syncAutoPreloadSettingsUI,
     updateAutoPreloadPrefs,
 } from "../player/nextEpisodePreloader";
-import { PRELOAD_TRIGGER_OPTIONS, parseAutoPreloadMode } from "../../../utils/NextEpisodeMatcher";
+import {
+    DEFAULT_AUTO_PRELOAD_PREFS,
+    PRELOAD_AMOUNT_OPTIONS,
+    PRELOAD_TRIGGER_OPTIONS,
+    parseAutoPreloadMode,
+    parsePreloadAmount,
+} from "../../../utils/NextEpisodeMatcher";
 import {
     createButton,
     createOptionRow,
@@ -307,7 +313,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         createToggleOption({
             id: "autoPreloadToggle",
             label: "Auto-Preload Next Episode",
-            description: "Quietly download the next series episode in the background so advancing plays immediately with zero buffering. Automatically pauses if active playback starts buffering.",
+            description: "Quietly download the next series episode, or just its start, in the background so it plays right away. Automatically pauses if active playback starts buffering.",
             checked: initialPreload.enabled,
             onChange: (next) => {
                 void updateAutoPreloadPrefs({ enabled: next }).then(() => refreshCacheLabel());
@@ -330,6 +336,22 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
             ],
             onChange: (val) => {
                 void updateAutoPreloadPrefs({ mode: parseAutoPreloadMode(val) }).then(() => refreshCacheLabel());
+            },
+        }).row
+    );
+
+    category.appendChild(
+        createSelectOption({
+            id: "autoPreloadAmountSelect",
+            rowId: "autoPreloadAmountRow",
+            label: "Amount to Preload",
+            description: "Less uses less data and disk space: the episode still starts right away and the rest loads while you watch. More gives slow connections and torrents extra time. The amounts are estimates.",
+            value: initialPreload.amount,
+            minWidth: "190px",
+            hidden: !initialPreload.enabled || initialPreload.mode !== "preload",
+            options: PRELOAD_AMOUNT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label })),
+            onChange: (val) => {
+                void updateAutoPreloadPrefs({ amount: parsePreloadAmount(val) ?? DEFAULT_AUTO_PRELOAD_PREFS.amount });
             },
         }).row
     );

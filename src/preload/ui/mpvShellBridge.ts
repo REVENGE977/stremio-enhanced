@@ -9,6 +9,7 @@ import {
 } from '../../utils/mpvSecurity';
 
 const CANVAS_ID = 'stremio-mpv-canvas';
+const CANVAS_RELEASE_DELAY_MS = 30_000;
 
 interface SoftwareFramePayload {
     width: number;
@@ -53,6 +54,7 @@ let lastSentHdr: boolean | null = null;
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 let activeStream = false;
 let canvasVisible = false;
+let canvasReleaseTimer: ReturnType<typeof setTimeout> | null = null;
 
 function getPlatformIpcKey(): string {
     if (process.platform === 'win32') return 'WIN';
@@ -122,6 +124,18 @@ export function updateCanvasVisibility(): void {
     if (!show && wasVisible) {
         clearCanvas();
     }
+    scheduleCanvasRelease();
+}
+
+/** Frees the window-sized canvas after playback, if nothing else is played soon. */
+function scheduleCanvasRelease(): void {
+    if (canvasReleaseTimer) clearTimeout(canvasReleaseTimer);
+    canvasReleaseTimer = null;
+    if (canvasVisible || (!ctx2d && !gpuState)) return;
+    canvasReleaseTimer = setTimeout(() => {
+        canvasReleaseTimer = null;
+        if (!canvasVisible && (ctx2d || gpuState)) recreateCanvas();
+    }, CANVAS_RELEASE_DELAY_MS);
 }
 
 function ensureCanvas(): HTMLCanvasElement | null {

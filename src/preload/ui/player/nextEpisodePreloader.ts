@@ -97,6 +97,15 @@ export function syncAutoPreloadSettingsUI(): void {
         modeSelect.value = prefs.mode;
     }
 
+    const amountSelect = document.getElementById('autoPreloadAmountSelect') as HTMLSelectElement | null;
+    if (amountSelect && amountSelect.value !== prefs.amount) {
+        amountSelect.value = prefs.amount;
+    }
+    const amountRow = document.getElementById('autoPreloadAmountRow');
+    if (amountRow) {
+        amountRow.style.display = prefs.enabled && prefs.mode === 'preload' ? '' : 'none';
+    }
+
     const triggerSelect = document.getElementById('autoPreloadTriggerSelect') as HTMLSelectElement | null;
     if (triggerSelect && triggerSelect.value !== prefs.trigger) {
         triggerSelect.value = prefs.trigger;
@@ -458,6 +467,7 @@ function maybeEvaluateProgress(force = false): void {
             currentVideoId: currentVid || '',
             currentSeason: activeContext.currentSeason,
             currentEpisode: activeContext.currentEpisode,
+            currentDurationSec: durationSec,
             currentPlaybackUrl: activePath || null,
             currentStream: activeContext.currentStream,
             addonTransportUrl: activeContext.addonTransportUrl,
@@ -487,7 +497,8 @@ function handleStatusUpdate(status: PreloadStatusPayload): void {
                 const detail = status.seriesName && epCode
                     ? `${status.seriesName} ${epCode}`
                     : epLabel;
-                showPreloadToast('Next Episode Ready', `${detail} — instant playback`, 'success', 4000);
+                const text = status.isPartial ? `${detail} will start right away` : `${detail} — instant playback`;
+                showPreloadToast('Next Episode Ready', text, 'success', 4000);
             }
         }
         lastOsdStateKey = stateKey;

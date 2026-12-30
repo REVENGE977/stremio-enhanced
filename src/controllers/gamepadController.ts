@@ -430,6 +430,7 @@ function openSdlDevice(device: any, kind: "controller" | "joystick"): void {
             instance.on("close", onClose);
         }
 
+        updateSdlPollRate();
         logger.info(`Opened ${kind}: "${name}" (${key}, glyphs=${glyphStyle})`);
         sendEventToRenderer({ type: "connected", controller: info });
         emitDeviceState(entry, true);
@@ -458,6 +459,7 @@ function closeOpenedDevice(key: string, callClose = true): void {
 
     logger.info(`Closed controller: "${entry.info.name}" (${key})`);
     sendEventToRenderer({ type: "disconnected", id: key });
+    updateSdlPollRate();
 }
 
 function closeAllDevices(): void {
@@ -583,6 +585,33 @@ function attachSdlListeners(): void {
     sdlModule.joystick.on("deviceRemove", onJoystickRemoved);
 }
 
+function detachSdlListeners(): void {
+    if (!listenersAttached || !sdlModule) return;
+    listenersAttached = false;
+
+    sdlModule.controller.off("deviceAdd", onControllerAdded);
+    sdlModule.controller.off("deviceRemove", onControllerRemoved);
+    sdlModule.joystick.off("deviceAdd", onJoystickAdded);
+    sdlModule.joystick.off("deviceRemove", onJoystickRemoved);
+}
+
+/**
+ * @kmamal/sdl polls about 1000 times a second as soon as anything listens for events, even with no controller
+ * connected. Once a second is enough to notice one being plugged in.
+ */
+function updateSdlPollRate(): void {
+    if (!sdlModule) return;
+    try {
+        const globalsPath = path.join(path.dirname(require.resolve("@kmamal/sdl")), "globals.js");
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { events } = require(globalsPath);
+        if (enabled && openedDevices.size > 0) events.switchToPollingFast();
+        else events.switchToPollingSlow();
+    } catch (err) {
+        logger.warn(`Could not change the controller poll rate: ${err}`);
+    }
+}
+
 function scanAndOpenExistingDevices(): void {
     if (!sdlModule || !enabled) return;
 
@@ -618,11 +647,14 @@ function setEnabled(nextEnabled: boolean): { ok: boolean; error?: string } {
         enabled = true;
         attachSdlListeners();
         scanAndOpenExistingDevices();
+        updateSdlPollRate();
         logger.info("Enhanced Controller Support enabled (SDL2 host active).");
         return { ok: true };
     } else {
         enabled = false;
         closeAllDevices();
+        detachSdlListeners();
+        updateSdlPollRate();
         logger.info("Enhanced Controller Support disabled (SDL2 host stopped).");
         return { ok: true };
     }

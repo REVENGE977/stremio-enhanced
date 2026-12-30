@@ -1,10 +1,11 @@
+import { ipcRenderer } from "electron";
 import { readdirSync, existsSync } from "fs";
 import { isAbsolute, relative, resolve } from "path";
 import { pathToFileURL } from "url";
 import properties from "../../core/Properties";
 import Helpers from "../../utils/Helpers";
 import logger from "../../utils/logger";
-import { STORAGE_KEYS, FILE_EXTENSIONS, TIMEOUTS } from "../../constants";
+import { IPC_CHANNELS, STORAGE_KEYS, FILE_EXTENSIONS, TIMEOUTS } from "../../constants";
 import { modController } from "../ui/mod/modController";
 
 export function initializeUserSettings(): void {
@@ -23,11 +24,41 @@ export function initializeUserSettings(): void {
     }
 }
 
-export function reloadServer(): void {
-    setTimeout(() => {
-        Helpers._eval(`core.dispatch({ action: 'StreamingServer', args: { action: 'Reload' } });`);
-        logger.info("Stremio streaming server reloaded.");
-    }, TIMEOUTS.SERVER_RELOAD_DELAY);
+function dispatchServerReload(): void {
+    void Helpers._eval(`core.dispatch({ action: 'StreamingServer', args: { action: 'Reload' } });`);
+    logger.info("Stremio streaming server reloaded.");
+}
+
+/** Makes Stremio reconnect to the streaming server, once the server is up. */
+export async function reloadServer(): Promise<void> {
+    await ipcRenderer.invoke(IPC_CHANNELS.SERVER_WAIT_ONLINE, TIMEOUTS.SERVER_RELOAD_WAIT).catch(() => false);
+    dispatchServerReload();
+}
+
+/** Waits for Stremio to finish asking the streaming server for its settings: "Ready", "Err", or null if it didn't. */
+async function waitForServerState(timeoutMs: number): Promise<string | null> {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+        const state = await Helpers._eval(`
+            (async () => {
+                const server = await core.getState('streaming_server');
+                return (server && server.settings && server.settings.type) || null;
+            })()
+        `, timeoutMs).catch(() => null);
+        if (state === "Ready" || state === "Err") return state;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return null;
+}
+
+/**
+ * Stremio asks for the streaming server once, when the page loads. If the server is still starting then, Stremio
+ * needs to ask again. It must not be asked when it's already connected: that restarts a video that's playing.
+ */
+export async function connectServerOnStartup(): Promise<void> {
+    if (await waitForServerState(10_000) === "Ready") return;
+    if (!await ipcRenderer.invoke(IPC_CHANNELS.SERVER_WAIT_ONLINE, TIMEOUTS.SERVER_STARTUP_WAIT).catch(() => false)) return;
+    if (await waitForServerState(3000) !== "Ready") dispatchServerReload();
 }
 
 export function applyUserTheme(): void {

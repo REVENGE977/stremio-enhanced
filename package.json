@@ -16,6 +16,7 @@
 		"test:e2e:features": "node tests/e2e/features-risks.js",
 		"dev": "node -e \"console.clear()\" && npm run dist && npx electron --log-level=3 . --devtools",
 		"bundle:libmpv": "node ./scripts/bundle-libmpv.js",
+		"update:windows-libs": "node ./scripts/bundle-libmpv.js --update-lock",
 		"build": "npm run dist && npm run bundle:libmpv && electron-builder",
 		"build:linux:x64": "npm run dist && node ./scripts/bundle-libmpv.js --platform linux --arch x64 && electron-builder --linux --x64",
 		"build:linux:arm64": "npm run dist && node ./scripts/bundle-libmpv.js --platform linux --arch arm64 && electron-builder --linux --arm64",
@@ -48,8 +49,7 @@
 		"electron-libmpv": "github:REVENGE977/electron-libmpv",
 		"marked": "^15.0.7",
 		"p-limit": "^7.2.0",
-		"unzipper": "^0.12.3",
-		"winston": "^3.11.0"
+		"unzipper": "^0.12.3"
 	},
 	"overrides": {
 		"node-gyp": "^12.1.0",
@@ -70,6 +70,13 @@
 		"productName": "Stremio Enhanced",
 		"asar": true,
 		"npmRebuild": false,
+		"files": [
+			"dist/**/*",
+			"images/icon.*",
+			"version",
+			"LICENSE.md",
+			"!**/*.map"
+		],
 		"icon": "images/icon",
 		"directories": {
 			"output": "release-builds"

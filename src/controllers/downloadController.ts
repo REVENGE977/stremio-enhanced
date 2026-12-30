@@ -7,6 +7,8 @@ import { pipeline } from "stream/promises";
 import { getLogger } from "../utils/logger";
 import { IPC_CHANNELS } from "../constants";
 import DownloadLibrary, { DownloadMeta } from "../utils/DownloadLibrary";
+import { computePartialPreloadBytes } from "../utils/NextEpisodeMatcher";
+import { findTailStart, parseTotalSize } from "../utils/PartialMedia";
 
 const logger = getLogger("DownloadController");
 
@@ -33,6 +35,17 @@ export interface DownloadRequest {
     preloadMode?: "preload" | "keep";
     skipLibraryAdd?: boolean;
     minFreeHeadroomBytes?: number;
+    /** Only download about this much of the start. For preloads that aren't kept. */
+    partial?: { seconds: number; durationSec: number | null } | null;
+}
+
+/** The parts of a video that are on disk. */
+export interface DownloadedParts {
+    fullSize: number;
+    headPath: string;
+    headBytes: number;
+    tailPath: string | null;
+    tailStart: number | null;
 }
 
 interface DownloadJob extends DownloadRequest {
@@ -44,6 +57,9 @@ interface DownloadJob extends DownloadRequest {
     target?: string | null;      // resolved file path, with extension
     sessionResolved?: boolean;   // non-persisted: ensures torrent /create runs once per session after restart
     rangeRestartCount?: number;  // non-persisted: guards against infinite non-Range 200 OK restart loops
+    fullSize?: number | null;    // non-persisted: size of the whole file, once the server told it
+    canSeek?: boolean;           // non-persisted: whether the server can send any part of the file
+    parts?: DownloadedParts;     // non-persisted: set when a partial download is finished
 }
 
 export interface DownloadProgress {
@@ -63,9 +79,12 @@ export interface DownloadProgress {
     infoHash?: string | null;
     fileIdx?: number | null;
     meta?: DownloadMeta | null;
+    parts?: DownloadedParts;
 }
 
 const PROGRESS_INTERVAL_MS = 500;
+// With less than this, playing from the network right away is about as fast.
+const MIN_PLAYABLE_PART_BYTES = 4 * 1024 * 1024;
 const CONCURRENCY = 2;
 const SERVER_WAIT_MS = 120_000;
 const SERVER_RETRY_MS = 3_000;
@@ -77,6 +96,8 @@ const NON_MEDIA_CONTENT_TYPE_RE = /^(?:text\/(?:html|plain|xml)|application\/(?:
 const jobs = new Map<string, DownloadJob>();
 const controllers = new Map<string, AbortController>();
 const pausingIds = new Set<string>();
+// Jobs that are stopped because the player uses what they downloaded so far, so that has to stay on disk.
+const takenOverIds = new Set<string>();
 const jobUpdateListeners = new Set<(progress: DownloadProgress) => void>();
 let preloadPaused = false;
 let shouldRestorePreloadOnlyJobs = true;
@@ -167,8 +188,8 @@ function queueFile(): string {
 function persist(): void {
     const unfinished = [...jobs.values()]
         .filter(j => ACTIVE_OR_PAUSED.includes(j.state))
-        .map(({ id, name, source, relativePath, folder, serverUrl, meta, isPreload, preloadMode, skipLibraryAdd, url, target }) =>
-            ({ id, name, source, relativePath, folder, serverUrl, meta, isPreload, preloadMode, skipLibraryAdd, url, target }));
+        .map(({ id, name, source, relativePath, folder, serverUrl, meta, isPreload, preloadMode, skipLibraryAdd, partial, url, target }) =>
+            ({ id, name, source, relativePath, folder, serverUrl, meta, isPreload, preloadMode, skipLibraryAdd, partial, url, target }));
     try {
         writeFileSync(queueFile(), JSON.stringify(unfinished, null, 2));
     } catch (err) {
@@ -224,7 +245,7 @@ function progressOf(job: DownloadJob): DownloadProgress {
         state: job.state,
         received: job.received,
         total: job.total,
-        path: job.target ?? null,
+        path: job.parts?.headPath ?? job.target ?? null,
         error: job.error,
         metaId: job.meta?.metaId ?? null,
         season: job.meta?.season ?? null,
@@ -235,6 +256,7 @@ function progressOf(job: DownloadJob): DownloadProgress {
         infoHash: job.source?.infoHash ? job.source.infoHash.trim().toLowerCase() : null,
         fileIdx: typeof job.source?.fileIdx === "number" ? job.source.fileIdx : null,
         meta: job.meta ?? null,
+        parts: job.parts,
     };
 }
 
@@ -341,6 +363,48 @@ async function resolveSource(job: DownloadJob, signal: AbortSignal): Promise<{ u
     return { url: `${server}${hash}/${fileIdx}`, ext };
 }
 
+/** Passes on the first `limit` bytes, and counts every byte as received. */
+function countUpTo(job: DownloadJob, limit: number) {
+    return async function* (source: AsyncIterable<Buffer>) {
+        let remaining = limit;
+        for await (const data of source) {
+            const chunk = data.subarray(0, remaining);
+            remaining -= chunk.length;
+            job.received += chunk.length;
+            yield chunk;
+            if (remaining <= 0) return;
+        }
+    };
+}
+
+/** Downloads the last part of a video if players need it before they can start. Returns null if there's none. */
+async function downloadTail(
+    job: DownloadJob,
+    headPath: string,
+    headBytes: number,
+    fullSize: number,
+    path: string,
+    signal: AbortSignal
+): Promise<number | null> {
+    const tailStart = findTailStart(headPath, headBytes, fullSize);
+    if (tailStart === null) return null;
+    try {
+        const res = await fetch(job.url!, { signal, headers: { Range: `bytes=${tailStart}-` } });
+        if (res.status !== 206 || !res.body) {
+            void res.body?.cancel().catch(() => {});
+            throw new Error(`HTTP ${res.status}`);
+        }
+        await pipeline(Readable.fromWeb(res.body as any), createWriteStream(path));
+        if (statSync(path).size !== fullSize - tailStart) throw new Error("incomplete response");
+        return tailStart;
+    } catch (err) {
+        if (signal.aborted) throw err;
+        // Not needed: the player gets it from the network then
+        logger.warn(`Could not preload the end of ${job.id}: ${(err as Error).message}`);
+        return null;
+    }
+}
+
 /**
  * Downloads one job. A partial `.part` file from an earlier attempt (also from before an app
  * restart) is resumed with a Range request when the server supports it.
@@ -369,9 +433,11 @@ async function run(job: DownloadJob): Promise<void> {
             try { resumeFrom = statSync(partPath).size; } catch { resumeFrom = 0; }
         }
 
+        // Asking for a range, even if it's all of it, also tells whether the server supports them.
+        const asksForRange = resumeFrom > 0 || isPreloadOnlyJob(job);
         let res = await fetch(job.url, {
             signal: controller.signal,
-            headers: resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {},
+            headers: asksForRange ? { Range: `bytes=${resumeFrom}-` } : {},
         });
         if (res.status === 416 && resumeFrom > 0) {
             const contentRange = res.headers.get("content-range") || "";
@@ -415,6 +481,20 @@ async function run(job: DownloadJob): Promise<void> {
             logger.warn(`Server ignored Range header for ${job.id} (200 OK); restarting from byte 0 (attempt ${job.rangeRestartCount})`);
         }
         const length = Number(res.headers.get("content-length")) || 0;
+        const received = resumed ? resumeFrom : 0;
+        job.fullSize = parseTotalSize(res.headers.get("content-range")) ?? (length ? length + received : null);
+        job.canSeek = res.status === 206 || /bytes/i.test(res.headers.get("accept-ranges") || "");
+
+        let headBytes: number | null = null;
+        if (job.partial && isPreloadOnlyJob(job)) {
+            if (!job.fullSize || !job.canSeek) {
+                try { await res.body.cancel(); } catch { /* ignore */ }
+                throw new Error("This source can only be preloaded in full");
+            }
+            headBytes = computePartialPreloadBytes(job.fullSize, job.partial.seconds, job.partial.durationSec);
+        }
+        const bytesToGet = headBytes === null ? length : Math.max(headBytes - received, 0);
+
         if (job.isPreload && length > 0) {
             const headroom = typeof job.minFreeHeadroomBytes === "number" && job.minFreeHeadroomBytes >= 0
                 ? job.minFreeHeadroomBytes
@@ -422,9 +502,9 @@ async function run(job: DownloadJob): Promise<void> {
             try {
                 const stats = statfsSync(dirname(target));
                 const freeBytes = stats.bavail * stats.bsize;
-                if (freeBytes < length + headroom) {
+                if (freeBytes < bytesToGet + headroom) {
                     try { await res.body.cancel(); } catch { /* ignore */ }
-                    throw new Error(`Insufficient disk space for preload (${Math.round(length / 1048576)} MiB needed)`);
+                    throw new Error(`Insufficient disk space for preload (${Math.round(bytesToGet / 1048576)} MiB needed)`);
                 }
             } catch (spaceErr) {
                 if (spaceErr instanceof Error && spaceErr.message.startsWith("Insufficient disk space")) {
@@ -432,17 +512,44 @@ async function run(job: DownloadJob): Promise<void> {
                 }
             }
         }
-        job.received = resumed ? resumeFrom : 0;
-        job.total = length ? length + job.received : null;
+        job.received = received;
+        job.total = headBytes ?? (length ? length + received : null);
         if (resumed) logger.info(`Resuming ${job.id} from ${resumeFrom} bytes`);
 
         setState(job, "progressing");
         timer = setInterval(() => send(job), PROGRESS_INTERVAL_MS);
 
-        const body = Readable.fromWeb(res.body as any);
-        body.on("data", (chunk: Buffer) => { job.received += chunk.length; });
-        await pipeline(body, createWriteStream(partPath, { flags: resumed ? "a" : "w" }));
+        if (headBytes !== null && bytesToGet === 0) {
+            try { await res.body.cancel(); } catch { /* ignore */ }
+        } else {
+            await pipeline(
+                Readable.fromWeb(res.body as any),
+                countUpTo(job, headBytes === null ? Infinity : bytesToGet),
+                createWriteStream(partPath, { flags: resumed ? "a" : "w" })
+            );
+        }
 
+        if (headBytes !== null) {
+            const downloaded = statSync(partPath).size;
+            if (downloaded < headBytes) throw new Error("The connection closed early");
+            const tailPath = `${target}.tail`;
+            const tailStart = await downloadTail(job, partPath, downloaded, job.fullSize!, tailPath, controller.signal);
+            controller.signal.throwIfAborted();
+            const headPath = `${target}.head`;
+            renameSync(partPath, headPath);
+            job.parts = {
+                fullSize: job.fullSize!,
+                headPath,
+                headBytes: downloaded,
+                tailPath: tailStart === null ? null : tailPath,
+                tailStart,
+            };
+            logger.info(`Preloaded the first ${Math.round(downloaded / 1048576)} MiB of ${job.id}`);
+            setState(job, "completed");
+            return;
+        }
+
+        controller.signal.throwIfAborted();
         renameSync(partPath, target);
         savedFiles.add(target);
         if (!job.skipLibraryAdd && job.meta?.videoId && job.meta.metaId) DownloadLibrary.add(job.meta, target);
@@ -450,7 +557,9 @@ async function run(job: DownloadJob): Promise<void> {
         setState(job, "completed");
     } catch (err) {
         if (controller.signal.aborted) {
-            if (pausingIds.delete(job.id)) {
+            if (takenOverIds.delete(job.id)) {
+                setState(job, "cancelled");
+            } else if (pausingIds.delete(job.id)) {
                 if (preloadPaused) {
                     // Keep partial `.part` file intact so Range resume picks up cleanly after buffering clears.
                     logger.info(`Paused download ${job.id} at ${job.received} bytes`);
@@ -617,6 +726,30 @@ function cancel(id: string): boolean {
     return true;
 }
 
+/**
+ * Stops a preload that's still running and returns what it downloaded so far, for the player to start with.
+ * Returns null, and changes nothing, if that isn't enough or if the rest can't be loaded separately.
+ */
+function takeOverPreload(id: string): DownloadedParts | null {
+    const job = jobs.get(id);
+    if (!job || !isPreloadOnlyJob(job) || !ACTIVE_OR_PAUSED.includes(job.state)) return null;
+    if (!job.target || !job.fullSize || !job.canSeek) return null;
+    const headPath = `${job.target}.part`;
+    let headBytes = 0;
+    try { headBytes = statSync(headPath).size; } catch { /* not started yet */ }
+    if (headBytes < MIN_PLAYABLE_PART_BYTES) return null;
+
+    const controller = controllers.get(id);
+    if (controller) {
+        pausingIds.delete(id);
+        takenOverIds.add(id);
+        controller.abort();
+    } else {
+        setState(job, "cancelled");
+    }
+    return { fullSize: job.fullSize, headPath, headBytes, tailPath: null, tailStart: null };
+}
+
 function pausePreloadDownloads(): void {
     preloadPaused = true;
     for (const job of jobs.values()) {
@@ -673,6 +806,7 @@ function getActivePartPaths(): Set<string> {
     for (const job of jobs.values()) {
         if (ACTIVE_OR_PAUSED.includes(job.state) && job.target) {
             out.add(`${job.target}.part`);
+            out.add(`${job.target}.tail`);
         }
     }
     return out;
@@ -684,6 +818,7 @@ export const downloadController = {
     },
     enqueueRequests: (requests: DownloadRequest[]) => enqueue(requests),
     cancelJob: (id: string) => cancel(id),
+    takeOverPreload,
     pausePreloadDownloads,
     resumePreloadDownloads,
     cancelPreloadJobs,

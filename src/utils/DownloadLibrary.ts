@@ -5,6 +5,7 @@ import { randomBytes } from "crypto";
 import http from "http";
 import { AddressInfo } from "net";
 import { getLogger } from "./logger";
+import { PartialMedia, sendPartialMedia } from "./PartialMedia";
 
 const logger = getLogger("DownloadLibrary");
 
@@ -50,6 +51,7 @@ const CONTENT_TYPES: Record<string, string> = {
 class DownloadLibrary {
     private entries: LibraryEntry[] | null = null;
     private tempFiles = new Map<string, string>();
+    private partialFiles = new Map<string, PartialMedia>();
     private server: http.Server | null = null;
     private baseUrl: Promise<string> | null = null;
     private resolvedBaseUrl: string | null = null;
@@ -163,6 +165,17 @@ class DownloadLibrary {
     public unregisterTempFile(token: string): void {
         if (!token) return;
         this.tempFiles.delete(token);
+        this.partialFiles.delete(token);
+    }
+
+    /** The URL that plays a partly downloaded video, or null if the server isn't up yet. */
+    public getPartialFileUrlSync(token: string, media: Omit<PartialMedia, "contentType">, fileName: string): string | null {
+        if (!token || !this.resolvedBaseUrl) return null;
+        this.partialFiles.set(token, {
+            ...media,
+            contentType: CONTENT_TYPES[extname(fileName).toLowerCase()] || "application/octet-stream",
+        });
+        return `${this.resolvedBaseUrl}/preload/${token}/${encodeURIComponent(fileName)}`;
     }
 
     public getTempFileUrlSync(token: string, filePath: string): string | null {
@@ -298,6 +311,8 @@ class DownloadLibrary {
 
         const preload = url.pathname.match(/^\/preload\/([0-9a-f]{32})\//);
         if (preload) {
+            const partial = this.partialFiles.get(preload[1]);
+            if (partial) return sendPartialMedia(req, res, partial);
             const tempPath = this.tempFiles.get(preload[1]);
             if (!tempPath || !existsSync(tempPath)) {
                 res.writeHead(404);

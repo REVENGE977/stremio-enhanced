@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, screen, sharedTexture } from 'electron';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, isAbsolute, join, resolve } from 'path';
 import MPV from 'electron-libmpv';
@@ -118,6 +118,10 @@ const GPU_ERROR_FALLBACK_THRESHOLD = 5;
 const SHARED_TEXTURE_ACK_TIMEOUT_MS = 3000;
 const SOFTWARE_FRAME_ACK_TIMEOUT_MS = 1000;
 const RESIZE_DEBOUNCE_MS = 50;
+// After playback, the window-sized video surfaces are swapped for small ones once they've been idle this long.
+const IDLE_SURFACE_DELAY_MS = 30_000;
+const IDLE_SURFACE_WIDTH = 640;
+const IDLE_SURFACE_HEIGHT = 360;
 const TIME_POS_THROTTLE_MS = 200;
 const CACHE_PROP_THROTTLE_MS = 250;
 const MIN_SUB_SCALE = 0.05;
@@ -303,6 +307,7 @@ class MpvPlayerController {
     private lastResizedHeight = 0;
     private lastResizedHdr: boolean | null = null;
     private resizeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    private idleSurfaceTimer: ReturnType<typeof setTimeout> | null = null;
     private displaySupportsHdr = false;
     private displayRefreshRate = 0;
     private lastDisplayId: number | null = null;
@@ -346,7 +351,6 @@ class MpvPlayerController {
         originalArgs: string[];
         localUrl: string;
         videoId: string;
-        retried: boolean;
     } | null = null;
     private lastTimePosSentAt = 0;
     private lastTimePosSentVal = -1;
@@ -436,6 +440,10 @@ class MpvPlayerController {
             }
         });
 
+        preloadController.setPartialFailureListener((videoId) => {
+            if (this.activeLocalFallback?.videoId === videoId) this.fallBackToOriginalStream(true);
+        });
+
         if (this.mpv) return this.available;
 
         if (this.videoPlayer === 'html5') {
@@ -451,7 +459,7 @@ class MpvPlayerController {
             const libmpvPath = resolveBundledLibmpvPath();
             this.mpv = new MPV({
                 libmpvPath,
-                configPath,
+                configPath: this.writeEmbeddedConfig(configPath),
                 appName: 'Stremio Enhanced',
                 width: this.viewportWidth,
                 height: this.viewportHeight,
@@ -779,6 +787,30 @@ class MpvPlayerController {
         }
         const defaultConfPath = join(this.userDataPath || app.getPath('userData'), 'mpv.conf');
         return isRegularFile(defaultConfPath) ? defaultConfPath : '';
+    }
+
+    /**
+     * Writes the mpv config the embedded player starts with, and returns its path. libmpv only saves compiled
+     * shaders if it's given a folder before it starts. The user's own config is included last, so it wins.
+     */
+    private writeEmbeddedConfig(userConfigPath: string): string {
+        // %n% tells mpv the value's length in bytes, so any character in the path is taken literally.
+        const quote = (value: string) => `%${Buffer.byteLength(value)}%${value}`;
+        const configPath = join(this.userDataPath, 'mpv-embedded.conf');
+        const shaderCacheDir = join(this.userDataPath, 'mpv-shader-cache');
+        try {
+            mkdirSync(shaderCacheDir, { recursive: true });
+            const lines = [
+                '# Written by Stremio Enhanced on every start. Put your own options in mpv.conf instead.',
+                `gpu-shader-cache-dir=${quote(shaderCacheDir)}`,
+            ];
+            if (userConfigPath) lines.push(`include=${quote(userConfigPath)}`);
+            writeFileSync(configPath, `${lines.join('\n')}\n`, 'utf8');
+            return configPath;
+        } catch (err) {
+            logger.warn(`Failed to write the embedded mpv config: ${err}`);
+            return userConfigPath;
+        }
     }
 
     private loadPlayerPrefs(): void {
@@ -1839,6 +1871,7 @@ class MpvPlayerController {
             clearTimeout(this.resizeDebounceTimer);
             this.resizeDebounceTimer = null;
         }
+        this.cancelIdleSurfaceRelease();
         this.clearPendingSubCommands();
         this.videoReadyState.reset();
         this.observedProperties.clear();
@@ -2419,10 +2452,10 @@ class MpvPlayerController {
                     originalArgs: cmdArgs.slice(),
                     localUrl: localMatch.localUrl,
                     videoId: localMatch.videoId,
-                    retried: false,
                 };
                 preloadController.onLocalPlaybackStarted(localMatch);
-                logger.info(`Instant local playback for ${localMatch.videoId} (${localMatch.isPreloadOnly ? 'preloaded cache' : 'downloads library'})`);
+                const source = localMatch.isPartial ? 'preloaded start' : localMatch.isPreloadOnly ? 'preloaded cache' : 'downloads library';
+                logger.info(`Instant local playback for ${localMatch.videoId} (${source})`);
             } else {
                 preloadController.onPlaybackSwitchedToRemote(requestedUrl);
             }
@@ -2582,6 +2615,35 @@ class MpvPlayerController {
         }
     }
 
+    /**
+     * Continues with the stream Stremio asked for when the local copy of it can't be played (any further).
+     * `isPlaying` tells whether mpv still has the local copy open.
+     */
+    private fallBackToOriginalStream(isPlaying: boolean): boolean {
+        const fallback = this.activeLocalFallback;
+        if (!fallback || !this.mpv) return false;
+        this.activeLocalFallback = null;
+        preloadController.handleLocalPlaybackError(fallback.videoId);
+
+        let args = fallback.originalArgs;
+        // Continue at the current position, unless playback had barely started
+        const position = this.cachedTimePos ?? 0;
+        if (position > 5) {
+            const start = `start=+${position.toFixed(3)}`;
+            args = this.loadfileHasIndexArg ? [args[0], 'replace', '-1', start] : [args[0], 'replace', start];
+        }
+
+        if (isPlaying) {
+            const loadId = this.videoReadyState.beginTransition(true);
+            this.sendShellEvent('mpv-event-video-ready', { loadId, ready: false });
+        } else {
+            this.videoReadyState.requeueCurrentForRedirect();
+        }
+        this.pendingMediaUrl = args[0] || null;
+        thumbnailController.setSource(this.pendingMediaUrl);
+        return this.mpv.command('loadfile', ...args) >= 0;
+    }
+
     private handleMpvEvent(event: MPV.MpvEvent): void {
         switch (event.type) {
             case 'start-file':
@@ -2609,23 +2671,8 @@ class MpvPlayerController {
                     this.videoReadyState.requeueCurrentForRedirect();
                     break;
                 }
-                if (
-                    event.reason === 'error' &&
-                    this.activeLocalFallback &&
-                    !this.activeLocalFallback.retried &&
-                    this.mpv
-                ) {
-                    const fallback = this.activeLocalFallback;
-                    fallback.retried = true;
-                    this.activeLocalFallback = null;
-                    preloadController.handleLocalPlaybackError(fallback.videoId);
-                    this.videoReadyState.requeueCurrentForRedirect();
-                    this.pendingMediaUrl = fallback.originalArgs[0] || null;
-                    thumbnailController.setSource(fallback.originalArgs[0] || null);
-                    const retryRc = this.mpv.command('loadfile', ...fallback.originalArgs);
-                    if (retryRc >= 0) {
-                        break;
-                    }
+                if (event.reason === 'error' && this.fallBackToOriginalStream(false)) {
+                    break;
                 }
                 if (this.videoReadyState.hasPendingLoads()) {
                     this.streamHdrGamma = null;
@@ -2781,11 +2828,41 @@ class MpvPlayerController {
         this.reconcileHdrMode();
     }
 
+    private cancelIdleSurfaceRelease(): void {
+        if (!this.idleSurfaceTimer) return;
+        clearTimeout(this.idleSurfaceTimer);
+        this.idleSurfaceTimer = null;
+    }
+
+    /** Frees the video memory of the last playback if nothing else is played soon. The next one resizes it back. */
+    private scheduleIdleSurfaceRelease(): void {
+        this.cancelIdleSurfaceRelease();
+        this.idleSurfaceTimer = setTimeout(() => {
+            this.idleSurfaceTimer = null;
+            if (!this.mpv || !this.available || this.playbackActive) return;
+            if (this.hdrOutputActive) {
+                this.hdrOutputActive = false;
+                this.activeHdrGamma = null;
+                this.mpv.property('target-prim', 'auto');
+                this.mpv.property('target-trc', 'auto');
+            }
+            if (this.lastResizedWidth <= IDLE_SURFACE_WIDTH && !this.lastResizedHdr) return;
+            this.lastResizedWidth = IDLE_SURFACE_WIDTH;
+            this.lastResizedHeight = IDLE_SURFACE_HEIGHT;
+            this.lastResizedHdr = false;
+            this.mpv.resize(IDLE_SURFACE_WIDTH, IDLE_SURFACE_HEIGHT, false);
+        }, IDLE_SURFACE_DELAY_MS);
+    }
+
     private reconcileHdrMode(): void {
         if (!this.mpv || !this.available) return;
 
         // Avoid reallocating full-resolution GPU surfaces while browsing outside playback.
-        if (!this.playbackActive) return;
+        if (!this.playbackActive) {
+            this.scheduleIdleSurfaceRelease();
+            return;
+        }
+        this.cancelIdleSurfaceRelease();
 
         // True HDR extended-range WebGPU presentation works zero-copy on Windows.
         // On macOS (where Electron 45 fails to composite rgbaf16 IOSurfaces), SDR displays, or Linux
