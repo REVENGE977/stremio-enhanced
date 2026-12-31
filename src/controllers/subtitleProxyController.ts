@@ -1,6 +1,5 @@
 import http from 'http';
 import crypto from 'crypto';
-import type { Session } from 'electron';
 import logger from '../utils/logger';
 import {
     decodeStrictUtf8,
@@ -16,6 +15,13 @@ const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024; // 10 MB
 const UTF8_CACHE_MAX_ENTRIES = 200;
 const TEXT_CACHE_MAX_ENTRIES = 16;
 const TEXT_CACHE_MAX_BYTES = 2 * 1024 * 1024; // 2 MB per cached subtitle text
+/** The requests that getRedirectUrl needs to see. */
+export const SUBTITLE_REQUEST_URLS = [
+    'http://127.0.0.1:11470/subtitles.vtt*',
+    'http://localhost:11470/subtitles.vtt*',
+    'https://*.strem.io/*',
+    'http://*.strem.io/*',
+];
 const utf8Encoder = new TextEncoder();
 const fallbackWin1252Decoder = new TextDecoder('windows-1252');
 
@@ -33,7 +39,6 @@ class SubtitleProxyController {
     private readonly token = crypto.randomBytes(16).toString('hex');
     private readonly rawUtf8Cache = new Map<string, boolean>();
     private readonly subtitleTextCache = new Map<string, string>();
-    private hookInstalled = false;
 
     public start(): Promise<void> {
         if (this.server) return Promise.resolve();
@@ -264,34 +269,11 @@ class SubtitleProxyController {
         return parsed.searchParams.get('url') || maybeWrappedUrl;
     }
 
-    public installWebRequestHook(ses: Session): void {
-        if (this.hookInstalled) return;
-        this.hookInstalled = true;
-
-        ses.webRequest.onBeforeRequest(
-            {
-                urls: [
-                    'http://127.0.0.1:11470/subtitles.vtt*',
-                    'http://localhost:11470/subtitles.vtt*',
-                    'https://*.strem.io/*',
-                    'http://*.strem.io/*',
-                ],
-            },
-            (details, callback) => {
-                if (
-                    this.port &&
-                    (details.method === 'GET' || details.method === 'HEAD') &&
-                    isSubtitleRequestUrl(details.url)
-                ) {
-                    const wrapped = this.wrapUrl(details.url);
-                    if (wrapped !== details.url) {
-                        callback({ redirectURL: wrapped });
-                        return;
-                    }
-                }
-                callback({});
-            }
-        );
+    /** Where a request the page makes for subtitles should go instead, or null to leave it alone. */
+    public getRedirectUrl(method: string, url: string): string | null {
+        if (!this.port || (method !== 'GET' && method !== 'HEAD') || !isSubtitleRequestUrl(url)) return null;
+        const wrapped = this.wrapUrl(url);
+        return wrapped !== url ? wrapped : null;
     }
 
     private isProxyUrl(parsed: URL): boolean {
