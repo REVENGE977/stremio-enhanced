@@ -101,6 +101,7 @@ export const modController = {
                     error: (message) => window.StremioEnhancedAPI.error(${pluginBaseJson}, message)
                 },
                 getSetting: (key) => window.StremioEnhancedAPI.getSetting(${pluginBaseJson}, key),
+                getSettings: () => window.StremioEnhancedAPI.getSettings(${pluginBaseJson}),
                 saveSetting: (key, value) => window.StremioEnhancedAPI.saveSetting(${pluginBaseJson}, key, value),
                 registerSettings: async (schema) => _scope.isActive() && window.StremioEnhancedAPI.registerSettings(${pluginBaseJson}, schema),
                 onSettingsSaved: (callback) => {
@@ -115,6 +116,8 @@ export const modController = {
                 enqueueDownloads: window.StremioEnhancedAPI.enqueueDownloads,
                 getDownloads: window.StremioEnhancedAPI.getDownloads,
                 retryDownload: window.StremioEnhancedAPI.retryDownload,
+                pauseDownload: window.StremioEnhancedAPI.pauseDownload,
+                resumeDownload: window.StremioEnhancedAPI.resumeDownload,
                 getAllDownloaded: window.StremioEnhancedAPI.getAllDownloaded,
                 scanImportable: window.StremioEnhancedAPI.scanImportable,
                 importDownloaded: window.StremioEnhancedAPI.importDownloaded,

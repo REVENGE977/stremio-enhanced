@@ -223,7 +223,7 @@ async function launchApp({ defaultWithServer = false, playerSettings = null } = 
         }
     };
 
-    return { api, bridgeInfo, screenshotsDir, close, isTempProfile: Boolean(tempUserData) };
+    return { api, bridgeInfo, screenshotsDir, close, userDataDir: tempUserData ?? realUserDataDir, isTempProfile: Boolean(tempUserData) };
 }
 
 async function waitForStremioReady(api) {
