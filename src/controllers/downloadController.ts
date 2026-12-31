@@ -350,6 +350,11 @@ async function run(job: DownloadJob): Promise<void> {
     }
 }
 
+/** Keeps only what the page may set. Its requests can have any field, including ones a job uses for files on disk. */
+function requestFromPage({ id, name, source, relativePath, folder, serverUrl, meta, keepExisting }: DownloadRequest): DownloadRequest {
+    return { id, name, source, relativePath, folder, serverUrl, meta, keepExisting };
+}
+
 function enqueue(requests: DownloadRequest[]): { id: string; success: boolean; error?: string }[] {
     const results = requests.map(request => {
         const existing = jobs.get(request.id);
@@ -570,7 +575,7 @@ export const downloadController = {
 
         ipcMain.handle(IPC_CHANNELS.ENQUEUE_DOWNLOADS, async (event, requests: DownloadRequest[]) => {
             await requestFolderAccess(requests.map(r => r.folder), event.sender);
-            return enqueue(requests);
+            return enqueue(requests.map(requestFromPage));
         });
         // Running, queued, paused and failed downloads (excluding silent preload-only jobs).
         // Finished ones are reported by the library, which also knows when a file was deleted afterwards.

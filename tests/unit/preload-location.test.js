@@ -13,10 +13,11 @@ async function setup(t, prepare = () => {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "preload-location-test-"));
     const userData = path.join(root, "userData");
     fs.mkdirSync(userData);
+    const handlers = new Map();
     const picker = { result: { canceled: true, filePaths: [] } };
     const electronMock = {
         app: { getPath: () => userData },
-        ipcMain: { handle: () => {}, on: () => {} },
+        ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), on: () => {} },
         BrowserWindow: { getAllWindows: () => [] },
         dialog: { showOpenDialog: async () => picker.result },
         shell: {},
@@ -79,7 +80,8 @@ async function setup(t, prepare = () => {}) {
         return res;
     };
     const videos = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".mp4")).length : 0);
-    return { root, userData, url, pick, preload, videos, preloadController, downloadController };
+    const invoke = (channel, ...args) => handlers.get(channel)({ sender: {} }, ...args);
+    return { root, userData, url, pick, preload, videos, invoke, preloadController, downloadController };
 }
 
 test("preloads go to the chosen folder, and earlier ones still play and get cleared", async (t) => {
@@ -189,4 +191,80 @@ test("a folder saved by a version without this check has to be picked again", as
 
     await pick(other);
     assert.equal(preloadController.getCacheInfo().available, true);
+});
+
+/** Runs two preloads of the same video, where the first claims that its file is `victim`. */
+async function replacePreload(downloadController, url, victim, enqueue) {
+    const job = (id, extra) => ({
+        id, name: id, relativePath: id, folder: null, source: { url: `${url}/${id}.mp4` },
+        isPreload: true, preloadMode: "preload",
+        meta: { videoId: "poc", metaId: "poc", type: "movie", name: "poc" },
+        ...extra,
+    });
+    const jobs = [];
+    for (const request of [
+        job("first", { parts: { fullSize: 4, headBytes: 4, headPath: victim, tailPath: victim, tailStart: 0 } }),
+        job("second"),
+    ]) {
+        const [result] = await enqueue([request]);
+        assert.equal(result.success, true, result.error);
+        for (let i = 0; i < 200 && downloadController.getJobById(request.id).state !== "completed"; i++) {
+            await new Promise((r) => setTimeout(r, 25));
+        }
+        jobs.push(downloadController.getJobById(request.id));
+        assert.equal(jobs.at(-1).state, "completed");
+    }
+    return jobs;
+}
+
+test("a download request from the page can't set a job's internal fields", async (t) => {
+    const { root, url, invoke, downloadController } = await setup(t);
+    const victim = path.join(root, "victim.txt");
+    fs.writeFileSync(victim, "mine");
+    downloadController.initIPC();
+
+    const jobs = await replacePreload(downloadController, url, victim, (requests) => invoke("enqueue-downloads", requests));
+    for (const job of jobs) {
+        assert.equal(job.parts, undefined);
+        assert.equal(job.isPreload, false);
+        assert.equal(job.preloadMode, undefined);
+        assert.notEqual(job.path, victim);
+    }
+    assert.equal(fs.readFileSync(victim, "utf8"), "mine");
+});
+
+test("the preload cache never deletes files outside the preload folders", async (t) => {
+    const { root, url, downloadController, preloadController } = await setup(t);
+    const victim = path.join(root, "victim.txt");
+    fs.writeFileSync(victim, "mine");
+
+    await replacePreload(downloadController, url, victim, async (requests) => downloadController.enqueueRequests(requests));
+    assert.equal(fs.readFileSync(victim, "utf8"), "mine");
+    assert.equal(preloadController.getCacheInfo().count, 0);
+});
+
+test("saved cache entries outside the preload folders are dropped without deleting their files", async (t) => {
+    let victim;
+    let good;
+    const { userData, preloadController } = await setup(t, ({ root, userData }) => {
+        const folder = path.join(userData, "preload-cache");
+        fs.mkdirSync(folder);
+        victim = path.join(root, "victim.txt");
+        good = path.join(folder, "good.mp4");
+        fs.writeFileSync(victim, "mine");
+        fs.writeFileSync(good, "video");
+        const entry = (videoId, file) => ({ videoId, metaId: "m", type: "movie", name: videoId, token: videoId, completedAt: new Date().toISOString(), watched: false, ...file });
+        const parts = { fullSize: 9, headBytes: 4, tailPath: victim, tailStart: 5 };
+        fs.writeFileSync(path.join(userData, "preload-index.json"), JSON.stringify([
+            entry("good", { path: good }),
+            entry("outside", { path: victim }),
+            entry("traversal", { path: `${folder}/../../victim.txt` }),
+            entry("tail", { headPath: good, parts }),
+        ]));
+    });
+    const saved = JSON.parse(fs.readFileSync(path.join(userData, "preload-index.json"), "utf8"));
+    assert.deepEqual(saved.map((e) => e.videoId), ["good"]);
+    preloadController.clearPreloadCache();
+    assert.equal(fs.existsSync(good), false);
+    assert.equal(fs.readFileSync(victim, "utf8"), "mine");
 });

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { randomBytes } from 'crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
-import { basename, isAbsolute, join } from 'path';
+import { basename, dirname, isAbsolute, join, relative } from 'path';
 import { IPC_CHANNELS } from '../constants';
 import { getLogger } from '../utils/logger';
 import type { DownloadedParts, DownloadMeta, DownloadProgress, DownloadRequest, DownloadSource, LibraryItem } from '../interfaces/Downloads';
@@ -234,6 +234,14 @@ class PreloadController {
         return isAbsolute(location) && TrustedPaths.isDownloadFolderTrusted(join(location, CUSTOM_LOCATION_SUBFOLDER));
     }
 
+    /** Whether a file is directly in a preload folder, including earlier locations. Only those may be served or deleted. */
+    private isPreloadFile(path: unknown): boolean {
+        if (typeof path !== 'string' || !isAbsolute(path)) return false;
+        const folder = dirname(path);
+        if (relative(join(this.userDataPath || app.getPath('userData'), 'preload-cache'), folder) === '') return true;
+        return basename(folder) === CUSTOM_LOCATION_SUBFOLDER && TrustedPaths.isDownloadFolderTrusted(folder);
+    }
+
     private isLocationAvailable(): boolean {
         const { location } = this.prefs;
         if (!location) return true;
@@ -318,7 +326,8 @@ class PreloadController {
             }
             this.cacheEntries = parsed.map((e) => (e?.parts && e.headPath ? { ...e, path: e.headPath } : e)).filter(
                 (e): e is PreloadCacheEntry =>
-                    Boolean(e && typeof e === 'object' && typeof e.videoId === 'string' && typeof e.path === 'string' && typeof e.token === 'string' && existsSync(e.path))
+                    Boolean(e && typeof e === 'object' && typeof e.videoId === 'string' && typeof e.path === 'string' && typeof e.token === 'string' &&
+                        entryFiles(e).every((path) => this.isPreloadFile(path)) && existsSync(e.path))
             );
             for (const entry of this.cacheEntries) {
                 if (!entry.parts) DownloadLibrary.registerTempFile(entry.token, entry.path);
@@ -1045,6 +1054,11 @@ class PreloadController {
             const resolvedInfoHash = jobMeta?.infoHash ?? progress.infoHash ?? null;
             const resolvedFileIdx = jobMeta?.fileIdx ?? progress.fileIdx ?? null;
             if (progress.preloadMode === 'preload' && progress.path && videoId && resolvedMeta) {
+                const files = progress.parts?.tailPath ? [progress.path, progress.parts.tailPath] : [progress.path];
+                if (!files.every((path) => this.isPreloadFile(path))) {
+                    logger.warn(`Ignored a preload outside the preload folder: ${files.join(', ')}`);
+                    return;
+                }
                 this.addCacheEntry(videoId, resolvedMeta, progress.path, progress.parts, {
                     sourceUrl: progress.sourceUrl || jobMeta?.sourceUrl || null,
                     infoHash: resolvedInfoHash,
