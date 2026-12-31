@@ -576,4 +576,5 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - Importing a backup now shows the imported Player, Controller, and list layout settings right away.
 - The Player settings no longer say that embedded MPV couldn't be loaded after you switch from HTML5 to MPV. The switch only needs a restart.
 - Plugins and media controls no longer miss seeks that finish right away.
+- Fixed a black screen when embedded MPV has to switch to software rendering in the middle of a video, which can happen on PCs without a working graphics card. The video now keeps playing. ([#168](https://github.com/REVENGE977/stremio-enhanced/issues/168))
 - Fixed missing bullets and numbers in some popups, such as the streaming server setup instructions.
