@@ -569,7 +569,7 @@ This preview changes how the app starts and plays videos, so feedback is very we
 ### Changed
 - If you go to the next episode before **Auto-Preload Next Episode** has finished with it, the episode now loads as usual instead of starting from the part that was preloaded.
 - Plugins can no longer read files on your computer. Themes can still use images and fonts, as long as they're in the themes folder.
-- Plugins can no longer delete files on your computer through the download manager.
+- Plugins can no longer delete files on your computer through the download manager API.
 
 ### Fixed
 - **Auto-Preload Next Episode** now stops when you leave the episode or play something else. Before, it kept downloading, so opening a few episodes could download the next one for each of them. This also applies to **Keep downloaded**.
