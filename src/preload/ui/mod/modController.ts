@@ -5,9 +5,23 @@ import Properties from "../../../core/Properties";
 import { getLogger } from "../../../utils/logger";
 import { STORAGE_KEYS, SELECTORS, CLASSES, FILE_EXTENSIONS } from "../../../constants";
 import { settingsAPI } from "../../api/settings";
+import { installPluginRuntime } from "./pluginRuntime";
 import { openPluginSettingsModal } from "../../../components/plugin-settings-modal/pluginSettingsModal";
 
 const logger = getLogger("ModController");
+
+/** The plugins that are running, with the ID each one has in the plugin runtime. */
+const runningPlugins = new Map<string, number>();
+let lastPluginId = 0;
+
+/** Runs code in the page itself. Plugins can't be reached from the preload script. */
+function runInPage(code: string, id?: string): HTMLScriptElement {
+    const script = document.createElement("script");
+    script.textContent = code;
+    if (id) script.id = id;
+    document.body.appendChild(script);
+    return script;
+}
 
 function readEnabledPlugins(): string[] {
     try {
@@ -32,12 +46,16 @@ export const modController = {
         const pluginBaseJson = JSON.stringify(pluginBaseName);
         const pluginNameJson = JSON.stringify(pluginName);
 
+        if (lastPluginId === 0) runInPage(`(${installPluginRuntime.toString()})();`).remove();
+        const pluginId = ++lastPluginId;
+
         const scopedScript = `
         (function() {
+            const _scope = window.__stremioEnhancedPlugins.start(${pluginId});
             const _playerUnsubs = new Map();
             const _scopedPlayer = {
                 on: (event, cb) => {
-                    const unsub = window.StremioEnhancedAPI.player.on(event, cb);
+                    const unsub = _scope.subscribe(window.StremioEnhancedAPI.player.on(event, cb));
                     let map = _playerUnsubs.get(event);
                     if (!map) {
                         map = new Map();
@@ -50,10 +68,10 @@ export const modController = {
                     };
                 },
                 once: (event, cb) => {
-                    const unsub = window.StremioEnhancedAPI.player.once(event, (payload) => {
+                    const unsub = _scope.subscribe(window.StremioEnhancedAPI.player.once(event, (payload) => {
                         _playerUnsubs.get(event)?.delete(cb);
                         cb(payload);
-                    });
+                    }));
                     let map = _playerUnsubs.get(event);
                     if (!map) {
                         map = new Map();
@@ -84,9 +102,15 @@ export const modController = {
                 },
                 getSetting: (key) => window.StremioEnhancedAPI.getSetting(${pluginBaseJson}, key),
                 saveSetting: (key, value) => window.StremioEnhancedAPI.saveSetting(${pluginBaseJson}, key, value),
-                registerSettings: (schema) => window.StremioEnhancedAPI.registerSettings(${pluginBaseJson}, schema),
-                onSettingsSaved: (callback) => window.StremioEnhancedAPI.onSettingsSaved(${pluginBaseJson}, callback),
-                
+                registerSettings: async (schema) => _scope.isActive() && window.StremioEnhancedAPI.registerSettings(${pluginBaseJson}, schema),
+                onSettingsSaved: (callback) => {
+                    if (!_scope.isActive()) return;
+                    window.StremioEnhancedAPI.onSettingsSaved(${pluginBaseJson}, (settings) => {
+                        if (_scope.isActive()) callback(settings);
+                    });
+                },
+                onDisable: _scope.onDisable,
+
                 showAlert: window.StremioEnhancedAPI.showAlert,
                 enqueueDownloads: window.StremioEnhancedAPI.enqueueDownloads,
                 getDownloads: window.StremioEnhancedAPI.getDownloads,
@@ -102,8 +126,11 @@ export const modController = {
                 getDownloaded: window.StremioEnhancedAPI.getDownloaded,
                 deleteDownloaded: window.StremioEnhancedAPI.deleteDownloaded,
                 getLibraryServerUrl: window.StremioEnhancedAPI.getLibraryServerUrl,
-                onDownloadProgress: window.StremioEnhancedAPI.onDownloadProgress,
-                mpv: window.StremioEnhancedAPI.mpv,
+                onDownloadProgress: (callback) => _scope.subscribe(window.StremioEnhancedAPI.onDownloadProgress(callback)),
+                mpv: {
+                    ...window.StremioEnhancedAPI.mpv,
+                    observe: (prop, callback) => _scope.subscribe(window.StremioEnhancedAPI.mpv.observe(prop, callback))
+                },
                 shell: window.StremioEnhancedAPI.shell,
                 player: _scopedPlayer,
                 showPrompt: (title, message, defaultValue) => window.StremioEnhancedAPI.showPrompt(${pluginBaseJson}, title, message, defaultValue)
@@ -115,13 +142,12 @@ export const modController = {
                 console.error('[ModController] Plugin crashed: ' + ${pluginNameJson}, err);
             }
         })();
+        //# sourceURL=stremio-enhanced-plugin://${pluginId}/${encodeURIComponent(pluginName)}
         `;
 
-        const script = document.createElement("script");
-        script.innerHTML = scopedScript;
-        script.id = pluginName;
-        document.body.appendChild(script);
-        
+        runningPlugins.set(pluginName, pluginId);
+        runInPage(scopedScript, pluginName);
+
         const enabledPlugins = readEnabledPlugins();
         if (!enabledPlugins.includes(pluginName)) {
             enabledPlugins.push(pluginName);
@@ -130,9 +156,27 @@ export const modController = {
         logger.info(`Plugin ${pluginName} loaded!`);
     },
     
+    /** Turns a plugin off and undoes what it did to the page. */
     unloadPlugin: (pluginName: string): void => {
         document.getElementById(pluginName)?.remove();
-        
+
+        const pluginId = runningPlugins.get(pluginName);
+        if (pluginId !== undefined) {
+            runningPlugins.delete(pluginName);
+            const script = runInPage(
+                `document.currentScript.dataset.done = window.__stremioEnhancedPlugins.stop(${pluginId});`
+            );
+            script.remove();
+            if (script.dataset.done !== "true") {
+                logger.warn(`Some of what ${pluginName} did can't be undone without a reload.`);
+                modController._showReloadWarning();
+            }
+        }
+
+        settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
+        const settingsBtn = document.getElementById(`${pluginName}-settings`);
+        if (settingsBtn) settingsBtn.style.display = "none";
+
         let enabledPlugins = readEnabledPlugins();
         enabledPlugins = enabledPlugins.filter((x: string) => x !== pluginName);
         localStorage.setItem(STORAGE_KEYS.ENABLED_PLUGINS, JSON.stringify(enabledPlugins));
@@ -144,10 +188,8 @@ export const modController = {
         ModManager.deleteModFile(fileName, type);
 
         if (type === "plugin") {
-            let enabledPlugins = readEnabledPlugins();
-            if (enabledPlugins.includes(fileName)) {
-                enabledPlugins = enabledPlugins.filter((x: string) => x !== fileName);
-                localStorage.setItem(STORAGE_KEYS.ENABLED_PLUGINS, JSON.stringify(enabledPlugins));
+            if (runningPlugins.has(fileName) || readEnabledPlugins().includes(fileName)) {
+                modController.unloadPlugin(fileName);
             }
         } else if (type === "theme") {
             if (localStorage.getItem(STORAGE_KEYS.CURRENT_THEME) === fileName) {
@@ -176,8 +218,6 @@ export const modController = {
                 modController.loadPlugin(pluginName);
             } else {
                 modController.unloadPlugin(pluginName);
-                settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
-                modController._showReloadWarning();
             }
         });
     },
@@ -273,12 +313,7 @@ export const modController = {
                     pluginCheckboxes[i].classList.remove(CLASSES.CHECKED);
                     pluginCheckboxes[i].setAttribute("aria-checked", "false");
                     modController.unloadPlugin(pluginName);
-                    settingsAPI.clearRegisteredSettings(pluginName.split(FILE_EXTENSIONS.PLUGIN)[0]);
                 }
-            }
-
-            if (!shouldEnableAll) {
-                modController._showReloadWarning();
             }
         });
     },
@@ -333,7 +368,7 @@ export const modController = {
         link.textContent = "here";
         link.addEventListener("click", () => { location.reload(); });
         
-        paragraph.appendChild(document.createTextNode("Reload is required to disable plugins. Click "));
+        paragraph.appendChild(document.createTextNode("Some of the changes made by a plugin you turned off stay until you reload. Click "));
         paragraph.appendChild(link);
         paragraph.appendChild(document.createTextNode(" to reload."));
         

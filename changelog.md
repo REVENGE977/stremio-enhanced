@@ -570,6 +570,8 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - If you go to the next episode before **Auto-Preload Next Episode** has finished with it, the episode now loads as usual instead of starting from the part that was preloaded.
 - Plugins can no longer read files on your computer. Themes can still use images and fonts, as long as they're in the themes folder.
 - Plugins can no longer delete files on your computer through the download manager API.
+- Turning off or uninstalling a plugin now takes effect right away, without a reload. If a plugin did something that can't be undone, the Plugins settings still ask you to reload.
+- Plugin developers can use the new `StremioEnhancedAPI.onDisable()` to clean up when their plugin is turned off.
 - The Themes and Plugins settings now update by themselves when you add, change, or remove a file in their folders. You no longer have to leave the settings and come back.
 
 ### Fixed

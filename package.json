@@ -13,6 +13,7 @@
 		"test:e2e:pause-on-minimize": "node tests/e2e/pause-on-minimize.js",
 		"test:e2e:plugin-api": "node tests/e2e/plugin-player-api.js",
 		"test:e2e:ui": "node tests/e2e/ui-coverage.js",
+		"test:e2e:plugin-disable": "node tests/e2e/plugin-disable.js",
 		"test:e2e:mod-folders": "node tests/e2e/mod-folders.js",
 		"test:e2e:features": "node tests/e2e/features-risks.js",
 		"dev": "node -e \"console.clear()\" && npm run dist && npx electron --log-level=3 . --devtools",
