@@ -502,6 +502,11 @@ export const SETTINGS_STYLES = `
     margin: 6px 0;
 }
 .enhanced-markdown pre code { background: transparent; padding: 0; }
+.enhanced-markdown details { margin: 8px 0; padding: 8px 12px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; }
+.enhanced-markdown summary { cursor: pointer; font-weight: 600; color: #fff; }
+.enhanced-markdown summary { list-style: none; }
+.enhanced-markdown summary::before { content: "\\25B8"; display: inline-block; width: 1.1em; transition: transform 0.15s ease; transform-origin: 0.3em 55%; }
+.enhanced-markdown details[open] > summary::before { transform: rotate(90deg); }
 .enhanced-markdown blockquote {
     margin: 6px 0;
     padding: 4px 10px;

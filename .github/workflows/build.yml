@@ -597,7 +597,7 @@ jobs:
             let inFence = false;
             let fenceChar = "";
             let fenceLen = 0;
-            let lastHeadingIndex = -1;
+            const headingIndexes = [];
 
             for (let i = 0; i < lines.length; i++) {
               const trimmedStart = lines[i].trimStart();
@@ -616,13 +616,29 @@ jobs:
                 continue;
               }
               if (!inFence && /^##\s+\S/.test(lines[i])) {
-                lastHeadingIndex = i;
+                headingIndexes.push(i);
               }
             }
 
-            const section = (lastHeadingIndex >= 0 ? lines.slice(lastHeadingIndex) : lines)
-              .join("\n")
-              .trim();
+            const sections = (headingIndexes.length > 0 ? headingIndexes : [0])
+              .map((start, n) => lines.slice(start, headingIndexes[n + 1]).join("\n").trim());
+            let section = sections.pop();
+
+            // Previews also show the notes of the earlier previews of the same version, newest first.
+            // Add them if the changelog does not have them in this section already.
+            const title = "### Previous previews";
+            const previewOf = (text) => text.split("\n")[0].match(/^##\s.*?\bv?((\d+\.\d+\.\d+)-preview\.\d+)\s*$/);
+            const current = previewOf(section);
+            const earlier = current && !section.includes(`\n${title}\n`)
+              ? sections.filter((text) => previewOf(text)?.[2] === current[2]).reverse()
+              : [];
+            if (earlier.length > 0) {
+              section += `\n\n${title}`;
+              for (const text of earlier) {
+                const notes = text.split(`\n${title}\n`)[0].split("\n").slice(1).join("\n").trim();
+                section += `\n\n<details>\n<summary>v${previewOf(text)[1]}</summary>\n\n${notes}\n\n</details>`;
+              }
+            }
 
             if (!section) {
               fs.appendFileSync(outputFile, "body_path=\n");

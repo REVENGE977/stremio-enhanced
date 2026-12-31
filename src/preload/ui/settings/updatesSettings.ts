@@ -104,6 +104,11 @@ const patchNotesMarked = new Marked({
     async: false,
     renderer: {
         html({ text }) {
+            // The notes of earlier previews are in collapsible sections. No other HTML is allowed.
+            const html = text.trim();
+            const summary = /^<details>\s*<summary>([^<>]*)<\/summary>$/.exec(html);
+            if (summary) return `<details><summary>${escapeHtml(summary[1])}</summary>`;
+            if (html === "</details>") return html;
             return escapeHtml(text);
         },
         link({ href, title, tokens }) {

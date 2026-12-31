@@ -205,7 +205,9 @@ test("build.yml extracts the latest section from the repository changelog.md", (
     assert.ok(headings.length > 0, "changelog.md should have at least one ## heading");
     const expectedLatest = rawChangelog.slice(headings[headings.length - 1].index).trim() + "\n";
 
-    assert.equal(result.bodyContent, expectedLatest);
+    // If the changelog doesn't have the notes of the earlier previews, they're added after it.
+    if (expectedLatest.includes("\n### Previous previews\n")) assert.equal(result.bodyContent, expectedLatest);
+    else assert.equal(result.bodyContent.split("\n\n### Previous previews\n")[0].trim() + "\n", expectedLatest);
     assert.equal(result.bodyContent.includes("\r"), false, "output should normalize line endings to LF");
 });
 
@@ -267,6 +269,48 @@ test("build.yml changelog extraction handles subheadings, fenced code blocks, CR
             bodyPath: "",
             bodyContent: null,
         });
+    } finally {
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+    }
+});
+
+test("build.yml adds the notes of earlier previews of the same version, collapsed", () => {
+    const jsCode = extractPrepareReleaseNotesScript(loadWorkflow());
+    const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "stremio-changelog-fixtures-"));
+    const changelogPath = path.join(fixtureDir, "changelog.md");
+    const notesFor = (sections) => {
+        fs.writeFileSync(changelogPath, sections.join("\r\n\r\n"), "utf8");
+        return runPrepareReleaseNotes(jsCode, { changelogPath }).bodyContent;
+    };
+
+    const older = ["## v1.4.0-preview.1\n- Other version", "## Update v1.4.0\n- Stable"];
+    const first = "## v1.5.0-preview.1\n### New\n- One";
+    const second = "## v1.5.0-preview.2\n- Two\n```\n## Not a heading\n```";
+
+    try {
+        assert.equal(notesFor([...older, first]), `${first}\n`);
+        assert.equal(
+            notesFor([...older, first, second, "## v1.5.0-preview.10\n- Ten"]),
+            [
+                "## v1.5.0-preview.10\n- Ten",
+                "### Previous previews",
+                "<details>\n<summary>v1.5.0-preview.2</summary>",
+                "- Two\n```\n## Not a heading\n```",
+                "</details>",
+                "<details>\n<summary>v1.5.0-preview.1</summary>",
+                "### New\n- One",
+                "</details>\n",
+            ].join("\n\n")
+        );
+        // Notes that are in the changelog already aren't added again, or repeated inside of each other.
+        const collapsed = "### Previous previews\n\n<details>\n<summary>v1.5.0-preview.1</summary>\n\n### New\n- One\n\n</details>";
+        const secondWithNotes = `## v1.5.0-preview.2\n- Two\n\n${collapsed}`;
+        assert.equal(notesFor([first, secondWithNotes]), `${secondWithNotes}\n`);
+        const third = notesFor([first, secondWithNotes, "## v1.5.0-preview.3\n- Three"]);
+        assert.equal(third.match(/<details>/g).length, 2);
+        assert.equal(third.match(/- One/g).length, 1);
+        // Full releases describe everything themselves.
+        assert.equal(notesFor([first, second, "## Update v1.5.0\n- Final"]), "## Update v1.5.0\n- Final\n");
     } finally {
         fs.rmSync(fixtureDir, { recursive: true, force: true });
     }

@@ -579,6 +579,32 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - Fixed a black screen when embedded MPV has to switch to software rendering in the middle of a video, which can happen on PCs without a working graphics card. The video now keeps playing. ([#168](https://github.com/REVENGE977/stremio-enhanced/issues/168))
 - Fixed missing bullets and numbers in some popups, such as the streaming server setup instructions.
 
+### Previous previews
+
+<details>
+<summary>v1.5.0-preview.1</summary>
+
+This preview changes how the app starts and plays videos, so feedback is very welcome, especially from **macOS**, **Linux**, and **HDR** users.
+
+### New
+- The Windows installer now lets you **choose where to install the app**, and whether to install it just for you or for everyone on the PC. In-app updates keep the folder you picked.
+- Stremio's **Caching drive** setting now shows up under Settings > Streaming on Windows and macOS, so you can keep the streaming cache in any folder or on another drive. It needs the embedded MPV player and a recent version of the streaming server. When you change the folder, the server clears the old cache.
+- Added a **Preload Location** setting for **Auto-Preload Next Episode** under Player settings, so preloaded episodes can be saved in another folder or on another drive. Episodes you've already preloaded stay where they are and still play.
+- Added an **Amount to Preload** setting for **Auto-Preload Next Episode**. You can preload about 30 seconds, 2 minutes, or 5 minutes instead of the full episode, which uses less data and disk space. The rest loads while you watch. If you already had preloading turned on, it still preloads full episodes until you change it.
+- If your streaming server still has Stremio's low torrent speed limit, the app offers once to raise it.
+
+### Changed
+- The app window now opens right away, while the player and streaming server start in the background.
+- The app uses fewer resources when it's hidden in the tray, and frees video memory after you stop watching.
+- Video shaders are saved between launches, so they don't have to be prepared again every time.
+- The Windows installer is about 20% smaller.
+
+### Fixed
+- Closing the streaming server setup instructions with the X no longer opens the download page.
+- Running the Windows installer again now brings back a missing Start Menu shortcut.
+
+</details>
+
 ## v1.5.0-preview.3
 
 ### New
@@ -590,3 +616,55 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - Added `getSettings()`, which returns all of a plugin's saved settings at once.
 - Added `pauseDownload()` and `resumeDownload()`.
 - The [wiki](https://github.com/REVENGE977/stremio-enhanced/wiki) now covers the whole plugin API, including the player, MPV, and downloads.
+
+### Previous previews
+
+<details>
+<summary>v1.5.0-preview.2</summary>
+
+### New
+- Added a **download manager**. Right-click a stream, or open the options menu in the player, and choose **Download to folder**. It works with torrents, debrid, and direct links, but not with live or segmented (HLS) streams.
+- The new **Downloads** page in the Stremio Enhanced settings shows your downloads with their progress, speed, and time left. You can choose the download folder there, and pause, resume, cancel, retry, play, or delete downloads. Unfinished downloads continue after you restart the app.
+- Streams you're downloading or have downloaded are marked in the stream list. Click the icon of a running download to stop it, and click it again to resume.
+- A stream you've downloaded plays from your disk when you open it. This needs the embedded MPV player.
+- You can download several versions of the same movie or episode, for example in 1080p and 4K.
+- Added a **picture-in-picture** button to the player, so you no longer need a plugin for it. With embedded MPV, the app itself becomes a small window that stays on top. With the HTML5 player, the video opens in its own small window.
+
+### Changed
+- If you go to the next episode before **Auto-Preload Next Episode** has finished with it, the episode now loads as usual instead of starting from the part that was preloaded.
+- Plugins can no longer read files on your computer. Themes can still use images and fonts, as long as they're in the themes folder.
+- Plugins can no longer delete files on your computer through the download manager API.
+
+### Fixed
+- **Auto-Preload Next Episode** now stops when you leave the episode or play something else. Before, it kept downloading, so opening a few episodes could download the next one for each of them. This also applies to **Keep downloaded**.
+- Importing a backup now shows the imported Player, Controller, and list layout settings right away.
+- The Player settings no longer say that embedded MPV couldn't be loaded after you switch from HTML5 to MPV. The switch only needs a restart.
+- Plugins and media controls no longer miss seeks that finish right away.
+- Fixed a black screen when embedded MPV has to switch to software rendering in the middle of a video, which can happen on PCs without a working graphics card. The video now keeps playing. ([#168](https://github.com/REVENGE977/stremio-enhanced/issues/168))
+- Fixed missing bullets and numbers in some popups, such as the streaming server setup instructions.
+
+</details>
+
+<details>
+<summary>v1.5.0-preview.1</summary>
+
+This preview changes how the app starts and plays videos, so feedback is very welcome, especially from **macOS**, **Linux**, and **HDR** users.
+
+### New
+- The Windows installer now lets you **choose where to install the app**, and whether to install it just for you or for everyone on the PC. In-app updates keep the folder you picked.
+- Stremio's **Caching drive** setting now shows up under Settings > Streaming on Windows and macOS, so you can keep the streaming cache in any folder or on another drive. It needs the embedded MPV player and a recent version of the streaming server. When you change the folder, the server clears the old cache.
+- Added a **Preload Location** setting for **Auto-Preload Next Episode** under Player settings, so preloaded episodes can be saved in another folder or on another drive. Episodes you've already preloaded stay where they are and still play.
+- Added an **Amount to Preload** setting for **Auto-Preload Next Episode**. You can preload about 30 seconds, 2 minutes, or 5 minutes instead of the full episode, which uses less data and disk space. The rest loads while you watch. If you already had preloading turned on, it still preloads full episodes until you change it.
+- If your streaming server still has Stremio's low torrent speed limit, the app offers once to raise it.
+
+### Changed
+- The app window now opens right away, while the player and streaming server start in the background.
+- The app uses fewer resources when it's hidden in the tray, and frees video memory after you stop watching.
+- Video shaders are saved between launches, so they don't have to be prepared again every time.
+- The Windows installer is about 20% smaller.
+
+### Fixed
+- Closing the streaming server setup instructions with the X no longer opens the download page.
+- Running the Windows installer again now brings back a missing Start Menu shortcut.
+
+</details>
