@@ -570,9 +570,6 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - If you go to the next episode before **Auto-Preload Next Episode** has finished with it, the episode now loads as usual instead of starting from the part that was preloaded.
 - Plugins can no longer read files on your computer. Themes can still use images and fonts, as long as they're in the themes folder.
 - Plugins can no longer delete files on your computer through the download manager API.
-- Turning off or uninstalling a plugin now takes effect right away, without a reload. If a plugin did something that can't be undone, the Plugins settings still ask you to reload.
-- Plugin developers can use the new `StremioEnhancedAPI.onDisable()` to clean up when their plugin is turned off.
-- The Themes and Plugins settings now update by themselves when you add, change, or remove a file in their folders. You no longer have to leave the settings and come back.
 
 ### Fixed
 - **Auto-Preload Next Episode** now stops when you leave the episode or play something else. Before, it kept downloading, so opening a few episodes could download the next one for each of them. This also applies to **Keep downloaded**.
@@ -581,3 +578,15 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - Plugins and media controls no longer miss seeks that finish right away.
 - Fixed a black screen when embedded MPV has to switch to software rendering in the middle of a video, which can happen on PCs without a working graphics card. The video now keeps playing. ([#168](https://github.com/REVENGE977/stremio-enhanced/issues/168))
 - Fixed missing bullets and numbers in some popups, such as the streaming server setup instructions.
+
+## v1.5.0-preview.3
+
+### New
+- Turning off or uninstalling a plugin now takes effect right away, without a reload. If a plugin did something that can't be undone, the Plugins settings still ask you to reload.
+- The Themes and Plugins settings now update by themselves when you add, change, or remove a file in their folders. You no longer have to leave the settings and come back.
+
+### For plugin developers
+- Added `StremioEnhancedAPI.onDisable()`, which lets a plugin clean up after itself when it's turned off. Most plugins don't need it, because the app already undoes their event listeners, timers, and changes to the page.
+- Added `getSettings()`, which returns all of a plugin's saved settings at once.
+- Added `pauseDownload()` and `resumeDownload()`.
+- The [wiki](https://github.com/REVENGE977/stremio-enhanced/wiki) now covers the whole plugin API, including the player, MPV, and downloads.
