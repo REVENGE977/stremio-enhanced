@@ -611,6 +611,7 @@ export const settingsBuilder = {
         const pluginContainer = document.createElement("div");
         pluginContainer.innerHTML = getPluginItemTemplate(fileName, metaData, enabledPlugins.includes(fileName));
         pluginContainer.setAttribute("name", `${fileName}-box`);
+        pluginContainer.setAttribute("data-metadata", JSON.stringify(metaData));
 
         const pluginsList = document.getElementById("enhanced-plugins-list") || document.querySelector(SELECTORS.PLUGINS_CATEGORY);
         pluginsList?.appendChild(pluginContainer);
@@ -629,6 +630,7 @@ export const settingsBuilder = {
         const themeContainer = document.createElement("div");
         themeContainer.innerHTML = getThemeItemTemplate(fileName, metaData, currentTheme === fileName);
         themeContainer.setAttribute("name", `${fileName}-box`);
+        themeContainer.setAttribute("data-metadata", JSON.stringify(metaData));
 
         const themesList = document.getElementById("enhanced-themes-list") || document.querySelector(SELECTORS.THEMES_CATEGORY);
         themesList?.appendChild(themeContainer);
