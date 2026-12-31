@@ -75,6 +75,7 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
 - **Upscale Shaders** – Built-in GLSL shader presets including **Anime4K**, **FSRCNNX**, **ArtCNN**, and **AMD FidelityFX CAS Sharpen**. Switch shaders live during playback with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd>.
 - **Frame Interpolation (Smooth Motion)** – Optional MPV temporal interpolation (`video-sync=display-resample`, `tscale=oversample`) for smoother playback on high-refresh displays.
 - **Seeking Thumbnail Previews (ThumbFast)** – Show frame preview thumbnails when hovering or scrubbing the seek bar (works best with HTTP/debrid streams).
+- **Picture-in-Picture** – Keep watching in a small always-on-top window with the button in the player. Works with both the embedded mpv and HTML5 players, no plugin needed.
 - **Stats for Nerds Overlay** – Press <kbd>I</kbd> during playback for live codec, HDR, hardware decoding, and cache/stream telemetry.
 - **Download Manager** – Download a stream to a folder of your choice from its right-click menu or the player's options menu, and follow, pause, and resume it under **Downloads** settings. Streams that are downloading or downloaded are marked in the stream list, and play from your disk in the embedded mpv player.
 - **HTML5 Player Option** – Switch from embedded mpv to Chromium's built-in player under **Player** settings, for example on PCs without working GPU acceleration. Embedded subtitles and audio tracks are still loaded when Stremio Web misses them.

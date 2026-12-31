@@ -30,6 +30,7 @@ import { setupTransparencyBridge } from "./ui/transparencyBridge";
 import { setupPauseOnMinimize } from "./ui/pauseOnMinimize";
 import { setupMediaSession } from "./ui/mediaSession";
 import { createHtml5MpvAdapter } from "./ui/html5MpvAdapter";
+import { setupHtml5PictureInPicture } from "./ui/html5PictureInPicture";
 import { setupVideoBridge, ensureBridgeVideo, exposePipBridge } from "./ui/videoBridge";
 import { setupChapterMarkers, setChapterMarkersEnabledState } from "./ui/player/chapterMarkers";
 import { setupShaderControls, setShaderControlsState } from "./ui/player/shaderControls";
@@ -63,6 +64,8 @@ if (embeddedMpvActive) {
     } else {
         setupTransparencyBridge();
     }
+} else {
+    setupHtml5PictureInPicture();
 }
 
 export const stremioEnhancedAPI = {

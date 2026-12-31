@@ -564,6 +564,7 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - Streams you're downloading or have downloaded are marked in the stream list. Click the icon of a running download to stop it, and click it again to resume.
 - A stream you've downloaded plays from your disk when you open it. This needs the embedded MPV player.
 - You can download several versions of the same movie or episode, for example in 1080p and 4K.
+- Added a **picture-in-picture** button to the player, so you no longer need a plugin for it. With embedded MPV, the app itself becomes a small window that stays on top. With the HTML5 player, the video opens in its own small window.
 
 ### Changed
 - If you go to the next episode before **Auto-Preload Next Episode** has finished with it, the episode now loads as usual instead of starting from the part that was preloaded.

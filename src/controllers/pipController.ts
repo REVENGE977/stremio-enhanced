@@ -373,6 +373,7 @@ class PipController {
     private notifyRenderer(win: BrowserWindow, active: boolean): void {
         if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
         win.webContents.send(IPC_CHANNELS.PIP_STATE_CHANGED, active);
+        mpvPlayerController.sendPipChanged(active);
     }
 }
 

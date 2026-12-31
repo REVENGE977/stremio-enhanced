@@ -16,6 +16,7 @@ import {
 } from '../utils/mpvSecurity';
 import { isWindowFullscreen, onWindowFullscreenChange, setWindowFullscreen } from '../utils/WindowFullscreen';
 import { trayController } from './trayController';
+import { pipController } from './pipController';
 import { thumbnailController } from './thumbnailController';
 import { isSafeExternalUrl, openExternalUrlOrPlaylist } from './externalPlayerController';
 import { subtitleProxyController } from './subtitleProxyController';
@@ -2326,6 +2327,11 @@ class MpvPlayerController {
         });
     }
 
+    /** Keeps Stremio Web's picture-in-picture button in sync, also when a plugin or fullscreen changed the mode. */
+    public sendPipChanged(enabled: boolean): void {
+        this.sendShellEvent('win-pip-changed', { enabled });
+    }
+
     /** Stremio Web saves the chosen folder through the streaming server, which also checks it. */
     private async pickCacheDirectory(request: any): Promise<void> {
         if (!SUPPORTS_CACHE_DIRECTORY_PICKER || typeof request?.requestId !== 'number') return;
@@ -2386,6 +2392,8 @@ class MpvPlayerController {
                             ['', 'shellVersion', '', SHELL_PROTOCOL_VERSION],
                             ['', 'nativeInterfaceScale', '', 'true'],
                             ['', 'nativeAssSubtitles', '', 'true'],
+                            // Makes Stremio Web show its own picture-in-picture button in the player.
+                            ['', 'pictureInPicture', '', 'true'],
                             // Both are needed for Stremio Web to show its streaming cache location setting.
                             ...(SUPPORTS_CACHE_DIRECTORY_PICKER
                                 ? [
@@ -2455,6 +2463,12 @@ class MpvPlayerController {
                         // once the OS transition finishes (or immediately for macOS simpleFullscreen).
                         setWindowFullscreen(mainWindow, data.fullscreen);
                     }
+                }
+                break;
+            }
+            case 'win-set-pip': {
+                if (mainWindow && typeof data?.enabled === 'boolean') {
+                    pipController.setPip(mainWindow, data.enabled);
                 }
                 break;
             }
