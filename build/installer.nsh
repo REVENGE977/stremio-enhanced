@@ -9,6 +9,11 @@
 ; that can hold other files. electron-builder only checks that the path contains the app's name somewhere,
 ; so "D:\stremio-enhanced stuff" would be used, and later deleted, as is.
 !macro customPageAfterChangeDir
+  ; The folder page is already added at this point, so all this still controls is the shortcuts: with it defined,
+  ; running a newer installer by hand deletes and recreates them, and deleting them unpins the app from the taskbar.
+  ; The built-in updater passes --updated, which always keeps them.
+  !undef allowToChangeInstallationDirectory
+
   Page custom useDedicatedInstallDir
 
   Function useDedicatedInstallDir
@@ -28,4 +33,16 @@
     ; Nothing to show, continue to the next page
     Abort
   FunctionEnd
+!macroend
+
+; Existing shortcuts are kept, so bring back a deleted Start menu shortcut when the installer is run by hand.
+; The desktop one is handled by "createDesktopShortcut": "always" in package.json.
+!macro customInstall
+  ${IfNot} ${isUpdated}
+  ${AndIfNot} ${FileExists} "$newStartMenuLink"
+    !insertmacro createMenuDirectory
+    CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+    ClearErrors
+    WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+  ${EndIf}
 !macroend

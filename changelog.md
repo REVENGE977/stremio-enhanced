@@ -619,3 +619,4 @@ This preview changes how the app starts and plays videos, so feedback is very we
 
 ### Fixed
 - Fixed the app showing up twice in the Windows volume mixer while a video plays.
+- Fixed the app getting unpinned from the Windows taskbar when you update by running the installer yourself.

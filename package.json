@@ -116,7 +116,8 @@
 		},
 		"nsis": {
 			"oneClick": false,
-			"allowToChangeInstallationDirectory": true
+			"allowToChangeInstallationDirectory": true,
+			"createDesktopShortcut": "always"
 		},
 		"mac": {
 			"target": "dmg",
