@@ -70,7 +70,11 @@ const useServerJSFlagPath = join(app.getPath("userData"), "use_server_js_for_str
 const transparencyEnabled = existsSync(transparencyFlagPath);
 let escExitFullscreenEnabled = true;
 
-app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,UseChromeOSDirectVideoDecoder');
+const disabledFeatures = ['BlockInsecurePrivateNetworkRequests', 'PrivateNetworkAccessSendPreflights', 'UseChromeOSDirectVideoDecoder'];
+// The Windows volume mixer lists every process that plays sound. MPV plays in this process, so Chromium's sound
+// (including the silent audio behind the media controls) has to as well, or the app is listed twice.
+if (process.platform === 'win32') disabledFeatures.push('AudioServiceOutOfProcess');
+app.commandLine.appendSwitch('disable-features', disabledFeatures.join(','));
 app.commandLine.appendSwitch('ignore-connections-limit', 'localhost,127.0.0.1');
 app.commandLine.appendSwitch('proxy-bypass-list', '127.0.0.1,localhost,::1');
 app.commandLine.appendSwitch('enable-quic');

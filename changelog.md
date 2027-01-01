@@ -614,3 +614,8 @@ This preview changes how the app starts and plays videos, so feedback is very we
 
 
 **Note:** If you use VLC, MPV, or PotPlayer as your external player, the app will ask you to confirm it once.
+
+## v1.5.0-preview.5
+
+### Fixed
+- Fixed the app showing up twice in the Windows volume mixer while a video plays.
