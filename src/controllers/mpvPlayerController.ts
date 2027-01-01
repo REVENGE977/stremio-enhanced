@@ -1496,6 +1496,11 @@ class MpvPlayerController {
             return subtitleProxyController.fetchSubtitleText(externalUrl);
         }
 
+        // Checked before touching the disk: looking up a Windows network path already contacts its server.
+        if (!isPresentablePath(externalUrl) || isNetworkPath(externalUrl) || isNetworkPath(resolve(externalUrl))) {
+            return null;
+        }
+
         try {
             if (existsSync(externalUrl)) {
                 const stats = statSync(externalUrl);
@@ -2147,9 +2152,21 @@ class MpvPlayerController {
         });
 
         ipcMain.handle(ENHANCED_API.MPV.FETCH_SUBTITLE_CUES, async (_event, rawUrl: unknown) => {
-            if (typeof rawUrl !== 'string' || !rawUrl.trim()) return [];
+            if (typeof rawUrl !== 'string') return [];
+            const trimmed = rawUrl.trim();
+            if (!trimmed) return [];
+            let parsed: URL;
             try {
-                const rawText = await this.loadExternalSubtitleText(rawUrl.trim());
+                parsed = new URL(trimmed);
+            } catch {
+                return [];
+            }
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                logger.warn(`Blocked non-HTTP subtitle cue fetch: '${trimmed.slice(0, 120)}'`);
+                return [];
+            }
+            try {
+                const rawText = await subtitleProxyController.fetchSubtitleText(trimmed);
                 return rawText ? parseSubtitleText(rawText) : [];
             } catch (err) {
                 logger.warn(`Failed to fetch/parse addon subtitle cues: ${err}`);
@@ -2351,10 +2368,17 @@ class MpvPlayerController {
         this.cacheDirectoryPickerOpen = true;
         try {
             const current = request.directory;
+            const safeDefaultPath =
+                isPresentablePath(current) &&
+                !isNetworkPath(current) &&
+                !isNetworkPath(resolve(current)) &&
+                existsSync(current)
+                    ? current
+                    : undefined;
             const options: Electron.OpenDialogOptions = {
                 title: 'Choose Cache Folder',
                 properties: ['openDirectory', 'createDirectory'],
-                ...(typeof current === 'string' && isAbsolute(current) && existsSync(current) ? { defaultPath: current } : {}),
+                ...(safeDefaultPath ? { defaultPath: safeDefaultPath } : {}),
             };
             const result = mainWindow && !mainWindow.isDestroyed()
                 ? await dialog.showOpenDialog(mainWindow, options)

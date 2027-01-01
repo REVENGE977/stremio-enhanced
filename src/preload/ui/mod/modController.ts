@@ -1,26 +1,48 @@
-import { ipcRenderer, shell } from "electron";
+import { randomBytes } from "crypto";
+import { contextBridge, ipcRenderer, shell } from "electron";
 import ModManager from "../../../core/ModManager";
 import { settingsBuilder } from "../settings/settingsBuilder";
 import Properties from "../../../core/Properties";
 import { getLogger } from "../../../utils/logger";
 import { STORAGE_KEYS, SELECTORS, CLASSES, FILE_EXTENSIONS } from "../../../constants";
 import { settingsAPI } from "../../api/settings";
-import { installPluginRuntime } from "./pluginRuntime";
+import { installPluginRuntime, type PluginRuntimeControls } from "./pluginRuntime";
+import { registerPluginClaim, revokePluginClaim } from "./pluginScopeBridge";
 import { openPluginSettingsModal } from "../../../components/plugin-settings-modal/pluginSettingsModal";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 
 const logger = getLogger("ModController");
 
 /** The plugins that are running, with the ID each one has in the plugin runtime. */
 const runningPlugins = new Map<string, number>();
 let lastPluginId = 0;
+/** Null if it couldn't be installed, and undefined until the first plugin starts. */
+let runtime: PluginRuntimeControls | null | undefined;
 
-/** Runs code in the page itself. Plugins can't be reached from the preload script. */
-function runInPage(code: string, id?: string): HTMLScriptElement {
+/** The files that the controls on the cards are for. Plugins can change the names and IDs in the page, but not these. */
+const pluginToggles = new WeakMap<Element, string>();
+const pluginSettingsButtons = new WeakMap<Element, string>();
+
+/** Runs a plugin in the page itself. Plugins can't be reached from the preload script. */
+function runInPage(code: string, id: string): HTMLScriptElement {
     const script = document.createElement("script");
     script.textContent = code;
-    if (id) script.id = id;
+    script.id = id;
     document.body.appendChild(script);
     return script;
+}
+
+/** Installs the plugin runtime the first time, while there are no plugins yet that could have changed the page. */
+function getRuntime(): PluginRuntimeControls | null | undefined {
+    if (runtime === undefined) {
+        runtime = null;
+        try {
+            runtime = contextBridge.executeInMainWorld({ func: installPluginRuntime });
+        } catch (err) {
+            logger.error(`Failed to install the plugin runtime: ${err}`);
+        }
+    }
+    return runtime;
 }
 
 function readEnabledPlugins(): string[] {
@@ -32,26 +54,56 @@ function readEnabledPlugins(): string[] {
     }
 }
 
+/** Goes by what's really running, because plugins can change how a toggle looks. */
+function isTurnedOn(pluginName: string): boolean {
+    return runningPlugins.has(pluginName) || readEnabledPlugins().includes(pluginName);
+}
+
+function setToggle(toggle: Element, checked: boolean): void {
+    toggle.classList.toggle(CLASSES.CHECKED, checked);
+    toggle.setAttribute("aria-checked", checked ? "true" : "false");
+}
+
 export const modController = {
-    loadPlugin: (pluginName: string): void => {
-        if (document.getElementById(pluginName)) return;
+    /** Remembers which plugin the controls on a card are for. */
+    registerPluginCard: (card: ParentNode, pluginName: string): void => {
+        const toggle = card.querySelector(".plugin");
+        if (toggle) pluginToggles.set(toggle, pluginName);
+        const settingsBtn = card.querySelector('[id$="-settings"]');
+        if (settingsBtn) pluginSettingsButtons.set(settingsBtn, pluginName);
+    },
+
+    /** Returns false if the plugin couldn't be started. */
+    loadPlugin: (pluginName: string): boolean => {
+        if (runningPlugins.has(pluginName)) return true;
 
         const pluginContent = ModManager.getPluginContent(pluginName);
         if (!pluginContent) {
             logger.error(`Plugin file not found or empty: ${pluginName}`);
-            return;
+            return false;
         }
 
         const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0];
-        const pluginBaseJson = JSON.stringify(pluginBaseName);
         const pluginNameJson = JSON.stringify(pluginName);
 
-        if (lastPluginId === 0) runInPage(`(${installPluginRuntime.toString()})();`).remove();
+        const controls = getRuntime();
+        if (!controls) {
+            logger.error(`Can't start ${pluginName} without the plugin runtime.`);
+            return false;
+        }
+
+        // The script below is in the page, where other plugins can read it, so both of these only work once.
         const pluginId = ++lastPluginId;
+        const startToken = randomBytes(24).toString("hex");
+        controls.allowStart(pluginId, startToken);
+        const claimToken = registerPluginClaim(pluginBaseName);
 
         const scopedScript = `
         (function() {
-            const _scope = window.__stremioEnhancedPlugins.start(${pluginId});
+            // This has to come first. Another plugin could have replaced any of the page's own functions to get the token.
+            const _scoped = window.__stremioEnhancedClaimPluginApi(${JSON.stringify(claimToken)});
+            if (!_scoped) throw new Error("This plugin's API was already claimed");
+            const _scope = window.__stremioEnhancedPlugins.start(${JSON.stringify(startToken)});
             const _playerUnsubs = new Map();
             const _scopedPlayer = {
                 on: (event, cb) => {
@@ -95,18 +147,17 @@ export const modController = {
             };
 
             const StremioEnhancedAPI = {
-                logger: {
-                    info: (message) => window.StremioEnhancedAPI.info(${pluginBaseJson}, message),
-                    warn: (message) => window.StremioEnhancedAPI.warn(${pluginBaseJson}, message),
-                    error: (message) => window.StremioEnhancedAPI.error(${pluginBaseJson}, message)
-                },
-                getSetting: (key) => window.StremioEnhancedAPI.getSetting(${pluginBaseJson}, key),
-                getSettings: () => window.StremioEnhancedAPI.getSettings(${pluginBaseJson}),
-                saveSetting: (key, value) => window.StremioEnhancedAPI.saveSetting(${pluginBaseJson}, key, value),
-                registerSettings: async (schema) => _scope.isActive() && window.StremioEnhancedAPI.registerSettings(${pluginBaseJson}, schema),
+                logger: { ..._scoped.logger },
+                getSetting: _scoped.getSetting,
+                getSettings: _scoped.getSettings,
+                saveSetting: _scoped.saveSetting,
+                getDataSettings: _scoped.getDataSettings,
+                saveDataSetting: _scoped.saveDataSetting,
+                registerSettings: async (schema) => _scope.isActive() && _scoped.registerSettings(schema),
+                clearRegisteredSettings: _scoped.clearRegisteredSettings,
                 onSettingsSaved: (callback) => {
                     if (!_scope.isActive()) return;
-                    window.StremioEnhancedAPI.onSettingsSaved(${pluginBaseJson}, (settings) => {
+                    _scoped.onSettingsSaved((settings) => {
                         if (_scope.isActive()) callback(settings);
                     });
                 },
@@ -136,7 +187,7 @@ export const modController = {
                 },
                 shell: window.StremioEnhancedAPI.shell,
                 player: _scopedPlayer,
-                showPrompt: (title, message, defaultValue) => window.StremioEnhancedAPI.showPrompt(${pluginBaseJson}, title, message, defaultValue)
+                showPrompt: _scoped.showPrompt
             };
 
             try {
@@ -149,7 +200,21 @@ export const modController = {
         `;
 
         runningPlugins.set(pluginName, pluginId);
-        runInPage(scopedScript, pluginName);
+        let script: HTMLScriptElement | null = null;
+        try {
+            script = runInPage(scopedScript, pluginName);
+        } catch (err) {
+            logger.error(`Failed to run ${pluginName}: ${err}`);
+        }
+        // The script has already run. If it didn't get this far, it has a syntax error or another plugin got in its way.
+        const wasClaimed = !revokePluginClaim(claimToken);
+        if (!wasClaimed || !controls.hasStarted(pluginId)) {
+            logger.error(`${pluginName} couldn't be started. Check it for syntax errors.`);
+            runningPlugins.delete(pluginName);
+            controls.stop(pluginId);
+            script?.remove();
+            return false;
+        }
 
         const enabledPlugins = readEnabledPlugins();
         if (!enabledPlugins.includes(pluginName)) {
@@ -157,20 +222,18 @@ export const modController = {
             localStorage.setItem(STORAGE_KEYS.ENABLED_PLUGINS, JSON.stringify(enabledPlugins));
         }
         logger.info(`Plugin ${pluginName} loaded!`);
+        return true;
     },
     
     /** Turns a plugin off and undoes what it did to the page. */
     unloadPlugin: (pluginName: string): void => {
-        document.getElementById(pluginName)?.remove();
+        const scriptEl = document.getElementById(pluginName);
+        if (scriptEl?.tagName === "SCRIPT") scriptEl.remove();
 
         const pluginId = runningPlugins.get(pluginName);
         if (pluginId !== undefined) {
             runningPlugins.delete(pluginName);
-            const script = runInPage(
-                `document.currentScript.dataset.done = window.__stremioEnhancedPlugins.stop(${pluginId});`
-            );
-            script.remove();
-            if (script.dataset.done !== "true") {
+            if (runtime?.stop(pluginId) !== true) {
                 logger.warn(`Some of what ${pluginName} did can't be undone without a reload.`);
                 modController._showReloadWarning();
             }
@@ -207,21 +270,29 @@ export const modController = {
         if (!container || container.dataset.enhancedPluginToggleBound === "true") return;
         container.dataset.enhancedPluginToggleBound = "true";
 
-        container.addEventListener("click", (e) => {
-            const checkbox = (e.target as HTMLElement).closest(".plugin") as HTMLElement | null;
+        const handleToggle = (e: Event) => {
+            if (!isTrustedUserEvent(e)) return;
+            const checkbox = (e.target as HTMLElement).closest(".plugin");
             if (!checkbox) return;
 
-            checkbox.classList.toggle(CLASSES.CHECKED);
-            const isChecked = checkbox.classList.contains(CLASSES.CHECKED);
-            checkbox.setAttribute("aria-checked", isChecked ? "true" : "false");
-            const pluginName = checkbox.getAttribute("name");
+            const pluginName = pluginToggles.get(checkbox);
             if (!pluginName) return;
 
-            if (isChecked) {
-                modController.loadPlugin(pluginName);
-            } else {
+            if (isTurnedOn(pluginName)) {
+                setToggle(checkbox, false);
                 modController.unloadPlugin(pluginName);
+            } else {
+                setToggle(checkbox, modController.loadPlugin(pluginName));
             }
+        };
+
+        container.addEventListener("click", handleToggle);
+        container.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            if (!isTrustedUserEvent(e)) return;
+            if (!(e.target as HTMLElement).closest(".plugin")) return;
+            e.preventDefault();
+            handleToggle(e);
         });
     },
 
@@ -230,15 +301,14 @@ export const modController = {
         if (!container || container.dataset.enhancedPluginOptionsBound === "true") return;
         container.dataset.enhancedPluginOptionsBound = "true";
 
-        container.addEventListener("click", async (e) => {
+        const handleOpen = async (e: Event) => {
+            if (!isTrustedUserEvent(e)) return;
             const target = e.target as HTMLElement;
-            const settingsBtn = target.closest('[id$="-settings"]');
+            const settingsBtn = target.closest<HTMLElement>('[id$="-settings"]');
 
             if (settingsBtn) {
-                const btnId = settingsBtn.getAttribute("id");
-                if (!btnId) return;
-
-                const pluginName = btnId.replace("-settings", "");
+                const pluginName = pluginSettingsButtons.get(settingsBtn);
+                if (!pluginName) return;
                 const pluginBaseName = pluginName.split(FILE_EXTENSIONS.PLUGIN)[0];
 
                 const schema = await settingsAPI.getRegisteredSettings(pluginBaseName);
@@ -268,6 +338,15 @@ export const modController = {
                     }
                 });
             }
+        };
+
+        container.addEventListener("click", (e) => { void handleOpen(e); });
+        container.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            if (!isTrustedUserEvent(e)) return;
+            if (!(e.target as HTMLElement).closest('[id$="-settings"]')) return;
+            e.preventDefault();
+            void handleOpen(e);
         });
     },
 
@@ -275,13 +354,19 @@ export const modController = {
         const themesBtn = document.getElementById("openthemesfolderBtn");
         if (themesBtn && themesBtn.dataset.enhancedBound !== "true") {
             themesBtn.dataset.enhancedBound = "true";
-            themesBtn.addEventListener("click", () => ModManager.openFolder(Properties.themesPath));
+            themesBtn.addEventListener("click", (e) => {
+                if (!isTrustedUserEvent(e)) return;
+                ModManager.openFolder(Properties.themesPath);
+            });
         }
 
         const pluginsBtn = document.getElementById("openpluginsfolderBtn");
         if (pluginsBtn && pluginsBtn.dataset.enhancedBound !== "true") {
             pluginsBtn.dataset.enhancedBound = "true";
-            pluginsBtn.addEventListener("click", () => ModManager.openFolder(Properties.pluginsPath));
+            pluginsBtn.addEventListener("click", (e) => {
+                if (!isTrustedUserEvent(e)) return;
+                ModManager.openFolder(Properties.pluginsPath);
+            });
         }
     },
 
@@ -290,52 +375,39 @@ export const modController = {
         if (!toggleAllBtn || toggleAllBtn.dataset.enhancedBound === "true") return;
         toggleAllBtn.dataset.enhancedBound = "true";
 
-        toggleAllBtn.addEventListener("click", () => {
+        toggleAllBtn.addEventListener("click", (e) => {
+            if (!isTrustedUserEvent(e)) return;
             const pluginCheckboxes = document.getElementsByClassName("plugin") as HTMLCollectionOf<HTMLElement>;
-            let enabledPlugins: string[] = [];
-            try {
-                const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]");
-                if (Array.isArray(parsed)) enabledPlugins = parsed;
-            } catch {
-                enabledPlugins = [];
-            }
-
-            const shouldEnableAll = enabledPlugins.length === 0;
+            const shouldEnableAll = readEnabledPlugins().length === 0;
 
             for (let i = 0; i < pluginCheckboxes.length; i++) {
-                const pluginName = pluginCheckboxes[i].getAttribute("name");
+                const pluginName = pluginToggles.get(pluginCheckboxes[i]);
                 if (!pluginName) continue;
 
-                const isChecked = pluginCheckboxes[i].classList.contains(CLASSES.CHECKED);
-
-                if (shouldEnableAll && !isChecked) {
-                    pluginCheckboxes[i].classList.add(CLASSES.CHECKED);
-                    pluginCheckboxes[i].setAttribute("aria-checked", "true");
-                    modController.loadPlugin(pluginName);
-                } else if (!shouldEnableAll && isChecked) {
-                    pluginCheckboxes[i].classList.remove(CLASSES.CHECKED);
-                    pluginCheckboxes[i].setAttribute("aria-checked", "false");
+                if (shouldEnableAll) {
+                    setToggle(pluginCheckboxes[i], modController.loadPlugin(pluginName));
+                } else if (isTurnedOn(pluginName)) {
+                    setToggle(pluginCheckboxes[i], false);
                     modController.unloadPlugin(pluginName);
                 }
             }
         });
     },
         
-    checkForItemUpdatesUI: async (itemFile: string): Promise<void> => {
+    checkForItemUpdatesUI: async (itemFile: string, card: ParentNode): Promise<void> => {
+        const updateButton = card.querySelector<HTMLElement>('[id$="-update"]');
+        if (!updateButton) return;
         const updateData = await ModManager.checkUpdateData(itemFile);
         if (!updateData) return;
 
         const type = itemFile.endsWith(FILE_EXTENSIONS.THEME) ? "theme" : "plugin";
 
         if (updateData.hasUpdate && updateData.newMetaData && updateData.newContent && updateData.installedMetaData) {
-            const updateButton = document.getElementById(`${itemFile}-update`);
-            if (!updateButton) return;
-
             updateButton.style.display = "flex";
-            updateButton.addEventListener("click", async () => {
-                
-                // Warn about non-registry updates for plugins
-                if (type === "plugin" && updateData.registryVersion !== updateData.newMetaData!.version) {
+            const runUpdate = async (e: Event) => {
+                if (!isTrustedUserEvent(e)) return;
+                // Warn about non-registry or unverified updates for plugins
+                if (type === "plugin" && !updateData.registryVerified) {
                     const result = await ipcRenderer.invoke(
                         'show-alert', "warning", "Confirm Update", 
                         `This update for ${updateData.installedMetaData!.name} version (v${updateData.newMetaData!.version}) isn't submitted to the registry (Community Marketplace) yet, and thus has not been confirmed safe.\n\nAre you sure you want to update? It's recommended to read the source code of the update before updating.`, 
@@ -350,6 +422,13 @@ export const modController = {
                 } else {
                     modController._applyUpdate(type, itemFile, updateData.newContent!, updateData.newMetaData!);
                 }
+            };
+            updateButton.addEventListener("click", (e) => { void runUpdate(e); });
+            updateButton.addEventListener("keydown", (e: KeyboardEvent) => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                if (!isTrustedUserEvent(e)) return;
+                e.preventDefault();
+                void runUpdate(e);
             });
         }
     },

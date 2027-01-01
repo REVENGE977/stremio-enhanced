@@ -1,5 +1,6 @@
 import { createModal } from "../modal/modal";
 import { createTextInput } from "../ui-controls/uiControls";
+import { isTrustedUserEvent } from "../../preload/utils/trustedEvents";
 
 /**
  * Displays an in-page text prompt modal and resolves with the entered text or null if cancelled.
@@ -50,6 +51,7 @@ export function showPromptModal(
         });
 
         input.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (!isTrustedUserEvent(e)) return;
             if (e.key === "Enter") {
                 e.preventDefault();
                 finish(input.value);

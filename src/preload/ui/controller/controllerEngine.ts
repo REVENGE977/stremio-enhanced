@@ -10,12 +10,15 @@ import {
     HostControllerEvent,
     ResolvedGlyphStyle,
 } from "../../../interfaces/ControllerTypes";
+import { dismissTopModal } from "../../../components/modal/modal";
 import Helpers from "../../../utils/Helpers";
 import {
     createDefaultControllerConfig,
     loadControllerConfig,
     saveControllerConfig,
 } from "./controllerConfig";
+import { closeSelectPicker, openSelectPicker } from "./selectPicker";
+import { dispatchTrustedClick } from "../../utils/trustedEvents";
 
 const BUTTON_PRESS_THRESHOLD = 0.5;
 const STICK_DIR_THRESHOLD = 0.5;
@@ -163,8 +166,9 @@ function isAnyModalOpen(): boolean {
     return false;
 }
 
-function dispatchNavCommand(detail: { cmd: string; dir?: string; delta?: number; x?: number; y?: number }): void {
-    window.dispatchEvent(new CustomEvent("stremio-enhanced-nav", { detail }));
+/** Sends a command to the navigation script in the page. Returns true if that script did something with it. */
+function dispatchNavCommand(detail: { cmd: string; dir?: string; delta?: number }): boolean {
+    return !window.dispatchEvent(new CustomEvent("stremio-enhanced-nav", { detail, cancelable: true }));
 }
 
 function dispatchSyntheticKey(key: string, opts: { shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean } = {}): void {
@@ -569,10 +573,10 @@ export class ControllerEngine {
                 if (clickPressed && !this.cursorMouseDown) {
                     const hitEl = document.elementFromPoint(this.cursorX, this.cursorY);
                     const selectEl = hitEl?.closest?.("select");
-                    if (selectEl) {
+                    if (selectEl instanceof HTMLSelectElement) {
                         // Native <select> OS popups cannot be interacted with via virtual cursor or Gamescope.
-                        // Open our DOM-based controller-friendly select picker instead.
-                        dispatchNavCommand({ cmd: "openSelectAt", x: this.cursorX, y: this.cursorY });
+                        // Open our preload-owned controller-friendly select picker instead.
+                        openSelectPicker(selectEl);
                     } else {
                         this.cursorMouseDown = true;
                         this.sendCursorMouse("down");
@@ -656,6 +660,25 @@ export class ControllerEngine {
         return false;
     }
 
+    /** Clicks the focused element. This happens here and not in the page, because our own controls ignore clicks from there. */
+    private activateFocusedControl(): void {
+        const active = document.activeElement;
+        // The page's script focuses something first if nothing usable has the focus.
+        if (dispatchNavCommand({ cmd: "activate" })) return;
+        if (!(active instanceof HTMLElement) || active === document.body || document.activeElement !== active) return;
+
+        if (active instanceof HTMLSelectElement) {
+            openSelectPicker(active);
+        } else if (
+            active instanceof HTMLTextAreaElement ||
+            (active instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit"].includes(active.type))
+        ) {
+            active.focus();
+        } else {
+            dispatchTrustedClick(active);
+        }
+    }
+
     private handleNavInput(
         entry: PerControllerRuntime,
         now: number,
@@ -676,10 +699,12 @@ export class ControllerEngine {
         if (this.shouldFireRepeat(entry, "nav:right", rightHeld, now)) dispatchNavCommand({ cmd: "navigate", dir: "right" });
 
         if (this.matchesAny(justPressed, b.confirm)) {
-            dispatchNavCommand({ cmd: "activate" });
+            this.activateFocusedControl();
         }
         if (this.matchesAny(justPressed, b.back)) {
-            if (isAnyModalOpen()) {
+            if (closeSelectPicker() || dismissTopModal()) {
+                // That was one of ours
+            } else if (isAnyModalOpen()) {
                 dispatchNavCommand({ cmd: "closeModal" });
             } else {
                 window.history.back();
@@ -759,11 +784,7 @@ export class ControllerEngine {
             return true;
         }
 
-        const selectModal = document.getElementById("enhanced-controller-select-modal");
-        if (selectModal) {
-            // Clicking the overlay backdrop runs closePicker() and restores focus to the <select>.
-            selectModal.click();
-            if (selectModal.isConnected) selectModal.remove();
+        if (closeSelectPicker() || dismissTopModal()) {
             return true;
         }
 
@@ -772,16 +793,7 @@ export class ControllerEngine {
 
         const topDrawer = openDrawers[openDrawers.length - 1];
 
-        // 1. Our own alert modal
-        if (topDrawer.id && topDrawer.id.startsWith("alert-modal-")) {
-            const btns = topDrawer.querySelectorAll<HTMLElement>(".alert-dialog-btn");
-            if (btns.length > 0) {
-                btns[btns.length - 1].click();
-                return true;
-            }
-        }
-
-        // 2. Direct close button inside the drawer (Stremio SideDrawer, ModalDialog, etc.)
+        // 1. Direct close button inside the drawer (Stremio SideDrawer, ModalDialog, etc.)
         const closeBtn = topDrawer.querySelector<HTMLElement>(
             '[class*="close-button"], [aria-label*="Close" i], [title*="Close" i]'
         );
@@ -790,7 +802,7 @@ export class ControllerEngine {
             return true;
         }
 
-        // 3. Side drawer toggle button in the player container
+        // 2. Side drawer toggle button in the player container
         const isSideDrawer = Array.from(topDrawer.classList).some((c) => c.includes("side-drawer"));
         if (isSideDrawer) {
             const playerRoot = document.querySelector<HTMLElement>('[class*="player-container"]') || document;
@@ -801,7 +813,7 @@ export class ControllerEngine {
             }
         }
 
-        // 4. Active control-bar button that opened the popup menu (Subtitles, Audio, Speed, Info, etc.)
+        // 3. Active control-bar button that opened the popup menu (Subtitles, Audio, Speed, Info, etc.)
         const playerRoot = document.querySelector<HTMLElement>('[class*="player-container"]') || document;
         const activeBarBtn = playerRoot.querySelector<HTMLElement>(
             '[class*="control-bar-"] [class*="control-bar-button-"][class*="active"]'
@@ -811,7 +823,7 @@ export class ControllerEngine {
             return true;
         }
 
-        // 5. Click the menu/drawer layer backdrop outside the drawer card
+        // 4. Click the menu/drawer layer backdrop outside the drawer card
         if (this.clickDrawerBackdrop(topDrawer)) {
             return true;
         }
@@ -847,7 +859,7 @@ export class ControllerEngine {
         if (this.shouldFireRepeat(entry, "nav:right", rightHeld, now)) dispatchNavCommand({ cmd: "navigate", dir: "right" });
 
         if (this.matchesAny(justPressed, nb.confirm)) {
-            dispatchNavCommand({ cmd: "activate" });
+            this.activateFocusedControl();
         }
         // Pressing Back / Exit while any player dialog/menu is open closes ONLY that dialog,
         // never exiting the video player!
@@ -896,7 +908,7 @@ export class ControllerEngine {
         }
 
         if (this.matchesAny(justPressed, nb.confirm)) {
-            dispatchNavCommand({ cmd: "activate" });
+            this.activateFocusedControl();
             // If clicking a control bar button opened a drawer (e.g. Subtitles/Audio/Episodes),
             // move focus into that drawer after it mounts.
             setTimeout(() => {

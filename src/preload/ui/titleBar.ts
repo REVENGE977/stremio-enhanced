@@ -2,6 +2,7 @@ import { ipcRenderer } from "electron";
 import { ICONS, IPC_CHANNELS, SELECTORS } from "../../constants";
 import { getTitleBarTemplate } from "../../components/title-bar/titleBar";
 import logger from "../../utils/logger";
+import { isTrustedUserEvent } from "../utils/trustedEvents";
 
 let transparencyStatusCache: boolean | null = null;
 let globalListenersBound = false;
@@ -86,19 +87,23 @@ export function addTitleBar(): void {
         updateAllMaximizeIcons(isMax);
     }).catch(() => {});
 
-    titleBar.querySelector("#minimizeApp-btn")?.addEventListener("click", () => {
+    titleBar.querySelector("#minimizeApp-btn")?.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         ipcRenderer.send(IPC_CHANNELS.MINIMIZE_WINDOW);
     });
 
-    titleBar.querySelector("#maximizeApp-btn")?.addEventListener("click", () => {
+    titleBar.querySelector("#maximizeApp-btn")?.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         ipcRenderer.send(IPC_CHANNELS.MAXIMIZE_WINDOW);
     });
 
-    titleBar.querySelector("#closeApp-btn")?.addEventListener("click", () => {
+    titleBar.querySelector("#closeApp-btn")?.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         ipcRenderer.send(IPC_CHANNELS.CLOSE_WINDOW);
     });
 
     titleBar.addEventListener("mousedown", (e: MouseEvent) => {
+        if (!isTrustedUserEvent(e)) return;
         e.stopPropagation();
 
         if ((e.target as HTMLElement).closest('.title-bar-buttons') || isWindowMaximized || isWindowFullscreen) {
@@ -114,6 +119,7 @@ export function addTitleBar(): void {
     });
 
     titleBar.addEventListener("dblclick", (e: MouseEvent) => {
+        if (!isTrustedUserEvent(e)) return;
         e.stopPropagation();
 
         if ((e.target as HTMLElement).closest('.title-bar-buttons')) return;

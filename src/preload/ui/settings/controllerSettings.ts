@@ -20,6 +20,7 @@ import {
     createSubsectionTitle,
     createToggleOption,
 } from "../../../components/ui-controls/uiControls";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 
 export function buildControllerCategoryContent(category: HTMLElement): void {
     const cfg = controllerEngine.getConfig();
@@ -276,15 +277,18 @@ export function buildControllerCategoryContent(category: HTMLElement): void {
         }
     };
 
-    navTabBtn.addEventListener("click", () => {
+    navTabBtn.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         activeTab = "nav";
         syncBindingsList();
     });
-    playerTabBtn.addEventListener("click", () => {
+    playerTabBtn.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         activeTab = "player";
         syncBindingsList();
     });
-    resetBtn.addEventListener("click", async () => {
+    resetBtn.addEventListener("click", async (e) => {
+        if (!isTrustedUserEvent(e)) return;
         await controllerEngine.resetBindingsToDefaults();
         syncBindingsList();
         Helpers.createToast("controllerResetToast", "Controller Bindings", "Reset to defaults.", "info", 2000);

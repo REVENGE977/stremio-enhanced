@@ -934,118 +934,6 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     tryPatchSpatialNavigationSearch();
     ensureNavBarsFocusable();
 
-    function openSelectPicker(selectEl) {
-        if (!(selectEl instanceof HTMLSelectElement)) return false;
-        const existing = document.getElementById('enhanced-controller-select-modal');
-        if (existing) existing.remove();
-
-        const overlay = document.createElement('div');
-        overlay.id = 'enhanced-controller-select-modal';
-        overlay.className = 'enhanced-select-modal-overlay';
-        Object.assign(overlay.style, {
-            position: 'fixed',
-            inset: '0',
-            background: 'rgba(0, 0, 0, 0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: '2147483646',
-        });
-
-        const dialog = document.createElement('div');
-        dialog.setAttribute('role', 'dialog');
-        dialog.setAttribute('aria-modal', 'true');
-        Object.assign(dialog.style, {
-            background: '#181720',
-            border: '1px solid rgba(255, 255, 255, 0.14)',
-            borderRadius: '14px',
-            padding: '16px',
-            minWidth: '280px',
-            maxWidth: '440px',
-            maxHeight: '70vh',
-            overflowY: 'auto',
-            boxShadow: '0 16px 48px rgba(0, 0, 0, 0.6)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-        });
-
-        const closePicker = () => {
-            overlay.remove();
-            if (selectEl.isConnected) {
-                selectEl.focus({ preventScroll: true });
-            }
-        };
-
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) closePicker();
-        });
-
-        let selectedBtn = null;
-        const options = Array.from(selectEl.options);
-        for (let i = 0; i < options.length; i++) {
-            const opt = options[i];
-            if (opt.disabled) continue;
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.textContent = opt.textContent || opt.value;
-            const isSelected = opt.value === selectEl.value;
-            Object.assign(btn.style, {
-                textAlign: 'left',
-                padding: '10px 14px',
-                borderRadius: '8px',
-                border: '1px solid transparent',
-                background: isSelected ? 'rgba(123, 91, 245, 0.32)' : 'rgba(255, 255, 255, 0.06)',
-                color: '#ffffff',
-                fontSize: '0.95rem',
-                cursor: 'pointer',
-                width: '100%',
-            });
-            btn.addEventListener('mouseenter', () => {
-                btn.style.background = 'rgba(123, 91, 245, 0.45)';
-            });
-            btn.addEventListener('mouseleave', () => {
-                btn.style.background = isSelected ? 'rgba(123, 91, 245, 0.32)' : 'rgba(255, 255, 255, 0.06)';
-            });
-            btn.addEventListener('click', () => {
-                if (selectEl.value !== opt.value) {
-                    selectEl.value = opt.value;
-                    selectEl.dispatchEvent(new Event('input', { bubbles: true }));
-                    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-                }
-                closePicker();
-            });
-            dialog.appendChild(btn);
-            if (isSelected) selectedBtn = btn;
-        }
-
-        overlay.appendChild(dialog);
-        document.body.appendChild(overlay);
-
-        const toFocus = selectedBtn || dialog.querySelector('button');
-        if (toFocus instanceof HTMLElement) {
-            markNavInput();
-            toFocus.focus({ preventScroll: true });
-        }
-        return true;
-    }
-
-    function activateElement(el) {
-        if (!(el instanceof HTMLElement)) return false;
-        if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-            el.focus();
-            if (el.type === 'checkbox' || el.type === 'radio' || el.type === 'button' || el.type === 'submit') {
-                el.click();
-            }
-            return true;
-        }
-        if (el.tagName === 'SELECT') {
-            return openSelectPicker(el);
-        }
-        el.click();
-        return true;
-    }
-
     function findOffscreenDirectionalCandidate(origin, dir, modal, excludeNav) {
         if (!(origin instanceof Element)) return null;
         const originRect = origin.getBoundingClientRect();
@@ -1212,15 +1100,6 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
     }
 
     function closeActiveModal() {
-        const selectModal = document.getElementById('enhanced-controller-select-modal');
-        if (selectModal) {
-            // Clicking the overlay backdrop runs closePicker() and restores focus to the <select> without dispatching Escape.
-            selectModal.click();
-            if (selectModal.isConnected) {
-                selectModal.remove();
-            }
-            return true;
-        }
         const modal = getActiveModalContainer();
         if (!modal) return false;
         const closeBtn = modal.querySelector(
@@ -1269,10 +1148,12 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
 
     window.__STREMIO_ENHANCED_NAV__ = {
         navigate: navigateDirection,
+        // Focuses something if nothing usable has the focus. Otherwise the controller engine clicks the focused element,
+        // because Enhanced's own controls ignore clicks that come from the page.
         activateFocused: () => {
             const active = document.activeElement;
             if (active && active !== document.body && active !== document.documentElement && isCandidateVisibleForSpatialNav(active)) {
-                return activateElement(active);
+                return false;
             }
             const first = pickBestContentTarget(document.body, true);
             if (first instanceof HTMLElement) {
@@ -1374,7 +1255,9 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         if (!nav) return;
         document.documentElement.classList.add('enhanced-controller-nav');
         if (detail.cmd === 'navigate') nav.navigate(detail.dir);
-        else if (detail.cmd === 'activate') nav.activateFocused();
+        else if (detail.cmd === 'activate') {
+            if (nav.activateFocused()) e.preventDefault();
+        }
         else if (detail.cmd === 'focusFirst') nav.focusFirst();
         else if (detail.cmd === 'closeModal') nav.closeActiveModal();
         else if (detail.cmd === 'cycleTab') nav.cycleNavTab(detail.delta || 1);
@@ -1383,13 +1266,6 @@ const MAIN_WORLD_NAV_FIX_SCRIPT = `
         else if (detail.cmd === 'blurFocus') {
             if (document.activeElement instanceof HTMLElement) {
                 document.activeElement.blur();
-            }
-        }
-        else if (detail.cmd === 'openSelectAt' && typeof detail.x === 'number' && typeof detail.y === 'number') {
-            const hit = document.elementFromPoint(detail.x, detail.y);
-            const sel = hit && hit.closest ? hit.closest('select') : null;
-            if (sel instanceof HTMLSelectElement) {
-                openSelectPicker(sel);
             }
         }
     });

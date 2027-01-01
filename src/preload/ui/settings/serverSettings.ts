@@ -5,6 +5,7 @@ import { getLogger } from "../../../utils/logger";
 import { showRichAlert } from "../../../components/alert-modal/alertModal";
 import { createButton, createToggleOption } from "../../../components/ui-controls/uiControls";
 import { reloadServer } from "../../setup/initialization";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 import type { OptimizeServerSettingsResult, StreamingServerStatus, TorrentLimits } from "../../../utils/StreamingServer";
 
 const logger = getLogger("ServerSettings");
@@ -356,7 +357,8 @@ export function buildServerCategoryContent(category: HTMLElement): void {
         }
     };
 
-    serverActionBtn.addEventListener("click", async () => {
+    serverActionBtn.addEventListener("click", async (e) => {
+        if (!isTrustedUserEvent(e)) return;
         if (!currentStatus) return;
         if (currentStatus.running) {
             void reloadServer();
@@ -378,11 +380,13 @@ export function buildServerCategoryContent(category: HTMLElement): void {
         renderServerInfo(updated);
     });
 
-    openServerBtn.addEventListener("click", () => {
+    openServerBtn.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         openStreamingServerFolder();
     });
 
-    checkServerUpdatesBtn.addEventListener("click", () => {
+    checkServerUpdatesBtn.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         void checkServerJsUpdateAndSetup(true).then(async () => {
             const updated = await getServerStatus();
             renderServerInfo(updated);
@@ -431,7 +435,8 @@ export function buildServerCategoryContent(category: HTMLElement): void {
         title: "Raise the streaming server's torrent limits",
     });
 
-    optimizeServerBtn.addEventListener("click", async () => {
+    optimizeServerBtn.addEventListener("click", async (e) => {
+        if (!isTrustedUserEvent(e)) return;
         optimizeServerBtn.style.pointerEvents = "none";
         optimizeServerBtn.textContent = "Applying...";
         await applyFasterServerSettings();

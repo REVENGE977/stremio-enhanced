@@ -1,4 +1,5 @@
 import { CLASSES } from "../../constants";
+import { isTrustedUserEvent } from "../../preload/utils/trustedEvents";
 import Helpers from "../../utils/Helpers";
 import { injectUiControlStyles } from "../ui-controls/uiControlsStyles";
 
@@ -96,7 +97,7 @@ export function createMarketplaceCard(
     metaData: ModMetaData,
     type: "Plugin" | "Theme",
     installed: boolean,
-    onAction: (mod: ModMetaData, type: "Plugin" | "Theme", willInstall: boolean, btn: HTMLElement) => Promise<void>
+    onAction: (mod: ModMetaData, type: "Plugin" | "Theme", btn: HTMLElement) => Promise<void>
 ): HTMLElement {
     const html = getModItemTemplate(metaData, type, installed);
     const wrapper = document.createElement("div");
@@ -105,9 +106,16 @@ export function createMarketplaceCard(
 
     const btn = card.querySelector<HTMLElement>(".modActionBtn");
     if (btn) {
-        btn.addEventListener("click", async () => {
-            const willInstall = btn.getAttribute("title") === "Install";
-            await onAction(metaData, type, willInstall, btn);
+        btn.addEventListener("click", async (e) => {
+            if (!isTrustedUserEvent(e)) return;
+            await onAction(metaData, type, btn);
+        });
+        btn.addEventListener("keydown", async (e: KeyboardEvent) => {
+            if (!isTrustedUserEvent(e)) return;
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                await onAction(metaData, type, btn);
+            }
         });
     }
 

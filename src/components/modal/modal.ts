@@ -1,3 +1,4 @@
+import { isTrustedUserEvent } from "../../preload/utils/trustedEvents";
 import { injectModalStyles } from "./modalStyles";
 
 export type ModalButtonVariant = "primary" | "secondary" | "danger";
@@ -29,6 +30,19 @@ export interface ModalHandle {
     dialog: HTMLElement;
     body: HTMLElement;
     close: () => void;
+}
+
+/** The open modals that can be dismissed, from bottom to top. */
+const openModals: Array<{ backdrop: HTMLElement; dismiss: () => void }> = [];
+
+/** Dismisses the top modal, like its close button and Escape do. Returns false if there is none. */
+export function dismissTopModal(): boolean {
+    for (let modal = openModals.pop(); modal; modal = openModals.pop()) {
+        if (!modal.backdrop.isConnected) continue; // removed without being closed
+        modal.dismiss();
+        return true;
+    }
+    return false;
 }
 
 const CLOSE_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`;
@@ -76,6 +90,8 @@ export function createModal(options: ModalOptions): ModalHandle {
     const close = () => {
         if (closed) return;
         closed = true;
+        const index = openModals.findIndex((modal) => modal.backdrop === backdrop);
+        if (index !== -1) openModals.splice(index, 1);
         window.removeEventListener("keydown", keyHandler);
         backdrop.remove();
     };
@@ -95,7 +111,10 @@ export function createModal(options: ModalOptions): ModalHandle {
         closeBtn.title = "Close";
         closeBtn.setAttribute("aria-label", "Close");
         closeBtn.innerHTML = CLOSE_ICON_SVG;
-        closeBtn.addEventListener("click", dismiss);
+        closeBtn.addEventListener("click", (e: MouseEvent) => {
+            if (!isTrustedUserEvent(e)) return;
+            dismiss();
+        });
         header.appendChild(closeBtn);
     }
 
@@ -148,8 +167,12 @@ export function createModal(options: ModalOptions): ModalHandle {
                 close();
             };
 
-            btn.addEventListener("click", activate);
+            btn.addEventListener("click", (e: MouseEvent) => {
+                if (!isTrustedUserEvent(e)) return;
+                activate();
+            });
             btn.addEventListener("keydown", (e: KeyboardEvent) => {
+                if (!isTrustedUserEvent(e)) return;
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     activate();
@@ -175,6 +198,7 @@ export function createModal(options: ModalOptions): ModalHandle {
 
     if (options.closeOnBackdrop) {
         backdrop.addEventListener("click", (e: MouseEvent) => {
+            if (!isTrustedUserEvent(e)) return;
             if (e.target === backdrop) {
                 dismiss();
             }
@@ -183,6 +207,7 @@ export function createModal(options: ModalOptions): ModalHandle {
 
     const keyHandler = (e: KeyboardEvent) => {
         if (options.closeOnEscape !== false && e.key === "Escape") {
+            if (!isTrustedUserEvent(e)) return;
             e.preventDefault();
             e.stopPropagation();
             dismiss();
@@ -191,6 +216,7 @@ export function createModal(options: ModalOptions): ModalHandle {
     window.addEventListener("keydown", keyHandler);
 
     document.body.appendChild(backdrop);
+    openModals.push({ backdrop, dismiss });
 
     if (options.autoFocusBody) {
         try {

@@ -1,5 +1,6 @@
 import { mpvPlayerAPI } from '../../api/mpvPlayer';
 import { addShellMessageListener } from '../mpvShellBridge';
+import { isTrustedUserEvent } from '../../utils/trustedEvents';
 
 // Stremio Web's ShellVideo maps 100% subtitle size to MPV sub-scale = 36 / 55 (~0.654545).
 export const STREMIO_SUB_SCALE_BASE = 36 / 55;
@@ -331,8 +332,12 @@ function bindStepButton(btn: HTMLElement, direction: -1 | 1, getRefs: () => Size
         }
     };
 
-    btn.addEventListener('click', handleTrigger, true);
+    btn.addEventListener('click', (e) => {
+        if (!isTrustedUserEvent(e)) return;
+        handleTrigger(e);
+    }, true);
     btn.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (!isTrustedUserEvent(e)) return;
         if (e.key === 'Enter' || e.key === ' ') {
             handleTrigger(e);
         }

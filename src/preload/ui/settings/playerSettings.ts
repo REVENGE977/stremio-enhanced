@@ -3,6 +3,7 @@ import { CLASSES } from "../../../constants";
 import { mpvPlayerAPI } from "../../api/mpvPlayer";
 import { alertAPI } from "../../api/alert";
 import { preloadAPI } from "../../api/preload";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 import { isEmbeddedMpvEnabled } from "../mpvShellBridge";
 import { isPauseOnMinimizeEnabled, setPauseOnMinimizeEnabled } from "../pauseOnMinimize";
 import { isThumbnailPreviewEnabled, setThumbnailPreviewEnabledState } from "../player/thumbnailPreview";
@@ -235,7 +236,8 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         </div>
     `;
     const mpvConfigInput = mpvConfigOption.querySelector<HTMLInputElement>("#mpvConfigLocationInput")!;
-    mpvConfigInput.addEventListener("change", async () => {
+    mpvConfigInput.addEventListener("change", async (e) => {
+        if (!isTrustedUserEvent(e)) return;
         const { status, location } = await mpvPlayerAPI.setMpvConfigLocation(mpvConfigInput.value);
         mpvConfigInput.value = location;
         if (status === "invalid") {
@@ -243,9 +245,10 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
         }
     });
     mpvConfigInput.addEventListener("keydown", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         if (e.key === "Enter") {
             e.preventDefault();
-            mpvConfigInput.blur(); // Saves it, through the change event
+            mpvConfigInput.blur(); // Saves it, through the native trusted change event
         }
     });
     const mpvConfigBrowseBtn = createButton({

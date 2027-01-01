@@ -3,6 +3,7 @@ import { getDownloadIcon } from "../../../utils/icons";
 import { getLogger } from "../../../utils/logger";
 import { DOWNLOAD_ID_PREFIX, isDownloadable } from "../../../utils/StreamDownload";
 import { downloadsAPI } from "../../api/downloads";
+import { dispatchTrustedClick, isTrustedUserEvent } from "../../utils/trustedEvents";
 import { MENU_ATTR, NATIVE_ATTR, readMenuContext } from "./menuContext";
 import { startDownload } from "./startDownload";
 
@@ -30,14 +31,16 @@ function createOption(sample: Element, icon: string, label: string, onSelect: ()
     option.appendChild(text);
 
     option.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         e.stopPropagation(); // the stream below the menu would start playing
         onSelect();
     });
     option.addEventListener("keydown", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();
         e.stopPropagation();
-        option.click();
+        dispatchTrustedClick(option);
     });
     return option;
 }

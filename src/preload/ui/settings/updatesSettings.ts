@@ -3,6 +3,7 @@ import { Marked } from "marked";
 import Updater, { LatestClientRelease } from "../../../core/Updater";
 import type { UpdateCheckResult, UpdateState } from "../../../core/UpdateManager";
 import { updatesAPI } from "../../api/updates";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 import { CLASSES, STORAGE_KEYS, URLS } from "../../../constants";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
@@ -274,7 +275,10 @@ function renderUpdateModalState(statusEl: HTMLElement, state: UpdateState): void
             openBtn.className = "enhanced-modal-btn variant-secondary";
             openBtn.textContent = "Open Downloaded File";
             openBtn.style.marginTop = "8px";
-            openBtn.addEventListener("click", () => { void updatesAPI.openDownloaded(); });
+            openBtn.addEventListener("click", (e) => {
+                if (!isTrustedUserEvent(e)) return;
+                void updatesAPI.openDownloaded();
+            });
             statusEl.appendChild(openBtn);
         }
     } else if (state.status === "ready") {

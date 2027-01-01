@@ -84,10 +84,11 @@ export function checkSettings(): void {
             const themesListEl = document.getElementById("enhanced-themes-list");
             if (themesListEl) {
                 themesListEl.insertAdjacentHTML("afterbegin", getDefaultThemeTemplate(isCurrentThemeDefault));
+                settingsBuilder.registerThemeButton(themesListEl.querySelector('[data-theme-file="Default"]'), "Default");
             } else {
-                document
-                    .querySelector(SELECTORS.THEMES_CATEGORY)
-                    ?.firstElementChild?.insertAdjacentHTML("afterend", getDefaultThemeTemplate(isCurrentThemeDefault));
+                const themesCategoryEl = document.querySelector(SELECTORS.THEMES_CATEGORY);
+                themesCategoryEl?.firstElementChild?.insertAdjacentHTML("afterend", getDefaultThemeTemplate(isCurrentThemeDefault));
+                settingsBuilder.registerThemeButton(themesCategoryEl?.querySelector('[data-theme-file="Default"]') ?? null, "Default");
             }
 
             syncModLists();

@@ -1,4 +1,5 @@
 import { CLASSES } from "../../constants";
+import { dispatchTrustedClick, isTrustedUserEvent } from "../../preload/utils/trustedEvents";
 import { injectUiControlStyles } from "./uiControlsStyles";
 
 export interface OptionRowConfig {
@@ -173,8 +174,12 @@ export function createToggle(config: ToggleConfig): ToggleHandle {
             setChecked(next);
             void config.onChange?.(next, el);
         };
-        el.addEventListener("click", activate);
+        el.addEventListener("click", (e: MouseEvent) => {
+            if (!isTrustedUserEvent(e)) return;
+            activate();
+        });
         el.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (!isTrustedUserEvent(e)) return;
             if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 activate();
@@ -231,7 +236,8 @@ export function createSelect(config: SelectConfig): HTMLSelectElement {
     }
 
     if (config.onChange) {
-        select.addEventListener("change", () => {
+        select.addEventListener("change", (e: Event) => {
+            if (!isTrustedUserEvent(e)) return;
             void config.onChange?.(select.value, select);
         });
     }
@@ -303,7 +309,8 @@ export function createSliderOption(config: SliderOptionConfig): HTMLElement {
     valueEl.className = "enhanced-slider-value";
     valueEl.textContent = config.formatValue(config.value);
 
-    input.addEventListener("input", () => {
+    input.addEventListener("input", (e: Event) => {
+        if (!isTrustedUserEvent(e)) return;
         const val = parseFloat(input.value);
         updateSliderProgress(input);
         valueEl.textContent = config.formatValue(val);
@@ -313,7 +320,8 @@ export function createSliderOption(config: SliderOptionConfig): HTMLElement {
     });
 
     if (config.commitOnRelease) {
-        input.addEventListener("change", () => {
+        input.addEventListener("change", (e: Event) => {
+            if (!isTrustedUserEvent(e)) return;
             const val = parseFloat(input.value);
             updateSliderProgress(input);
             valueEl.textContent = config.formatValue(val);
@@ -346,14 +354,16 @@ export function createButton(config: ButtonConfig): HTMLElement {
 
     if (config.onClick) {
         btn.addEventListener("click", (e) => {
+            if (!isTrustedUserEvent(e)) return;
             void config.onClick?.(e);
         });
     }
 
     btn.addEventListener("keydown", (e: KeyboardEvent) => {
+        if (!isTrustedUserEvent(e)) return;
         if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            btn.click();
+            dispatchTrustedClick(btn);
         }
     });
 

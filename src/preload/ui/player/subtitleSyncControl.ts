@@ -1,6 +1,7 @@
 import { webFrame } from 'electron';
 import Helpers from '../../../utils/Helpers';
 import { mpvPlayerAPI } from '../../api/mpvPlayer';
+import { isTrustedUserEvent } from '../../utils/trustedEvents';
 import { addShellMessageListener } from '../mpvShellBridge';
 import {
     calculateSyncedDelay,
@@ -1586,6 +1587,10 @@ async function resolveExtraSubtitleCues(extra: WebExtraSubtitleState): Promise<S
         return text ? parseSubtitleText(text) : [];
     }
 
+    if (!/^https?:\/\//i.test(extra.url)) {
+        return [];
+    }
+
     return mpvPlayerAPI.fetchSubtitleCues(extra.url).catch(() => []);
 }
 
@@ -1668,7 +1673,7 @@ async function collectSyncTargets(preferredSlot?: SubtitleSlot): Promise<{
         });
     }
 
-    // 3. MPV Secondary Subtitle track (dual subtitles)
+    // 3. MPV Secondary Subtitle track
     if (secondarySnap?.secondaryTrack) {
         const track = secondarySnap.secondaryTrack;
         const originLabel =
@@ -1762,7 +1767,7 @@ export async function openSubtitleSyncPicker(preferredSlot?: SubtitleSlot): Prom
         backdrop.appendChild(el);
     }
     // Always mount directly at the end of document.body and promote into the HTML Top Layer
-    // so plugin bars (e.g. Dual Subtitles) and Stremio menus can never render on top of the picker.
+    // so bars from plugins and Stremio menus can never render on top of the picker.
     const host = document.body || document.documentElement;
     if (host) {
         host.appendChild(backdrop);
@@ -1882,6 +1887,7 @@ function injectMenuSyncButton(): void {
     });
 
     const triggerSync = (e: Event) => {
+        if (!isTrustedUserEvent(e)) return;
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -1940,6 +1946,7 @@ export function setupSubtitleSyncControl(): void {
             if (!isPlayerRoute()) return;
 
             if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 's') {
+                if (!isTrustedUserEvent(e)) return;
                 if (!isOpen && isEditableTarget(e.target)) return;
                 e.preventDefault();
                 e.stopPropagation();

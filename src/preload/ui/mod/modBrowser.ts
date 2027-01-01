@@ -118,11 +118,14 @@ export async function renderMarketplaceInline(forceReload = false): Promise<void
         const handleAction = async (
             mod: ModMetaData,
             type: "Plugin" | "Theme",
-            willInstall: boolean,
             btn: HTMLElement
         ) => {
             const typeLower = type.toLowerCase() as "plugin" | "theme";
             const fileName = Helpers.getFileNameFromUrl(mod.download);
+            // Go by the files, because plugins can change what the button says.
+            const willInstall = typeLower === "plugin"
+                ? !ModManager.isPluginInstalled(fileName)
+                : !ModManager.isThemeInstalled(fileName);
             const label = btn.querySelector(".enhanced-action-label") || btn;
 
             if (willInstall) {

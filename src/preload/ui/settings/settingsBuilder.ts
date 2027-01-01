@@ -8,6 +8,7 @@ import { getLogger } from "../../../utils/logger";
 import { SELECTORS, CLASSES, STORAGE_KEYS, FILE_EXTENSIONS, ENHANCED_ROUTE } from "../../../constants";
 import { settingsAPI } from "../../api/settings";
 import { applyThemeAPI } from "../../api/applyTheme";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 import { modController } from "../mod/modController";
 import { renderMarketplaceInline } from "../mod/modBrowser";
 import { SETTINGS_STYLES, SETTINGS_STYLE_ID } from "./settingsStyles";
@@ -21,6 +22,8 @@ import { buildUpdatesCategoryContent } from "./updatesSettings";
 import { settingsSearch } from "./settingsSearch";
 
 const logger = getLogger("SettingsBuilder");
+/** The themes that the Apply buttons are for. Plugins can change the names in the page, but not these. */
+const themeButtons = new WeakMap<Element, string>();
 
 const LIST_LAYOUT_CATEGORIES = new Set(["themes", "plugins", "marketplace"]);
 
@@ -146,6 +149,7 @@ function createDeveloperFooter(attrName: string, groupClass?: string, labelClass
     link.className = "enhanced-nav-footer-link";
     link.textContent = "REVENGE977";
     link.addEventListener("click", (e) => {
+        if (!isTrustedUserEvent(e)) return;
         e.preventDefault();
         shell.openExternal("https://github.com/REVENGE977").catch(() => {});
     });
@@ -453,12 +457,25 @@ export const settingsBuilder = {
         if (key === "themes") {
             const themesList = document.createElement("div");
             themesList.id = "enhanced-themes-list";
-            category.addEventListener("click", (e) => {
-                const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-theme-file]");
-                const fileName = target?.getAttribute("data-theme-file");
+            const activateTheme = (targetEl: EventTarget | null) => {
+                const target = (targetEl as HTMLElement | null)?.closest<HTMLElement>("[data-theme-file]");
+                if (!target) return;
+                const fileName = themeButtons.get(target);
                 if (fileName) {
                     void applyThemeAPI.applyTheme(fileName);
                 }
+            };
+            category.addEventListener("click", (e) => {
+                if (!isTrustedUserEvent(e)) return;
+                activateTheme(e.target);
+            });
+            category.addEventListener("keydown", (e: KeyboardEvent) => {
+                if (!isTrustedUserEvent(e)) return;
+                if (e.key !== "Enter" && e.key !== " ") return;
+                const target = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-theme-file]");
+                if (!target) return;
+                e.preventDefault();
+                activateTheme(target);
             });
             category.appendChild(themesList);
         } else if (key === "plugins") {
@@ -567,6 +584,14 @@ export const settingsBuilder = {
     },
 
     /**
+     * Record a theme Apply button in the WeakMap so trusted clicks resolve its file name
+     * without trusting mutable DOM attributes.
+     */
+    registerThemeButton: (button: Element | null, fileName: string): void => {
+        if (button) themeButtons.set(button, fileName);
+    },
+
+    /**
      * Add a theme or plugin item to the settings
      */
     addItem: (type: "theme" | "plugin", fileName: string, metaData: MetaData): void => {
@@ -612,6 +637,7 @@ export const settingsBuilder = {
         pluginContainer.innerHTML = getPluginItemTemplate(fileName, metaData, enabledPlugins.includes(fileName));
         pluginContainer.setAttribute("name", `${fileName}-box`);
         pluginContainer.setAttribute("data-metadata", JSON.stringify(metaData));
+        modController.registerPluginCard(pluginContainer, fileName);
 
         const pluginsList = document.getElementById("enhanced-plugins-list") || document.querySelector(SELECTORS.PLUGINS_CATEGORY);
         pluginsList?.appendChild(pluginContainer);
@@ -621,7 +647,7 @@ export const settingsBuilder = {
             if (optionBtn) optionBtn.style.display = "inline-flex";
         }
 
-        modController.checkForItemUpdatesUI(fileName);
+        modController.checkForItemUpdatesUI(fileName, pluginContainer);
     },
 
     _addTheme: (fileName: string, metaData: MetaData): void => {
@@ -631,10 +657,12 @@ export const settingsBuilder = {
         themeContainer.innerHTML = getThemeItemTemplate(fileName, metaData, currentTheme === fileName);
         themeContainer.setAttribute("name", `${fileName}-box`);
         themeContainer.setAttribute("data-metadata", JSON.stringify(metaData));
+        const applyButton = themeContainer.querySelector("[data-theme-file]");
+        if (applyButton) themeButtons.set(applyButton, fileName);
 
         const themesList = document.getElementById("enhanced-themes-list") || document.querySelector(SELECTORS.THEMES_CATEGORY);
         themesList?.appendChild(themeContainer);
 
-        modController.checkForItemUpdatesUI(fileName);
+        modController.checkForItemUpdatesUI(fileName, themeContainer);
     },
 };

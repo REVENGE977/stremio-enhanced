@@ -126,6 +126,8 @@ export const IPC_CHANNELS = {
     SET_INTERFACE_ZOOM: 'set-interface-zoom',
     INTERFACE_ZOOM_CHANGED: 'interface-zoom-changed',
     LAUNCH_EXTERNAL_PLAYER: 'launch-external-player',
+    GET_EXTERNAL_PLAYER: 'get-external-player',
+    SET_EXTERNAL_PLAYER: 'set-external-player',
     GET_EXTERNAL_PLAYER_PATHS: 'get-external-player-paths',
     GET_CUSTOM_PLAYER_PATHS: 'get-custom-player-paths',
     SET_CUSTOM_PLAYER_PATH: 'set-custom-player-path',

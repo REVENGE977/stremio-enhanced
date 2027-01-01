@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron';
-import { IPC_CHANNELS, STORAGE_KEYS, PLAYER_PATH_STORAGE_KEY } from '../../constants';
+import { IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY } from '../../constants';
 import { externalPlayerAPI } from '../api/externalPlayer';
 import { mpvPlayerAPI } from '../api/mpvPlayer';
 import { type ExternalPlayer } from '../../interfaces/ExternalPlayerTypes';
@@ -7,6 +7,7 @@ import PlaybackState from '../../utils/PlaybackState';
 import Helpers from '../../utils/Helpers';
 import { getLogger } from '../../utils/logger';
 import { discordTracker } from '../ui/discordTracker';
+import { getExternalPlayerChoice, loadExternalPlayerChoice, resolveExternalPlayer } from './externalPlayerChoice';
 
 const logger = getLogger("ExternalPlayerInterceptor");
 
@@ -102,6 +103,7 @@ export function initExternalPlayerSync(): void {
     if (syncListenerRegistered) return;
     syncListenerRegistered = true;
 
+    void loadExternalPlayerChoice();
     ipcRenderer.on(
         IPC_CHANNELS.EXTERNAL_PLAYER_CLOSED,
         async (_, payload?: { player?: string; position?: number | null; duration?: number | null }) => {
@@ -122,13 +124,15 @@ export function initExternalPlayerSync(): void {
 export function checkExternalPlayer(): void {
     if (isLaunching) return;
     if (Date.now() - lastLaunchTime < LAUNCH_COOLDOWN) return;
+    if (getExternalPlayerChoice() === 'disabled' || !location.href.includes('#/player')) return;
 
-    const externalPlayer = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER);
-
-    if (!externalPlayer || externalPlayer === 'disabled') return;
-    if (!location.href.includes('#/player')) return;
-
-    launchExternal(externalPlayer as ExternalPlayer);
+    isLaunching = true; // Set this before waiting for anything, so that a second call can't launch the player again
+    resolveExternalPlayer()
+        .then(async (player) => {
+            if (player !== 'disabled' && location.href.includes('#/player')) await launchExternal(player);
+        })
+        .catch((err) => logger.error(`Failed to open the external player: ${err}`))
+        .finally(() => { isLaunching = false; });
 }
 
 /** Older versions kept custom player paths in localStorage. Hand them to the main process, which asks the user once. */
@@ -148,83 +152,78 @@ async function migrateLegacyPlayerPath(player: ExternalPlayer): Promise<void> {
 }
 
 async function launchExternal(player: ExternalPlayer): Promise<void> {
-    isLaunching = true;
     lastLaunchTime = Date.now();
+    initExternalPlayerSync();
+    logger.info(`External player interceptor triggered for ${player}`);
+
+    const playerState = await PlaybackState.getPlayerState();
+    if (!playerState?.stream?.content?.url) {
+        logger.error("Could not retrieve stream URL for external player.");
+        Helpers.createToast("extPlayerError", "External Player", "Could not get stream URL.", "fail");
+        return;
+    }
+
+    // Use Stremio's player selection & libraryItem captured in the same core.getState("player") call
+    const savedOffsetMs = playerState.libraryItem?.state?.timeOffset ?? 0;
+    const savedDurationMs = playerState.libraryItem?.state?.duration ?? 0;
+    const startTimeSec =
+        savedOffsetMs > 5000 && (savedDurationMs <= 0 || savedOffsetMs / savedDurationMs < 0.9)
+            ? savedOffsetMs / 1000
+            : undefined;
+
+    activeExternalContext = {
+        selected: playerState.selected ?? null,
+        runtimeSeconds: parseRuntimeSeconds(playerState.metaDetails?.runtime),
+        savedDurationMs: savedDurationMs > 0 ? savedDurationMs : undefined,
+    };
+
+    const streamUrl = playerState.stream.content.url;
+    const streamSubs = playerState.stream.content.subtitles || [];
+    const externalSubs = playerState.subtitles || [];
+    const allSubs = [...streamSubs, ...externalSubs];
+
+    // Prioritize the user's preferred subtitle language from Stremio profile so external players
+    // like VLC load it as the primary --sub-file track.
+    let prefLang = '';
     try {
-        initExternalPlayerSync();
-        logger.info(`External player interceptor triggered for ${player}`);
+        const profile = JSON.parse(localStorage.getItem('profile') || '{}');
+        prefLang = String(profile?.settings?.subtitlesLanguage || '').toLowerCase();
+    } catch {
+        // Ignore profile parse errors
+    }
+    if (prefLang && allSubs.length > 1) {
+        const pref2 = prefLang.slice(0, 2);
+        allSubs.sort((a, b) => {
+            const aLang = String(a?.lang || '').toLowerCase();
+            const bLang = String(b?.lang || '').toLowerCase();
+            const aScore = aLang === prefLang ? 2 : (aLang.startsWith(pref2) ? 1 : 0);
+            const bScore = bLang === prefLang ? 2 : (bLang.startsWith(pref2) ? 1 : 0);
+            return bScore - aScore;
+        });
+    }
 
-        const playerState = await PlaybackState.getPlayerState();
-        if (!playerState?.stream?.content?.url) {
-            logger.error("Could not retrieve stream URL for external player.");
-            Helpers.createToast("extPlayerError", "External Player", "Could not get stream URL.", "fail");
-            return;
-        }
+    logger.info(`Launching ${player} with stream URL: ${streamUrl}`);
 
-        // Use Stremio's player selection & libraryItem captured in the same core.getState("player") call
-        const savedOffsetMs = playerState.libraryItem?.state?.timeOffset ?? 0;
-        const savedDurationMs = playerState.libraryItem?.state?.duration ?? 0;
-        const startTimeSec =
-            savedOffsetMs > 5000 && (savedDurationMs <= 0 || savedOffsetMs / savedDurationMs < 0.9)
-                ? savedOffsetMs / 1000
-                : undefined;
+    discordTracker.lastPlayerState = playerState;
+    discordTracker._externalPlayerActive = true;
 
-        activeExternalContext = {
-            selected: playerState.selected ?? null,
-            runtimeSeconds: parseRuntimeSeconds(playerState.metaDetails?.runtime),
-            savedDurationMs: savedDurationMs > 0 ? savedDurationMs : undefined,
-        };
+    await migrateLegacyPlayerPath(player);
 
-        const streamUrl = playerState.stream.content.url;
-        const streamSubs = playerState.stream.content.subtitles || [];
-        const externalSubs = playerState.subtitles || [];
-        const allSubs = [...streamSubs, ...externalSubs];
+    const result = await externalPlayerAPI.launchExternalPlayer(
+        player,
+        streamUrl,
+        allSubs,
+        startTimeSec
+    );
 
-        // Prioritize the user's preferred subtitle language from Stremio profile so external players
-        // like VLC load it as the primary --sub-file track.
-        let prefLang = '';
-        try {
-            const profile = JSON.parse(localStorage.getItem('profile') || '{}');
-            prefLang = String(profile?.settings?.subtitlesLanguage || '').toLowerCase();
-        } catch {
-            // Ignore profile parse errors
-        }
-        if (prefLang && allSubs.length > 1) {
-            const pref2 = prefLang.slice(0, 2);
-            allSubs.sort((a, b) => {
-                const aLang = String(a?.lang || '').toLowerCase();
-                const bLang = String(b?.lang || '').toLowerCase();
-                const aScore = aLang === prefLang ? 2 : (aLang.startsWith(pref2) ? 1 : 0);
-                const bScore = bLang === prefLang ? 2 : (bLang.startsWith(pref2) ? 1 : 0);
-                return bScore - aScore;
-            });
-        }
-
-        logger.info(`Launching ${player} with stream URL: ${streamUrl}`);
-
-        discordTracker.lastPlayerState = playerState;
-        discordTracker._externalPlayerActive = true;
-
-        await migrateLegacyPlayerPath(player);
-
-        const result = await externalPlayerAPI.launchExternalPlayer(
-            player,
-            streamUrl,
-            allSubs,
-            startTimeSec
-        );
-
-        if (result.success) {
-            mpvPlayerAPI.stop();
-            history.back();
-            const displayName = player === 'potplayer' ? 'PotPlayer' : player.toUpperCase();
-            Helpers.createToast("extPlayerLaunch", "External Player", `Opening stream in ${displayName}...`, "success");
-        } else {
-            discordTracker._externalPlayerActive = false;
-            activeExternalContext = null;
-            Helpers.createToast("extPlayerError", "External Player", result.error ?? "Failed to launch player.", "fail");
-        }
-    } finally {
-        isLaunching = false;
+    if (result.success) {
+        mpvPlayerAPI.stop();
+        history.back();
+        const displayName = player === 'potplayer' ? 'PotPlayer' : player.toUpperCase();
+        Helpers.createToast("extPlayerLaunch", "External Player", `Opening stream in ${displayName}...`, "success");
+    } else {
+        discordTracker._externalPlayerActive = false;
+        activeExternalContext = null;
+        Helpers.createToast("extPlayerError", "External Player", result.error ?? "Failed to launch player.", "fail");
     }
 }

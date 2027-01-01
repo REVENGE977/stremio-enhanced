@@ -17,6 +17,7 @@
 		"test:e2e:plugin-api-access": "node tests/e2e/plugin-api-access.js",
 		"test:e2e:mod-folders": "node tests/e2e/mod-folders.js",
 		"test:e2e:features": "node tests/e2e/features-risks.js",
+		"test:e2e:security": "node tests/e2e/security.js",
 		"dev": "node -e \"console.clear()\" && npm run dist && npx electron --log-level=3 . --devtools",
 		"bundle:libmpv": "node ./scripts/bundle-libmpv.js",
 		"update:windows-libs": "node ./scripts/bundle-libmpv.js --update-lock",

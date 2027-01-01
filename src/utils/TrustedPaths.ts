@@ -1,6 +1,7 @@
 import { app } from "electron";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { isAbsolute, join, relative, resolve } from "path";
+import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer } from "../interfaces/ExternalPlayerTypes";
 import { getLogger } from "./logger";
 
 const logger = getLogger("TrustedPaths");
@@ -10,6 +11,7 @@ interface TrustedPathsFile {
     downloadFolders: string[];
     playerPaths: Record<string, string>;
     mpvConfigPath: string | null;
+    externalPlayer: ExternalPlayer | null;
 }
 
 /** Windows network (`\\server\share`) and device (`\\?\`, `\\.\`) paths. */
@@ -47,7 +49,12 @@ class TrustedPaths {
 
     private static load(): TrustedPathsFile {
         if (this.data) return this.data;
-        const data: TrustedPathsFile = { downloadFolders: [], playerPaths: Object.create(null), mpvConfigPath: null };
+        const data: TrustedPathsFile = {
+            downloadFolders: [],
+            playerPaths: Object.create(null),
+            mpvConfigPath: null,
+            externalPlayer: null,
+        };
         try {
             if (existsSync(this.file)) {
                 const parsed = JSON.parse(readFileSync(this.file, "utf8"));
@@ -58,6 +65,12 @@ class TrustedPaths {
                     if (typeof path === "string") data.playerPaths[player] = path;
                 }
                 if (typeof parsed?.mpvConfigPath === "string") data.mpvConfigPath = parsed.mpvConfigPath;
+                if (
+                    typeof parsed?.externalPlayer === "string" &&
+                    (VALID_EXTERNAL_PLAYERS as readonly string[]).includes(parsed.externalPlayer)
+                ) {
+                    data.externalPlayer = parsed.externalPlayer as ExternalPlayer;
+                }
             }
         } catch (err) {
             logger.warn(`Could not read trusted paths: ${err}`);
@@ -102,6 +115,15 @@ class TrustedPaths {
 
     public static setMpvConfigPath(path: string | null): void {
         this.load().mpvConfigPath = path && resolve(path);
+        this.save();
+    }
+
+    public static getExternalPlayer(): ExternalPlayer | null {
+        return this.load().externalPlayer;
+    }
+
+    public static setExternalPlayer(player: ExternalPlayer | null): void {
+        this.load().externalPlayer = player;
         this.save();
     }
 }

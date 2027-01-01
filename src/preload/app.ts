@@ -8,7 +8,7 @@ import { STORAGE_KEYS, IPC_CHANNELS } from "../constants";
 
 // plugin API bridges
 import { alertAPI } from './api/alert';
-import { settingsAPI } from './api/settings';
+import { claimPluginApi, sharedDataAPI } from './ui/mod/pluginScopeBridge';
 
 // controllers
 import { initializeUserSettings, connectServerOnStartup, reloadServer, applyUserTheme, loadEnabledPlugins } from "./setup/initialization";
@@ -17,11 +17,9 @@ import { checkSettings } from "./ui/settings/settingsInjector";
 import { checkClientUpdate } from "./ui/settings/updatesSettings";
 import { offerFasterTorrents } from "./ui/settings/serverSettings";
 import { checkExternalPlayer, initExternalPlayerSync } from "./ui/externalPlayerInterceptor";
-import { applyThemeAPI } from "./api/applyTheme";
 import { mpvPlayerAPI } from "./api/mpvPlayer";
 import { pluginPlayerAPI, setupPluginPlayerApi } from "./api/pluginPlayerApi";
 import { downloadsAPI } from "./api/downloads";
-import { pluginLogger } from "./api/pluginLogger";
 import Helpers from "../utils/Helpers";
 import { setupMpvShellBridge, isEmbeddedMpvEnabled } from "./ui/mpvShellBridge";
 import { setupMpvPlaybackState } from "./ui/mpvPlaybackState";
@@ -50,6 +48,7 @@ import { setupSpotlightPerformanceFix } from "./ui/spotlightPerformanceFix";
 import { setupControllerShim, setNativeGamepadSuppressed } from "./ui/controller/controllerShim";
 import { controllerEngine } from "./ui/controller/controllerEngine";
 import { setupControllerBadges } from "./ui/controller/controllerBadges";
+import { isTrustedUserEvent } from "./utils/trustedEvents";
 import { ControllerHostAdapter, HostControllerEvent } from "../interfaces/ControllerTypes";
 
 // Install Stremio Native Shell IPC + Zero-Copy SharedTexture Canvas receiver BEFORE Stremio Web boots.
@@ -70,11 +69,9 @@ if (embeddedMpvActive) {
 
 export const stremioEnhancedAPI = {
     ...alertAPI,
-    ...settingsAPI,
-    ...pluginLogger,
-    ...applyThemeAPI,
     ...pluginPlayerAPI,
     ...downloadsAPI,
+    ...sharedDataAPI,
 };
 
 // Patch the history methods to trigger a hashchange event when they are called
@@ -94,6 +91,7 @@ setupSpotlightPerformanceFix();
 setupControllerShim();
 
 contextBridge.exposeInMainWorld('StremioEnhancedAPI', stremioEnhancedAPI);
+contextBridge.exposeInMainWorld('__stremioEnhancedClaimPluginApi', claimPluginApi);
 
 function parseRuntime(runtime: string | undefined): number | undefined {
     if (!runtime) return undefined;
@@ -198,6 +196,7 @@ window.addEventListener("load", () => {
         }).catch(() => {});
 
         window.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (!isTrustedUserEvent(e)) return;
             if (!location.hash.startsWith('#/player')) return;
             const target = e.target as HTMLElement | null;
             if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {

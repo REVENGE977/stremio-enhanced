@@ -3,12 +3,14 @@ import PluginOption from '../../interfaces/PluginSettingSchema';
 import { ENHANCED_API, FILE_EXTENSIONS } from '../../constants';
 import Properties from '../../core/Properties';
 import logger from '../../utils/logger';
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { relative, resolve, isAbsolute } from 'path';
 
 const registeredPluginSchemas: Record<string, PluginOption[]> = Object.create(null);
 
 const FORBIDDEN_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_CONFIG_BYTES = 1024 * 1024;
+const DATA_SUFFIX = '-data';
 
 function isSafeSettingKey(key: unknown): key is string {
     return typeof key === 'string' && key.length > 0 && !FORBIDDEN_SETTING_KEYS.has(key);
@@ -24,6 +26,15 @@ function resolveSafePluginPath(pluginFileName: unknown, ext: string): string | n
     const rel = relative(base, candidate);
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
     return candidate;
+}
+
+/** Settings are only saved for plugins that are installed. `<plugin>-data` is a plugin's second file, for data that isn't a setting. */
+function belongsToInstalledPlugin(configName: string): boolean {
+    const isInstalled = (name: string) => {
+        const path = resolveSafePluginPath(name, FILE_EXTENSIONS.PLUGIN);
+        return path !== null && existsSync(path);
+    };
+    return isInstalled(configName) || (configName.endsWith(DATA_SUFFIX) && isInstalled(configName.slice(0, -DATA_SUFFIX.length)));
 }
 
 function readPluginConfig(configPath: string): Record<string, unknown> {
@@ -63,13 +74,20 @@ export function setupPluginSettingsAPI() {
     ipcMain.handle(ENHANCED_API.SAVE_SETTING, (event, pluginFileName, key, value) => {
         if (typeof pluginFileName !== 'string' || !isSafeSettingKey(key)) return false;
         const configPath = resolveSafePluginPath(pluginFileName, FILE_EXTENSIONS.PLUGIN_CONFIG);
-        if (!configPath) return false;
+        if (!configPath || !belongsToInstalledPlugin(pluginFileName)) return false;
 
         const jsonConfig = readPluginConfig(configPath);
         jsonConfig[key] = value;
 
         try {
-            writeFileSync(configPath, JSON.stringify(jsonConfig, null, 2));
+            const serialized = JSON.stringify(jsonConfig, null, 2);
+            const size = Buffer.byteLength(serialized);
+            // A file that's already too large can still be made smaller.
+            if (size > MAX_CONFIG_BYTES && (!existsSync(configPath) || size >= statSync(configPath).size)) {
+                logger.warn(`Rejected a write that would make the config of ${pluginFileName} ${size} bytes`);
+                return false;
+            }
+            writeFileSync(configPath, serialized);
         } catch (err) {
             logger.error(`Failed to save plugin config ${configPath}: ${err}`);
             return false;
@@ -110,10 +128,7 @@ export function setupPluginSettingsAPI() {
             }
         }
         
-        if(registeredPluginSchemas[pluginFileName]) {
-            return Promise.reject(`Plugin ${pluginFileName} already has a settings schema registered!`);
-        }
-
+        // Replaces the one from before the page was reloaded or the plugin was updated
         registeredPluginSchemas[pluginFileName] = pluginSchema;
         logger.info(`Registered options for plugin ${pluginFileName}: ${JSON.stringify(pluginSchema)}`);
         

@@ -1,14 +1,38 @@
+/** What preload uses to control the runtime. */
+export interface PluginRuntimeControls {
+    /** Lets the script that has this token start as the plugin with this ID, once. */
+    allowStart: (id: number, token: string) => void;
+    hasStarted: (id: number) => boolean;
+    /** Undoes everything a plugin did. Returns false if the page has to be reloaded to get rid of all of it. */
+    stop: (id: number) => boolean;
+}
+
 /**
  * Runs in the page, next to the plugins, and keeps track of what each one does so that turning it off can undo it.
  *
  * Plugins share the page with Stremio, so this has to know which calls come from a plugin. Every plugin script has its
  * own source URL, and the page functions below look at who called them. That also works after an `await`.
  *
- * `installPluginRuntime` is turned into text and injected, so it can't use anything from outside of itself.
+ * `installPluginRuntime` is turned into text and injected, so it can't use anything from outside of itself. Plugins could
+ * use the controls against each other, so those are only returned to preload and never put anywhere in the page.
  */
-export function installPluginRuntime(): void {
+export function installPluginRuntime(): PluginRuntimeControls | null {
     const page = window as any;
-    if (page.__stremioEnhancedPlugins) return;
+    if (page.__stremioEnhancedPlugins) return null;
+
+    // Capture built-in constructors and intrinsics before any plugin runs so a hostile plugin
+    // cannot intercept runtime bookkeeping via prototype or global constructor patching.
+    const NativeMap = Map;
+    const NativeSet = Set;
+    const NativeWeakMap = WeakMap;
+    const NativeWeakSet = WeakSet;
+    const NativeWeakRef = WeakRef;
+    const NativeAbortController = AbortController;
+    const nativeParseInt = parseInt;
+    const reflectApply = Reflect.apply;
+    const mapForEach = NativeMap.prototype.forEach;
+    const strIndexOf = String.prototype.indexOf;
+    const strSlice = String.prototype.slice;
 
     type Descriptors = Map<PropertyKey, PropertyDescriptor>;
     interface ElementChanges {
@@ -19,8 +43,8 @@ export function installPluginRuntime(): void {
 
     /** Remembers objects without keeping them in memory. */
     class WeakList<T extends object> {
-        private refs = new Set<WeakRef<T>>();
-        private known = new WeakSet<T>();
+        private refs = new NativeSet<WeakRef<T>>();
+        private known = new NativeWeakSet<T>();
         private pruneAt = 500;
 
         has(item: T): boolean {
@@ -30,7 +54,7 @@ export function installPluginRuntime(): void {
         add(item: T): void {
             if (this.known.has(item)) return;
             this.known.add(item);
-            this.refs.add(new WeakRef(item));
+            this.refs.add(new NativeWeakRef(item));
             if (this.refs.size < this.pruneAt) return;
             for (const ref of this.refs) if (!ref.deref()) this.refs.delete(ref);
             this.pruneAt = Math.max(500, this.refs.size * 2);
@@ -68,7 +92,15 @@ export function installPluginRuntime(): void {
         reversible: boolean;
     }
 
-    const scopes = new Map<number, Scope>();
+    const scopes = new NativeMap<number, Scope>();
+    // Keep using the browser's own methods here, even if a plugin replaces the ones on Map.prototype.
+    for (const name of ["get", "set", "forEach", "size"]) {
+        Object.defineProperty(scopes, name, Object.getOwnPropertyDescriptor(NativeMap.prototype, name)!);
+    }
+    const forEachScope = (fn: (scope: Scope) => void): void => {
+        reflectApply(mapForEach, scopes, [fn]);
+    };
+    let allowedStart: { id: number; token: string } | null = null;
     const captureStackTrace = Error.captureStackTrace;
     const setTimeoutNative = window.setTimeout.bind(window);
 
@@ -76,14 +108,23 @@ export function installPluginRuntime(): void {
     function callingScope(calledFunction: Function): Scope | undefined {
         if (scopes.size === 0) return undefined;
         const limit = Error.stackTraceLimit;
+        const hadPrepare = Object.prototype.hasOwnProperty.call(Error, "prepareStackTrace");
+        const prevPrepare = (Error as any).prepareStackTrace;
         const trace: { stack?: unknown } = {};
-        Error.stackTraceLimit = 1;
-        captureStackTrace(trace, calledFunction);
-        const stack = trace.stack;
-        Error.stackTraceLimit = limit;
+        let stack: unknown;
+        try {
+            Error.stackTraceLimit = 1;
+            if (prevPrepare !== undefined) (Error as any).prepareStackTrace = undefined;
+            captureStackTrace(trace, calledFunction);
+            stack = trace.stack;
+        } finally {
+            Error.stackTraceLimit = limit;
+            if (hadPrepare) (Error as any).prepareStackTrace = prevPrepare;
+            else delete (Error as any).prepareStackTrace;
+        }
         if (typeof stack !== "string") return undefined;
-        const start = stack.indexOf("stremio-enhanced-plugin://");
-        return start === -1 ? undefined : scopes.get(parseInt(stack.slice(start + 26), 10));
+        const start = reflectApply(strIndexOf, stack, ["stremio-enhanced-plugin://"]);
+        return start === -1 ? undefined : scopes.get(nativeParseInt(reflectApply(strSlice, stack, [start + 26]), 10));
     }
 
     /** Replaces a method. The replacement gets the calling plugin, and only runs for calls from plugins. */
@@ -290,9 +331,9 @@ export function installPluginRuntime(): void {
     function touch(scope: Scope, element: Element): void {
         if (scope.touched.has(element) || !isPageNode(scope, element)) return;
         // Another plugin may be changing it too. Record its changes first, so they don't count as this plugin's.
-        for (const other of scopes.values()) {
+        forEachScope((other) => {
             if (other !== scope && other.touched.has(element)) recordTouched(other);
-        }
+        });
         if (scope.touched.size === 0) queueMicrotask(() => recordTouched(scope));
         scope.touched.set(element, readAttributes(element));
     }
@@ -400,11 +441,15 @@ export function installPluginRuntime(): void {
         for (const core of cores) {
             const originals = descriptorsOf(core);
             for (const [key, descriptor] of originals) {
-                if ([...scopes.values()].some((scope) => isDescriptorFrom(scope, descriptor))) originals.delete(key);
+                let ownedByPlugin = false;
+                forEachScope((scope) => {
+                    if (!ownedByPlugin && isDescriptorFrom(scope, descriptor)) ownedByPlugin = true;
+                });
+                if (ownedByPlugin) originals.delete(key);
             }
-            for (const scope of scopes.values()) {
-                if (scope.active && !scope.globals.has(core)) scope.globals.set(core, new Map(originals));
-            }
+            forEachScope((scope) => {
+                if (scope.active && !scope.globals.has(core)) scope.globals.set(core, new NativeMap(originals));
+            });
         }
         if (cores.length === 0 && attempts > 0) setTimeoutNative(() => watchForCore(attempts - 1), 50);
     }
@@ -463,8 +508,8 @@ export function installPluginRuntime(): void {
         }
 
         // Another plugin that wrapped this one's function still calls it, but must not bring it back later.
-        for (const other of scopes.values()) {
-            if (other === scope || !other.active) continue;
+        forEachScope((other) => {
+            if (other === scope || !other.active) return;
             for (const [target, originals] of other.globals) {
                 for (const [key, descriptor] of originals) {
                     if (!isDescriptorFrom(scope, descriptor)) continue;
@@ -474,7 +519,7 @@ export function installPluginRuntime(): void {
                     if (isDescriptorFrom(other, Object.getOwnPropertyDescriptor(target, key))) scope.reversible = false;
                 }
             }
-        }
+        });
 
         // Stremio Enhanced keeps its own references to core's functions, which could be the plugin's.
         if (restoredCore) {
@@ -495,27 +540,34 @@ export function installPluginRuntime(): void {
         }
     };
 
-    function start(id: number) {
+    function allowStart(id: number, token: string): void {
+        allowedStart = { id, token };
+    }
+
+    function start(token: string) {
+        if (!allowedStart || token !== allowedStart.token) throw new Error("This plugin isn't allowed to start");
+        const { id } = allowedStart;
+        allowedStart = null;
         const scope: Scope = {
             id,
             active: true,
             source: document.currentScript?.textContent ?? "",
-            abort: new AbortController(),
+            abort: new NativeAbortController(),
             disableCallbacks: [],
-            cleanups: new Set(),
-            timeouts: new Set(),
-            frames: new Set(),
-            idles: new Set(),
+            cleanups: new NativeSet(),
+            timeouts: new NativeSet(),
+            frames: new NativeSet(),
+            idles: new NativeSet(),
             observers: new WeakList(),
             media: new WeakList(),
             inserted: new WeakList(),
             moved: new WeakList(),
-            places: new WeakMap(),
-            texts: new Map(),
+            places: new NativeWeakMap(),
+            texts: new NativeMap(),
             changed: new WeakList(),
-            changes: new WeakMap(),
-            touched: new Map(),
-            globals: new Map([...watchedObjects, ...findCores()].map((target) => [target, descriptorsOf(target)])),
+            changes: new NativeWeakMap(),
+            touched: new NativeMap(),
+            globals: new NativeMap([...watchedObjects, ...findCores()].map((target) => [target, descriptorsOf(target)])),
             reversible: true,
         };
         scopes.set(id, scope);
@@ -538,8 +590,8 @@ export function installPluginRuntime(): void {
         };
     }
 
-    /** Undoes everything a plugin did. Returns false if the page has to be reloaded to get rid of all of it. */
     function stop(id: number): boolean {
+        if (allowedStart?.id === id) allowedStart = null;
         const scope = scopes.get(id);
         if (!scope || !scope.active) return true;
 
@@ -578,5 +630,6 @@ export function installPluginRuntime(): void {
         return scope.reversible;
     }
 
-    Object.defineProperty(page, "__stremioEnhancedPlugins", { value: Object.freeze({ start, stop }) });
+    Object.defineProperty(page, "__stremioEnhancedPlugins", { value: Object.freeze({ start }) });
+    return { allowStart, hasStarted: (id) => scopes.get(id) !== undefined, stop };
 }

@@ -454,7 +454,7 @@ export function setupVideoBridge(): HTMLVideoElement {
     }
 
     // Mirror the bridge <video> properties, querySelector hooks, and Picture-in-Picture API
-    // into the page's main world so context-isolated plugins (AniSkip, playback speed, PiP, etc.)
+    // into the page's main world so plugins
     // see accurate MPV state, seek/play/pause controls, and native PiP window mode.
     webFrame.executeJavaScript(`
         (() => {

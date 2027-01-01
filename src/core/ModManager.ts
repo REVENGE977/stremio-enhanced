@@ -77,7 +77,7 @@ class ModManager {
     private static isSafeHttpUrl(rawUrl: string): boolean {
         try {
             const parsed = new URL(rawUrl);
-            return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+            return parsed.protocol === 'https:';
         } catch {
             return false;
         }
@@ -135,6 +135,7 @@ class ModManager {
         newMetaData?: MetaData;
         installedMetaData?: MetaData;
         registryVersion?: string | null;
+        registryVerified?: boolean;
         updateUrl?: string;
     } | null> {
         const type = itemFile.endsWith(FILE_EXTENSIONS.THEME) ? "theme" : "plugin";
@@ -164,11 +165,31 @@ class ModManager {
                 this.logger.info(`New update found for plugin ${installedMetaData.name} (v${installedMetaData.version} -> v${extractedMetaData.version})`)
 
                 let registryVersion: string | null = null;
+                let registryVerified = false;
                 if (type === "plugin") {
                     try {
-                        registryVersion = await this.getRegistryPluginVersion(itemFile);
+                        const registryPlugin = await this.getRegistryPlugin(itemFile);
+                        registryVersion = registryPlugin ? registryPlugin.version : null;
+                        if (
+                            registryPlugin &&
+                            registryPlugin.version === extractedMetaData.version &&
+                            this.isSafeHttpUrl(registryPlugin.download)
+                        ) {
+                            if (registryPlugin.download === installedMetaData.updateUrl) {
+                                registryVerified = true;
+                            } else {
+                                // Different URL claiming the registry's version: require exact content match
+                                // against the registry's download URL before skipping the confirmation dialog.
+                                const regResp = await fetch(registryPlugin.download);
+                                if (regResp.status === 200) {
+                                    const regText = await regResp.text();
+                                    registryVerified = regText === responseText;
+                                }
+                            }
+                        }
                     } catch {
                         registryVersion = null;
+                        registryVerified = false;
                     }
                 }
                 
@@ -178,6 +199,7 @@ class ModManager {
                     newMetaData: extractedMetaData,
                     installedMetaData,
                     registryVersion,
+                    registryVerified,
                     updateUrl: installedMetaData.updateUrl
                 };
             }
@@ -188,11 +210,14 @@ class ModManager {
         }
     }
 
-    private static async getRegistryPluginVersion(itemFile: string): Promise<string | null> {
-        let registryData = await this.fetchMods();
-        let registryPlugins = registryData.plugins as unknown[] || [];
-        const plugin = registryPlugins.find(p => (p as RegistryMetaData).download?.endsWith(itemFile)) as RegistryMetaData | undefined;
-        return plugin ? plugin.version : null;
+    private static async getRegistryPlugin(itemFile: string): Promise<RegistryMetaData | null> {
+        const registryData = await this.fetchMods();
+        const registryPlugins = (registryData.plugins as unknown[]) || [];
+        const plugin = registryPlugins.find((p) => {
+            const dl = (p as RegistryMetaData).download;
+            return typeof dl === "string" && Helpers.getFileNameFromUrl(dl) === itemFile;
+        }) as RegistryMetaData | undefined;
+        return plugin ?? null;
     }
 }
     

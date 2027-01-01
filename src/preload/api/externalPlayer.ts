@@ -11,6 +11,15 @@ export const externalPlayerAPI = {
     ): Promise<{ success: boolean; error?: string }> => {
         return ipcRenderer.invoke(IPC_CHANNELS.LAUNCH_EXTERNAL_PLAYER, player, streamUrl, subtitles, startTime);
     },
+    getExternalPlayer: (): Promise<ExternalPlayer | null> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.GET_EXTERNAL_PLAYER);
+    },
+    setExternalPlayer: (
+        player: ExternalPlayer,
+        options?: { confirm?: boolean }
+    ): Promise<{ status: 'saved' | 'declined' | 'invalid'; player: ExternalPlayer }> => {
+        return ipcRenderer.invoke(IPC_CHANNELS.SET_EXTERNAL_PLAYER, player, options);
+    },
     getExternalPlayerPaths: (): Promise<PlayerPaths> => {
         return ipcRenderer.invoke(IPC_CHANNELS.GET_EXTERNAL_PLAYER_PATHS);
     },

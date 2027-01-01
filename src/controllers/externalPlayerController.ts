@@ -20,8 +20,7 @@ const logger = getLogger("ExternalPlayerController");
 const MPV_SOCKET = process.platform === 'win32'
     ? `\\\\.\\pipe\\stremio-enhanced-mpvsocket-${process.pid}`
     : `/tmp/stremio-enhanced-mpvsocket-${process.pid}`;
-const VLC_HTTP_PORT = 9090;
-const VLC_HTTP_PASSWORD = 'stremio';
+const MAX_M3U_BYTES = 64 * 1024;
 
 type LaunchablePlayer = Exclude<ExternalPlayer, 'disabled'>;
 
@@ -61,6 +60,8 @@ interface ActiveSession {
     launchedAt: number;
     watchLaterDir: string;
     subtitleTempDir: string | null;
+    vlcHttpPort: number | null;
+    vlcHttpPassword: string | null;
     lastPosition: number | null;
     lastDuration: number | null;
 }
@@ -159,17 +160,77 @@ function isValidCustomPlayerPath(rawPath: string): boolean {
     }
 }
 
+/** Allocates an ephemeral loopback port for VLC's local HTTP status interface. */
+function pickEphemeralLoopbackPort(): Promise<number> {
+    return new Promise((resolvePort, rejectPort) => {
+        const srv = net.createServer();
+        srv.unref();
+        srv.once('error', rejectPort);
+        srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = addr && typeof addr === 'object' ? addr.port : 0;
+            srv.close(() => {
+                if (port > 0) resolvePort(port);
+                else rejectPort(new Error('Failed to allocate loopback port'));
+            });
+        });
+    });
+}
+
+/**
+ * Sanitizes an M3U playlist so only `#EXTM3U`, `#EXTINF:` metadata lines, and validated stream URLs
+ * are written to disk. Rejects local file paths, Windows UNC paths, and player option directives
+ * (such as `#EXTVLCOPT:`).
+ */
+export function sanitizeM3uPlaylist(rawPlaylist: string): string | null {
+    if (typeof rawPlaylist !== 'string' || rawPlaylist.length === 0 || rawPlaylist.length > MAX_M3U_BYTES) {
+        return null;
+    }
+    const lines = rawPlaylist.replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.length === 0 || lines[0] !== '#EXTM3U') {
+        return null;
+    }
+
+    const sanitized: string[] = ['#EXTM3U'];
+    let streamCount = 0;
+
+    for (let i = 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.startsWith('#EXTINF:')) {
+            if (/[\0\r\n]/.test(line)) return null;
+            sanitized.push(line);
+            continue;
+        }
+        if (line.startsWith('#')) {
+            // Reject any other directive (e.g. #EXTVLCOPT, #EXT-X-..., etc.)
+            return null;
+        }
+        if (!isValidUrlWithProtocols(line, ALLOWED_STREAM_PROTOCOLS)) {
+            return null;
+        }
+        sanitized.push(line);
+        streamCount += 1;
+    }
+
+    return streamCount > 0 ? `${sanitized.join('\n')}\n` : null;
+}
+
 export function openExternalUrlOrPlaylist(rawUrl: string): void {
     if (rawUrl.startsWith(M3U_DATA_URI_PREFIX)) {
         try {
             const encoded = rawUrl.slice(M3U_DATA_URI_PREFIX.length);
+            if (encoded.length > MAX_M3U_BYTES * 2) {
+                logger.warn('Rejected oversized M3U data URI playlist.');
+                return;
+            }
             const playlist = Buffer.from(encoded, 'base64').toString('utf8');
-            if (!playlist.trimStart().startsWith('#EXTM3U')) {
-                logger.warn('Rejected invalid M3U data URI playlist.');
+            const safePlaylist = sanitizeM3uPlaylist(playlist);
+            if (!safePlaylist) {
+                logger.warn('Rejected invalid or unsafe M3U data URI playlist.');
                 return;
             }
             const playlistPath = join(app.getPath('temp'), 'stremio-enhanced-playlist.m3u');
-            writeFileSync(playlistPath, playlist, 'utf8');
+            writeFileSync(playlistPath, safePlaylist, 'utf8');
             shell.openPath(playlistPath).then((errMsg) => {
                 if (errMsg) logger.warn(`Failed to open external playlist: ${errMsg}`);
             }).catch((err) => {
@@ -454,10 +515,11 @@ async function getMpvStatus(): Promise<PlayerStatus | null> {
     });
 }
 
-async function getVlcStatus(): Promise<PlayerStatus | null> {
+async function getVlcStatus(port: number | null, password: string | null): Promise<PlayerStatus | null> {
+    if (!port || !password) return null;
     try {
-        const auth = Buffer.from(`:${VLC_HTTP_PASSWORD}`).toString('base64');
-        const res = await fetch(`http://localhost:${VLC_HTTP_PORT}/requests/status.json`, {
+        const auth = Buffer.from(`:${password}`).toString('base64');
+        const res = await fetch(`http://127.0.0.1:${port}/requests/status.json`, {
             headers: { Authorization: `Basic ${auth}` },
             signal: AbortSignal.timeout(1500),
         });
@@ -494,7 +556,7 @@ function startPolling(player: LaunchablePlayer, child: ReturnType<typeof spawn>)
 
             const status = player === 'mpv'
                 ? await getMpvStatus()
-                : await getVlcStatus();
+                : await getVlcStatus(activeSession?.vlcHttpPort ?? null, activeSession?.vlcHttpPassword ?? null);
 
             if (!status) return; // player not ready yet or temporarily unavailable, keep polling
             if (win.isDestroyed()) return;
@@ -515,7 +577,46 @@ function startPolling(player: LaunchablePlayer, child: ReturnType<typeof spawn>)
     }, 3000);
 }
 
+async function setSelectedExternalPlayer(
+    rawPlayer: unknown,
+    confirm: boolean,
+    win: BrowserWindow | null
+): Promise<{ status: 'saved' | 'declined' | 'invalid'; player: ExternalPlayer }> {
+    const current = TrustedPaths.getExternalPlayer() ?? 'disabled';
+    if (typeof rawPlayer !== 'string' || !(VALID_EXTERNAL_PLAYERS as readonly string[]).includes(rawPlayer)) {
+        return { status: 'invalid', player: current };
+    }
+    const next = rawPlayer as ExternalPlayer;
+    if (next === 'disabled' || next === current) {
+        TrustedPaths.setExternalPlayer(next);
+        return { status: 'saved', player: next };
+    }
+    if (confirm) {
+        const displayName = next === 'potplayer' ? 'PotPlayer' : next.toUpperCase();
+        const options: Electron.MessageBoxOptions = {
+            type: 'question',
+            title: 'External player',
+            message: `Use ${displayName} as your external player?`,
+            detail: `Streams will open in ${displayName} instead of the built-in player. Only allow this if you enabled this setting yourself.`,
+            buttons: ['Allow', 'Cancel'],
+            defaultId: 1,
+            cancelId: 1,
+            noLink: true,
+        };
+        const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+        if (response !== 0) {
+            TrustedPaths.setExternalPlayer(current);
+            return { status: 'declined', player: current };
+        }
+    }
+    TrustedPaths.setExternalPlayer(next);
+    logger.info(`External player set to: ${next}`);
+    return { status: 'saved', player: next };
+}
+
 export const externalPlayerController = {
+    getActiveVlcHttpPort: (): number | null => activeSession?.vlcHttpPort ?? null,
+
     initIPC: () => {
         ipcMain.handle(
             IPC_CHANNELS.LAUNCH_EXTERNAL_PLAYER,
@@ -542,6 +643,11 @@ export const externalPlayerController = {
                     logger.warn(`Rejected disallowed custom external player path: '${customPath}'`);
                     return { success: false, error: 'Invalid custom player executable path. Must be an existing vlc, mpv, or PotPlayer binary.' };
                 }
+                const configuredPlayer = TrustedPaths.getExternalPlayer();
+                if (configuredPlayer !== launchPlayer) {
+                    logger.warn(`Blocked external player launch for '${launchPlayer}': configured external player is '${configuredPlayer ?? 'disabled'}'.`);
+                    return { success: false, error: 'External player is not enabled in settings.' };
+                }
                 const rawPlayerPath = customPath || findPlayerPath(launchPlayer);
                 const playerPath = rawPlayerPath ? resolveExecutablePath(rawPlayerPath) : null;
                 if (!playerPath) {
@@ -552,6 +658,18 @@ export const externalPlayerController = {
                 const safeSubtitles = Array.isArray(subtitles)
                     ? subtitles.filter((sub) => sub && isValidUrlWithProtocols(sub.url, ALLOWED_SUBTITLE_PROTOCOLS))
                     : [];
+
+                let vlcHttpPort: number | null = null;
+                let vlcHttpPassword: string | null = null;
+                if (launchPlayer === 'vlc') {
+                    try {
+                        vlcHttpPort = await pickEphemeralLoopbackPort();
+                    } catch (err) {
+                        logger.error(`Failed to allocate local HTTP port for VLC: ${err}`);
+                        return { success: false, error: 'Failed to allocate local port for VLC.' };
+                    }
+                    vlcHttpPassword = crypto.randomBytes(24).toString('hex');
+                }
 
                 // kill previous player if still running
                 if (pollStartTimer) {
@@ -601,8 +719,9 @@ export const externalPlayerController = {
                     args = [
                         streamUrl,
                         '--extraintf=http',
-                        `--http-password=${VLC_HTTP_PASSWORD}`,
-                        `--http-port=${VLC_HTTP_PORT}`,
+                        '--http-host=127.0.0.1',
+                        `--http-password=${vlcHttpPassword}`,
+                        `--http-port=${vlcHttpPort}`,
                     ];
                     if (resumeSec > 0) {
                         args.push(`--start-time=${resumeSec}`);
@@ -634,6 +753,8 @@ export const externalPlayerController = {
                     launchedAt: Date.now(),
                     watchLaterDir,
                     subtitleTempDir,
+                    vlcHttpPort,
+                    vlcHttpPassword,
                     lastPosition: resumeSec > 0 ? resumeSec : null,
                     lastDuration: null,
                 };
@@ -744,6 +865,14 @@ export const externalPlayerController = {
                     });
                 });
             }
+        );
+
+        ipcMain.handle(IPC_CHANNELS.GET_EXTERNAL_PLAYER, () => TrustedPaths.getExternalPlayer());
+
+        ipcMain.handle(
+            IPC_CHANNELS.SET_EXTERNAL_PLAYER,
+            (event, player: unknown, options?: { confirm?: boolean }) =>
+                setSelectedExternalPlayer(player, Boolean(options?.confirm), BrowserWindow.fromWebContents(event.sender))
         );
 
         ipcMain.handle(IPC_CHANNELS.GET_EXTERNAL_PLAYER_PATHS, () => ({

@@ -1,12 +1,30 @@
 import { contextBridge, ipcRenderer, sharedTexture, webFrame } from 'electron';
-import { ENHANCED_API, IPC_CHANNELS, STORAGE_KEYS } from '../../constants';
-import { VALID_EXTERNAL_PLAYERS } from '../../interfaces/ExternalPlayerTypes';
+import { ENHANCED_API, IPC_CHANNELS } from '../../constants';
 import { parsePlayerHashVideoId } from '../../utils/NextEpisodeMatcher';
+import { getExternalPlayerChoice, mayUseExternalPlayer, resolveExternalPlayer } from './externalPlayerChoice';
 import {
     isAllowedMpvCommandName,
     isAllowedMpvReadProperty,
     isAllowedMpvSetPropertyName,
 } from '../../utils/mpvSecurity';
+
+/** What the page can ask the main process for. `mpv-observe-plugin-prop` is missing on purpose, it's only for preload. */
+const ALLOWED_SHELL_METHODS = new Set([
+    'app-ready',
+    'win-set-interface-scale',
+    'pick-cache-directory',
+    'quit',
+    'win-set-visibility',
+    'win-set-pip',
+    'media.status',
+    'media.metadata',
+    'mpv-set-gpu-video-processing',
+    'open-external',
+    'play-external',
+    'mpv-observe-prop',
+    'mpv-set-prop',
+    'mpv-command',
+]);
 
 const CANVAS_ID = 'stremio-mpv-canvas';
 const CANVAS_RELEASE_DELAY_MS = 30_000;
@@ -55,20 +73,30 @@ let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 let activeStream = false;
 let canvasVisible = false;
 let canvasReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+/** A video that isn't loaded yet, because the user may still choose to open it in an external player. */
+let heldLoadfile: string | null = null;
+
+function sendLoadfile(payload: string): void {
+    // Hint the active episode's video ID first, so that the main process knows it when it looks for a preloaded copy.
+    const hashInfo = parsePlayerHashVideoId(window.location.hash);
+    ipcRenderer.send(IPC_CHANNELS.PRELOAD_LOAD_HINT, hashInfo?.videoId ?? null);
+    ipcRenderer.send(ENHANCED_API.MPV.SHELL_IPC_TO_MAIN, payload);
+}
+
+/** Loads the video in the embedded player after all, if the user turns out not to use an external one. */
+function holdLoadfile(payload: string): void {
+    heldLoadfile = payload;
+    void resolveExternalPlayer().catch(() => 'disabled').then((player) => {
+        if (heldLoadfile !== payload) return;
+        heldLoadfile = null;
+        if (player === 'disabled' && isPlayerRoute()) sendLoadfile(payload);
+    });
+}
 
 function getPlatformIpcKey(): string {
     if (process.platform === 'win32') return 'WIN';
     if (process.platform === 'darwin') return 'MAC';
     return 'LINUX';
-}
-
-function isExternalPlayerEnabled(): boolean {
-    try {
-        const val = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER);
-        return Boolean(val && val !== 'disabled' && (VALID_EXTERNAL_PLAYERS as readonly string[]).includes(val));
-    } catch {
-        return false;
-    }
 }
 
 export function isPlayerRoute(): boolean {
@@ -587,26 +615,31 @@ export function setupMpvShellBridge(): boolean {
                 const parsed = typeof data === 'string' ? JSON.parse(data) : data as any;
                 if (parsed?.type === 6 && Array.isArray(parsed.args)) {
                     const [method, arg] = parsed.args;
+                    if (typeof method !== 'string' || !ALLOWED_SHELL_METHODS.has(method)) {
+                        console.warn(`[MpvShellBridge] Blocked disallowed shell method: '${String(method)}'`);
+                        return;
+                    }
                     if (method === 'mpv-command') {
                         if (!Array.isArray(arg) || !isAllowedMpvCommandName(arg[0])) {
                             console.warn(`[MpvShellBridge] Blocked disallowed mpv-command: '${String(arg?.[0])}'`);
                             return;
                         }
                         if (arg.length === 1 && arg[0] === 'stop') {
+                            heldLoadfile = null;
                             activeStream = false;
                             updateCanvasVisibility();
                         } else if (arg[0] === 'loadfile') {
                             // When an external player (VLC/MPV/PotPlayer) is configured, avoid opening
                             // the stream in embedded libmpv only to abort it mid-seek milliseconds later.
-                            if (isExternalPlayerEnabled()) {
+                            if (mayUseExternalPlayer()) {
+                                if (getExternalPlayerChoice() === null) holdLoadfile(payload);
                                 activeStream = false;
                                 updateCanvasVisibility();
                                 return;
                             }
-                            // Synchronously hint the active episode videoId BEFORE forwarding loadfile
-                            // so main-process local preload interception has zero hashchange race condition.
-                            const hashInfo = parsePlayerHashVideoId(window.location.hash);
-                            ipcRenderer.send(IPC_CHANNELS.PRELOAD_LOAD_HINT, hashInfo?.videoId ?? null);
+                            heldLoadfile = null;
+                            sendLoadfile(payload);
+                            return;
                         }
                     } else if (method === 'mpv-set-prop') {
                         if (!Array.isArray(arg) || !isAllowedMpvSetPropertyName(arg[0])) {
@@ -618,9 +651,6 @@ export function setupMpvShellBridge(): boolean {
                             console.warn(`[MpvShellBridge] Blocked disallowed mpv-observe-prop: '${String(arg)}'`);
                             return;
                         }
-                    } else if (method === 'mpv-observe-plugin-prop') {
-                        console.warn(`[MpvShellBridge] Blocked direct page-world mpv-observe-plugin-prop: '${String(arg)}'`);
-                        return;
                     }
                 }
             } catch {

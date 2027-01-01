@@ -1,12 +1,14 @@
 import { ipcRenderer } from "electron";
 import { CLASSES, FILE_EXTENSIONS, IPC_CHANNELS, PLAYER_PATH_STORAGE_KEY, STORAGE_KEYS } from "../../../constants";
-import { type ExternalPlayer, type PlayerPaths } from "../../../interfaces/ExternalPlayerTypes";
+import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer, type PlayerPaths } from "../../../interfaces/ExternalPlayerTypes";
 import DiscordPresence from "../../../core/DiscordPresence";
 import Updater from "../../../core/Updater";
 import Helpers from "../../../utils/Helpers";
 import { shouldIncludePreviewUpdates } from "../../../utils/version";
 import { getLogger } from "../../../utils/logger";
 import { discordTracker } from "../discordTracker";
+import { getExternalPlayerChoice, setExternalPlayerChoice } from "../externalPlayerChoice";
+import { isTrustedUserEvent } from "../../utils/trustedEvents";
 import { getTransparencyStatus, setTransparencyStatusCache } from "../titleBar";
 import { gpuRendererAPI } from "../../api/gpuRenderer";
 import { externalPlayerAPI } from "../../api/externalPlayer";
@@ -65,6 +67,11 @@ async function collectBackupPayload(): Promise<{ localStorage: Record<string, st
         logger.warn(`Failed to collect localStorage settings for export: ${err}`);
     }
 
+    const savedExternalPlayer = await externalPlayerAPI.getExternalPlayer().catch(() => null);
+    if (savedExternalPlayer) {
+        ls[STORAGE_KEYS.EXTERNAL_PLAYER] = savedExternalPlayer;
+    }
+
     const playerPaths = await externalPlayerAPI.getCustomPlayerPaths();
     for (const [player, savedPath] of Object.entries(playerPaths)) {
         const storageKey = PLAYER_PATH_STORAGE_KEY[player];
@@ -111,6 +118,14 @@ async function applyImportedPayload(
 
         for (const [key, value] of Object.entries(importedLs)) {
             if (!allowedKeys.has(key) || typeof value !== "string") continue;
+            if (key === STORAGE_KEYS.EXTERNAL_PLAYER) {
+                if ((VALID_EXTERNAL_PLAYERS as readonly string[]).includes(value)) {
+                    const extVal = value as ExternalPlayer;
+                    const res = await externalPlayerAPI.setExternalPlayer(extVal, { confirm: extVal !== "disabled" });
+                    setExternalPlayerChoice(res.player);
+                }
+                continue;
+            }
             if (key === STORAGE_KEYS.ENABLED_PLUGINS) {
                 try {
                     const parsed = JSON.parse(value);
@@ -203,7 +218,9 @@ async function applyImportedPayload(
         if (zoomValEl) zoomValEl.textContent = `${rounded}%`;
     }
 
-    const extPlayer = (localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER) ?? "disabled") as ExternalPlayer;
+    const extPlayer = getExternalPlayerChoice()
+        ?? (await externalPlayerAPI.getExternalPlayer().catch(() => null))
+        ?? "disabled";
     const dropdown = document.getElementById("external-player-dropdown") as HTMLSelectElement | null;
     if (dropdown) dropdown.value = extPlayer;
     const customPaths = await externalPlayerAPI.getCustomPlayerPaths();
@@ -283,7 +300,13 @@ async function importEnhancedSetup(): Promise<void> {
 
 export function buildGeneralCategoryContent(category: HTMLElement): void {
     const discordRpcInitial = localStorage.getItem(STORAGE_KEYS.DISCORD_RPC) === "true";
-    const currentExternalPlayer = (localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER) ?? "disabled") as ExternalPlayer;
+    const storedExternalPlayer = localStorage.getItem(STORAGE_KEYS.EXTERNAL_PLAYER);
+    const validStoredExternalPlayer: ExternalPlayer =
+        storedExternalPlayer && (VALID_EXTERNAL_PLAYERS as readonly string[]).includes(storedExternalPlayer)
+            ? (storedExternalPlayer as ExternalPlayer)
+            : "disabled";
+    const currentExternalPlayer = getExternalPlayerChoice() ?? validStoredExternalPlayer;
+    let userChangedExternalPlayer = false;
 
     // Discord Rich Presence
     const { row: discordRow } = createToggleOption({
@@ -444,7 +467,8 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
             input.value = saved[player] ?? localStorage.getItem(legacyKey) ?? "";
         };
         void showSavedPath().catch((err) => logger.error(`Failed to read the ${player} path: ${err}`));
-        input.addEventListener("change", async () => {
+        input.addEventListener("change", async (e) => {
+            if (!isTrustedUserEvent(e)) return;
             const result = await externalPlayerAPI.setCustomPlayerPath(player, input.value);
             if (result.status === "saved") {
                 localStorage.removeItem(legacyKey);
@@ -488,9 +512,16 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
     category.appendChild(potplayerPathOption);
 
     dropdown.value = currentExternalPlayer;
-    dropdown.addEventListener("change", async () => {
-            const selectedValue = dropdown.value;
-            localStorage.setItem(STORAGE_KEYS.EXTERNAL_PLAYER, selectedValue);
+    dropdown.addEventListener("change", async (e) => {
+            if (!isTrustedUserEvent(e)) return;
+            const requestedValue = dropdown.value;
+            if (!(VALID_EXTERNAL_PLAYERS as readonly string[]).includes(requestedValue)) return;
+
+            userChangedExternalPlayer = true;
+            const saved = await externalPlayerAPI.setExternalPlayer(requestedValue as ExternalPlayer);
+            const selectedValue = saved.player;
+            setExternalPlayerChoice(selectedValue);
+            dropdown.value = selectedValue;
             logger.info(`External player set to: ${selectedValue}`);
 
             vlcPathOption.style.display = selectedValue === "vlc" ? "" : "none";
@@ -511,9 +542,9 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
                             `${selectedValue.toUpperCase()} was not found on your system. You can set a custom path to the player executable below.`,
                             ["OK"]
                         );
+                    }
                 }
             }
-        }
     });
 
     // Backup & Restore (from stremio-shell-ng General section)
@@ -557,12 +588,20 @@ export function buildGeneralCategoryContent(category: HTMLElement): void {
         getTransparencyStatus().catch(() => false),
         gpuRendererAPI.getHardwareAcceleration().catch(() => true),
         ipcRenderer.invoke(IPC_CHANNELS.GET_INTERFACE_ZOOM).catch(() => 100),
-    ]).then(([closeToTray, transparencyEnabled, hwAccelEnabled, zoomPercent]) => {
+        externalPlayerAPI.getExternalPlayer().catch(() => null),
+    ]).then(([closeToTray, transparencyEnabled, hwAccelEnabled, zoomPercent, savedExternalPlayer]) => {
         setTrayChecked(Boolean(closeToTray));
         setTransparencyChecked(Boolean(transparencyEnabled));
         setHwAccelChecked(Boolean(hwAccelEnabled));
         if (typeof zoomPercent === "number" && Number.isFinite(zoomPercent)) {
             syncZoomSliderUI(zoomPercent);
+        }
+        if (savedExternalPlayer && !userChangedExternalPlayer) {
+            setExternalPlayerChoice(savedExternalPlayer);
+            dropdown.value = savedExternalPlayer;
+            vlcPathOption.style.display = savedExternalPlayer === "vlc" ? "" : "none";
+            mpvPathOption.style.display = savedExternalPlayer === "mpv" ? "" : "none";
+            potplayerPathOption.style.display = savedExternalPlayer === "potplayer" ? "" : "none";
         }
     }).catch(() => {});
 }
