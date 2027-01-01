@@ -596,3 +596,21 @@ This preview changes how the app starts and plays videos, so feedback is very we
 ### New
 - Closing a torrent video now **stops its download right away**, instead of letting it continue for a few minutes. If you want it to continue like before, change **When Closing a Video** under Player settings. ([#169](https://github.com/REVENGE977/stremio-enhanced/issues/169))
 - Added a button next to the back arrow in the player that **closes the video and downloads it in the background**. The video is saved to your download folder, and you can follow it on the Downloads page.
+
+### Changed
+- Plugins can no longer **read or change each other's settings**, which can include logins.
+- Plugins can no longer press Stremio Enhanced's own buttons or change its settings for you, for example to install or turn on another plugin.
+- You now get a warning before updating a plugin if the update is different from the one in the Community Marketplace, even if the version number is the same.
+- Plugins and themes can only be installed and updated over HTTPS.
+
+### Fixed
+- Fixed plugins that couldn't register their settings again after the page was reloaded.
+
+### For plugin developers
+- `window.StremioEnhancedAPI` no longer has the functions for settings, logging, and themes. Use the `StremioEnhancedAPI` that's passed to your plugin for settings and logging, without `window.` in front.
+- Added `saveDataSetting()` and `getDataSettings()`, which keep data that isn't a setting, like a watch history, in a separate file. Other plugins can read and change that file, so keep logins in your settings.
+- Settings are only saved for installed plugins, and each settings or data file can be up to 1 MB.
+- Calling `registerSettings()` again now replaces your plugin's settings page instead of failing.
+
+
+**Note:** If you use VLC, MPV, or PotPlayer as your external player, the app will ask you to confirm it once.
