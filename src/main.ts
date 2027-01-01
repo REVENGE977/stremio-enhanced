@@ -30,6 +30,7 @@ import { mpvPlayerController } from "./controllers/mpvPlayerController";
 import { pipController } from "./controllers/pipController";
 import { setupServiceController, isAutokillServiceEnabled, terminateStremioServiceIfEnabled } from "./controllers/serviceController";
 import { downloadController } from "./controllers/downloadController";
+import { closedTorrentController } from "./controllers/closedTorrentController";
 import { preloadController } from "./controllers/preloadController";
 import DownloadLibrary from "./utils/DownloadLibrary";
 import { trayController, resolveAppIconPath } from "./controllers/trayController";
@@ -425,6 +426,7 @@ async function initControllers(): Promise<void> {
     preloadController.init(userDataPath);
     preloadController.initIPC();
     downloadController.initIPC();
+    closedTorrentController.initIPC();
     preloadController.onDownloadsRestored();
 
     setupPluginSettingsAPI();

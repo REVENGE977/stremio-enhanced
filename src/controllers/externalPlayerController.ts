@@ -7,6 +7,7 @@ import { getLogger } from '../utils/logger';
 import { IPC_CHANNELS } from '../constants';
 import { app, dialog, ipcMain, BrowserWindow, shell } from 'electron';
 import { VALID_EXTERNAL_PLAYERS, type ExternalPlayer, type SetPlayerPathResult } from '../interfaces/ExternalPlayerTypes';
+import { closedTorrentController } from './closedTorrentController';
 import TrustedPaths, { isNetworkPath, isPresentablePath } from '../utils/TrustedPaths';
 import {
     buildVlcSubtitleArgs,
@@ -229,6 +230,7 @@ export function openExternalUrlOrPlaylist(rawUrl: string): void {
                 logger.warn('Rejected invalid or unsafe M3U data URI playlist.');
                 return;
             }
+            closedTorrentController.keepForExternalPlayer(safePlaylist);
             const playlistPath = join(app.getPath('temp'), 'stremio-enhanced-playlist.m3u');
             writeFileSync(playlistPath, safePlaylist, 'utf8');
             shell.openPath(playlistPath).then((errMsg) => {
@@ -247,6 +249,7 @@ export function openExternalUrlOrPlaylist(rawUrl: string): void {
         return;
     }
 
+    closedTorrentController.keepForExternalPlayer(rawUrl);
     shell.openExternal(rawUrl).catch((err) => {
         logger.warn(`Failed to open external URL '${rawUrl}': ${err}`);
     });
@@ -637,6 +640,7 @@ export const externalPlayerController = {
                     return { success: false, error: 'Invalid stream URL protocol.' };
                 }
 
+                closedTorrentController.keepForExternalPlayer(streamUrl);
                 const launchPlayer: LaunchablePlayer = player;
                 const customPath = TrustedPaths.getPlayerPath(launchPlayer);
                 if (customPath && !isValidCustomPlayerPath(customPath)) {

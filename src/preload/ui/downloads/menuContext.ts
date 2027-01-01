@@ -1,4 +1,4 @@
-import type { MenuContext } from "../../../interfaces/Downloads";
+import type { MenuContext, StreamContext } from "../../../interfaces/Downloads";
 import Helpers from "../../../utils/Helpers";
 
 /** Tells the menus on the page apart. */
@@ -11,8 +11,7 @@ export const NATIVE_ATTR = "data-enhanced-native-download";
  * and the title comes from Stremio's core. Returns null for menus that aren't about a stream.
  */
 export async function readMenuContext(menuId: string): Promise<MenuContext | null> {
-    const result = await Helpers._eval(`
-        (async () => {
+    return readContext(`
             const menu = document.querySelector('[${MENU_ATTR}="${menuId}"]');
             if (!menu) return null;
             const findProps = (el, limit, test) => {
@@ -27,7 +26,24 @@ export async function readMenuContext(menuId: string): Promise<MenuContext | nul
             for (const el of menu.children) {
                 if (findProps(el, 5, (p) => 'onDownload' in p && 'onToggle' in p)) el.setAttribute('${NATIVE_ATTR}', '');
             }
+    `);
+}
 
+/** Finds out which stream is open in the player. Returns null while that isn't known yet. */
+export async function readPlayerContext(): Promise<StreamContext | null> {
+    return readContext(`
+            if (!location.hash.startsWith('#/player')) return null;
+            const player = await Promise.resolve(core.getState('player')).catch(() => null);
+            const props = { stream: player && player.selected && player.selected.stream };
+            if (!props.stream) return null;
+    `);
+}
+
+/** `findStream` is page code that declares `props`, with the stream in it, or returns null. */
+async function readContext(findStream: string): Promise<MenuContext | null> {
+    const result = await Helpers._eval(`
+        (async () => {
+            ${findStream}
             const get = (name) => Promise.resolve(core.getState(name)).catch(() => null);
             const inPlayer = location.hash.startsWith('#/player');
             const [state, server] = await Promise.all([get(inPlayer ? 'player' : 'meta_details'), get('streaming_server')]);

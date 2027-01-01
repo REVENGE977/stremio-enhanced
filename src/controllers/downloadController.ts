@@ -4,10 +4,10 @@ import { dirname, resolve } from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { getLogger } from "../utils/logger";
-import { IPC_CHANNELS } from "../constants";
+import { ALREADY_DOWNLOADING, IPC_CHANNELS } from "../constants";
 import type { DownloadJob, DownloadMeta, DownloadProgress, DownloadRequest, DownloadState } from "../interfaces/Downloads";
 import DownloadLibrary from "../utils/DownloadLibrary";
-import { computePartialPreloadBytes } from "../utils/NextEpisodeMatcher";
+import { computePartialPreloadBytes, extractTorrentFromServerUrl } from "../utils/NextEpisodeMatcher";
 import { parseTotalSize } from "../utils/PartialMedia";
 import { isSameStream } from "../utils/StreamKey";
 import TrustedPaths from "../utils/TrustedPaths";
@@ -359,7 +359,7 @@ function enqueue(requests: DownloadRequest[]): { id: string; success: boolean; e
     const results = requests.map(request => {
         const existing = jobs.get(request.id);
         if (existing && ACTIVE_OR_PAUSED.includes(existing.state)) {
-            return { id: request.id, success: false, error: "Already downloading" };
+            return { id: request.id, success: false, error: ALREADY_DOWNLOADING };
         }
         // Also deduplicate by videoId across manual and preload jobs. Only the download manager offers several
         // versions of a video, so there it has to be the same stream.
@@ -375,7 +375,7 @@ function enqueue(requests: DownloadRequest[]): { id: string; success: boolean; e
                         replacedPreloads.push(other.id);
                         continue;
                     }
-                    return { id: request.id, success: false, error: "Already downloading" };
+                    return { id: request.id, success: false, error: ALREADY_DOWNLOADING };
                 }
             }
         }
@@ -553,6 +553,11 @@ export const downloadController = {
             .filter(j => j.isPreload && ACTIVE_OR_PAUSED.includes(j.state))
             .map(progressOf),
     getActivePartPaths,
+    /** Whether a download, or a preload, is getting its file from this torrent. Paused ones don't need it for now. */
+    isDownloadingTorrent: (infoHash: string): boolean =>
+        [...jobs.values()].some(({ state, source, url }) =>
+            (state === "queued" || state === "preparing" || state === "progressing")
+            && (source.infoHash?.trim().toLowerCase() ?? extractTorrentFromServerUrl(url ?? source.url)?.infoHash) === infoHash),
     getJobById: (id: string): DownloadProgress | null => {
         const job = jobs.get(id);
         return job ? progressOf(job) : null;

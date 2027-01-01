@@ -80,6 +80,7 @@ export const STORAGE_KEYS = {
     LIST_WIDTH: 'enhanced_list_width',
     CONTROLLER_CONFIG: 'enhanced_controller_config',
     DOWNLOAD_FOLDER: 'enhanced_download_folder',
+    CLOSE_VIDEO_ACTION: 'enhanced_close_video_action',
 } as const;
 
 /**
@@ -91,6 +92,9 @@ export const PLAYER_PATH_STORAGE_KEY: Record<string, string> = {
     mpv: STORAGE_KEYS.EXTERNAL_PLAYER_MPV_PATH,
     potplayer: STORAGE_KEYS.EXTERNAL_PLAYER_POTPLAYER_PATH,
 } as const;
+
+/** The error for a download that's already in the queue. */
+export const ALREADY_DOWNLOADING = 'Already downloading';
 
 // IPC Channel names for main <-> renderer communication
 export const IPC_CHANNELS = {
@@ -125,6 +129,8 @@ export const IPC_CHANNELS = {
     GET_INTERFACE_ZOOM: 'get-interface-zoom',
     SET_INTERFACE_ZOOM: 'set-interface-zoom',
     INTERFACE_ZOOM_CHANGED: 'interface-zoom-changed',
+    PLAYING_TORRENT_CHANGED: 'playing-torrent-changed',
+    PLAYER_OPENING: 'player-opening',
     LAUNCH_EXTERNAL_PLAYER: 'launch-external-player',
     GET_EXTERNAL_PLAYER: 'get-external-player',
     SET_EXTERNAL_PLAYER: 'set-external-player',

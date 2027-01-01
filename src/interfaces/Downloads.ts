@@ -49,6 +49,12 @@ export interface StreamContext {
     playerLink?: string | null;
 }
 
+/** A torrent on a streaming server. */
+export interface TorrentRef {
+    infoHash: string;
+    serverUrl: string;
+}
+
 /** Where a video comes from: a link, or a file in a torrent. */
 export interface StreamSource {
     url?: string | null;

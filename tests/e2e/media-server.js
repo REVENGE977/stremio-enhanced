@@ -53,14 +53,28 @@ async function serveMedia() {
     const file = process.env.E2E_MEDIA_FILE;
     const body = file ? fs.readFileSync(file) : createSilentWav(600);
     const ext = file ? path.extname(file).toLowerCase() : ".wav";
+    const removedTorrents = [];
     const server = http.createServer((req, res) => {
         const { pathname } = new URL(req.url, "http://127.0.0.1");
+        const [, infoHash, action] = /^\/([a-f0-9]{40})\/([^/]+)$/i.exec(pathname) ?? [];
+        if (action === "create" || action === "remove") {
+            if (action === "remove") removedTorrents.push(infoHash);
+            res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
+            res.end(JSON.stringify({ infoHash, files: [{ name: "test.mkv", length: body.length }] }));
+            return;
+        }
+        if (infoHash && !req.headers.range && !/mpv|lavf|chrome/i.test(req.headers["user-agent"] ?? "")) {
+            // The download manager. Never finishes, so that tests can look at a running download.
+            res.writeHead(200, { "Content-Type": "video/x-matroska", "Content-Length": body.length });
+            res.write(body.subarray(0, 1000));
+            return;
+        }
         if (pathname === "/test.srt") {
             res.writeHead(200, { "Content-Type": "application/x-subrip", "Access-Control-Allow-Origin": "*" });
             res.end(TEST_SUBTITLES);
             return;
         }
-        if (pathname !== `/test${ext}`) {
+        if (pathname !== `/test${ext}` && action !== "0") {
             // Stremio Web only uses embedded MPV when a streaming server is online, so stand in for one.
             const isSettings = pathname === "/settings";
             res.writeHead(isSettings ? 200 : 404, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
@@ -81,7 +95,7 @@ async function serveMedia() {
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const serverUrl = `http://127.0.0.1:${server.address().port}/`;
-    return { server, serverUrl, mediaUrl: `${serverUrl}test${ext}`, subtitlesUrl: `${serverUrl}test.srt` };
+    return { server, serverUrl, mediaUrl: `${serverUrl}test${ext}`, subtitlesUrl: `${serverUrl}test.srt`, removedTorrents };
 }
 
 module.exports = { serveMedia };

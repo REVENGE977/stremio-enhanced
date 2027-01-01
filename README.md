@@ -78,6 +78,7 @@ Stremio Enhanced is an Electron-based [Stremio](https://www.stremio.com/) deskto
 - **Picture-in-Picture** – Keep watching in a small always-on-top window with the button in the player. Works with both the embedded mpv and HTML5 players, no plugin needed.
 - **Stats for Nerds Overlay** – Press <kbd>I</kbd> during playback for live codec, HDR, hardware decoding, and cache/stream telemetry.
 - **Download Manager** – Download a stream to a folder of your choice from its right-click menu or the player's options menu, and follow, pause, and resume it under **Downloads** settings. Streams that are downloading or downloaded are marked in the stream list, and play from your disk in the embedded mpv player.
+- **Stop or Continue on Close** – Closing a torrent video stops its download right away. Use the button next to the back arrow to close it and download it in the background instead, or change this under **Player** settings.
 - **HTML5 Player Option** – Switch from embedded mpv to Chromium's built-in player under **Player** settings, for example on PCs without working GPU acceleration. Embedded subtitles and audio tracks are still loaded when Stremio Web misses them.
 
 #### Customization

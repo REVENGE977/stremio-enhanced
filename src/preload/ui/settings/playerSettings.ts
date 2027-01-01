@@ -39,6 +39,7 @@ import {
     createSubsectionTitle,
     createToggleOption,
 } from "../../../components/ui-controls/uiControls";
+import { getCloseVideoAction, setCloseVideoAction } from "../player/closeVideoAction";
 import { createSubtitleFontOptionRow } from "./subtitleFontOption";
 
 function formatBytes(bytes: number): string {
@@ -46,6 +47,21 @@ function formatBytes(bytes: number): string {
     if (bytes >= 1024 ** 2) return `${(bytes / (1024 ** 2)).toFixed(1)} MB`;
     if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
     return `${bytes} B`;
+}
+
+function createCloseVideoOptionRow(): HTMLElement {
+    return createSelectOption({
+        id: "closeVideoActionSelect",
+        label: "When Closing a Video",
+        description: "Choose whether a torrent stops downloading when you close its video. With Stop downloading, the player also gets a button that closes the video and saves it to your download folder in the background.",
+        value: getCloseVideoAction(),
+        minWidth: "190px",
+        options: [
+            { value: "stop", label: "Stop downloading (Default)" },
+            { value: "keep", label: "Keep downloading for a while" },
+        ],
+        onChange: (val) => setCloseVideoAction(val === "keep" ? "keep" : "stop"),
+    }).row;
 }
 
 export function buildPlayerCategoryContent(category: HTMLElement): void {
@@ -88,6 +104,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
             },
         });
         category.appendChild(pauseOnMinimizeToggle.row);
+        category.appendChild(createCloseVideoOptionRow());
         category.appendChild(createSubtitleFontOptionRow());
 
         mpvPlayerAPI.getPlayerPrefs().then((prefs) => {
@@ -104,6 +121,7 @@ export function buildPlayerCategoryContent(category: HTMLElement): void {
     }
 
     category.appendChild(createSubsectionTitle("Playback & Overlay"));
+    category.appendChild(createCloseVideoOptionRow());
 
     // Thumbnail Preview (ThumbFast) toggle
     category.appendChild(

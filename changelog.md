@@ -590,3 +590,9 @@ This preview changes how the app starts and plays videos, so feedback is very we
 - Added `getSettings()`, which returns all of a plugin's saved settings at once.
 - Added `pauseDownload()` and `resumeDownload()`.
 - The [wiki](https://github.com/REVENGE977/stremio-enhanced/wiki) now covers the whole plugin API, including the player, MPV, and downloads.
+
+## v1.5.0-preview.4
+
+### New
+- Closing a torrent video now **stops its download right away**, instead of letting it continue for a few minutes. If you want it to continue like before, change **When Closing a Video** under Player settings. ([#169](https://github.com/REVENGE977/stremio-enhanced/issues/169))
+- Added a button next to the back arrow in the player that **closes the video and downloads it in the background**. The video is saved to your download folder, and you can follow it on the Downloads page.

@@ -26,6 +26,7 @@ import { setupMpvPlaybackState } from "./ui/mpvPlaybackState";
 import { installProfileStorageSyncBridge, setupEscExitFullscreenSync } from "./ui/profileSyncBridge";
 import { setupTransparencyBridge } from "./ui/transparencyBridge";
 import { setupPauseOnMinimize } from "./ui/pauseOnMinimize";
+import { setupCloseVideoAction } from "./ui/player/closeVideoAction";
 import { setupMediaSession } from "./ui/mediaSession";
 import { createHtml5MpvAdapter } from "./ui/html5MpvAdapter";
 import { setupHtml5PictureInPicture } from "./ui/html5PictureInPicture";
@@ -165,6 +166,7 @@ window.addEventListener("load", () => {
     setupPauseOnMinimize(embeddedMpvActive);
     setupDownloadMenus();
     setupDownloadMarks();
+    setupCloseVideoAction();
 
     if (embeddedMpvActive) {
         VolumePersistency.initMpv();

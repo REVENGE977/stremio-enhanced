@@ -1,4 +1,4 @@
-import type { DownloadMeta, DownloadRequest, DownloadSource, StreamContext } from "../interfaces/Downloads";
+import type { DownloadMeta, DownloadRequest, DownloadSource, StreamContext, TorrentRef } from "../interfaces/Downloads";
 import { downloadTitle } from "./DownloadFormat";
 import { extractTorrentFromServerUrl, formatEpisodeCode } from "./NextEpisodeMatcher";
 import { parseUrl } from "./StreamKey";
@@ -59,6 +59,20 @@ function toFileName(text: string): string {
 /** Whether there's anything in this stream that can be saved as a file. */
 export function isDownloadable(context: StreamContext): boolean {
     return getSource(context) !== null;
+}
+
+/** Whether this is a streaming server on this computer. */
+export function isLocalServerUrl(url: unknown): url is string {
+    return ["127.0.0.1", "localhost", "[::1]"].includes(parseUrl(url)?.hostname ?? "");
+}
+
+/** The torrent that this computer's streaming server downloads to play the stream, or null if there's none. */
+export function getPlayingTorrent(context: StreamContext): TorrentRef | null {
+    const resolved = getSource(context);
+    const infoHash = resolved?.source.infoHash;
+    // The address in the stream's own link is the one it plays from. The others can be missing the port.
+    const serverUrl = [resolved?.serverUrl, ...(context.serverUrls ?? [])].find(isLocalServerUrl);
+    return infoHash && serverUrl ? { infoHash, serverUrl } : null;
 }
 
 /** Turns a stream into a request for the download queue, or null if it can't be downloaded. */

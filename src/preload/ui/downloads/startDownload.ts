@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from "../../../constants";
+import { ALREADY_DOWNLOADING, STORAGE_KEYS } from "../../../constants";
 import type { StreamContext } from "../../../interfaces/Downloads";
 import Helpers from "../../../utils/Helpers";
 import { getLogger } from "../../../utils/logger";
@@ -8,9 +8,12 @@ import { downloadsAPI } from "../../api/downloads";
 
 const logger = getLogger("DownloadMenus");
 
-/** Adds a stream to the download queue, and tells the user how that went. */
-export async function startDownload(context: StreamContext): Promise<void> {
-    const fail = (message: string) => void Helpers.createToast("download-start", "Can't download", message, "fail", 6000);
+/** Adds a stream to the download queue, and tells the user how that went. True if it's downloading or downloaded now. */
+export async function startDownload(context: StreamContext): Promise<boolean> {
+    const fail = (message: string) => {
+        void Helpers.createToast("download-start", "Can't download", message, "fail", 6000);
+        return false;
+    };
     try {
         const request = createDownloadRequest(context, localStorage.getItem(STORAGE_KEYS.DOWNLOAD_FOLDER));
         if (!request) return fail("This stream can't be downloaded.");
@@ -19,13 +22,18 @@ export async function startDownload(context: StreamContext): Promise<void> {
         }
         const downloaded = await downloadsAPI.getAllDownloaded();
         if (downloaded.some(item => item.videoId === request.meta?.videoId && item.source && isSameStream(item.source, request.source))) {
-            return fail(`You already downloaded this stream of ${request.name}.`);
+            fail(`You already downloaded this stream of ${request.name}.`);
+            return true;
         }
         const [result] = await downloadsAPI.enqueueDownloads([request]);
-        if (!result?.success) return fail(result?.error ?? "The download could not be started.");
+        if (!result?.success) {
+            fail(result?.error ?? "The download could not be started.");
+            return result?.error === ALREADY_DOWNLOADING;
+        }
         void Helpers.createToast("download-start", "Download added", `${request.name}\nFollow it under Settings > Downloads.`, "success", 5000);
+        return true;
     } catch (err) {
         logger.error(`Could not start the download: ${err}`);
-        fail("The download could not be started.");
+        return fail("The download could not be started.");
     }
 }
